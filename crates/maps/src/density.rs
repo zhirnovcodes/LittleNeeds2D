@@ -48,3 +48,41 @@ impl PushOutMap {
         }
     }
 }
+
+/// Which collision layers a body fills: a bit mask, like a C# [Flags] enum.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CollisionMask(pub u8);
+
+impl CollisionMask {
+    pub const NONE: Self = Self(0);
+    pub const GROUND: Self = Self(1 << 0);
+    pub const CROWD: Self = Self(1 << 1);
+    pub const BOTH: Self = Self(0b11);
+
+    /// The single-layer mask.
+    pub const fn of(l: CollisionLayer) -> Self {
+        Self(1 << (l as u8))
+    }
+
+    pub const fn contains(self, l: CollisionLayer) -> bool {
+        self.0 & (1 << (l as u8)) != 0
+    }
+
+    /// The layers in the mask, Ground first.
+    pub fn layers(self) -> impl Iterator<Item = CollisionLayer> {
+        [CollisionLayer::Ground, CollisionLayer::Crowd].into_iter().filter(move |&l| self.contains(l))
+    }
+}
+
+impl std::ops::BitOr for CollisionMask {
+    type Output = Self;
+    fn bitor(self, o: Self) -> Self {
+        Self(self.0 | o.0)
+    }
+}
+
+impl std::ops::BitOrAssign for CollisionMask {
+    fn bitor_assign(&mut self, o: Self) {
+        self.0 |= o.0;
+    }
+}

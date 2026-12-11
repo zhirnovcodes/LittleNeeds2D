@@ -39,7 +39,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -117,6 +117,98 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
       <h3>Range (used by the range view and inspector)</h3>
       <div class="range" data-range="maps"></div>
       <div class="mono" id="mapRangeOut"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Paths tab -->
+<div id="page-paths" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Nav grid (4 x 4 texel nodes; shade = cost, dark red = wall) with bodies and paths</h3>
+      <div class="range">
+        Layer <select id="pa_layer"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        <label><input id="pa_show" type="checkbox" checked> paths</label>
+        <span class="mono">bodies: the top bar's N</span>
+        <label><input id="pa_wander" type="checkbox" checked> wander</label>
+        range <input id="pa_range" type="range" min="0.5" max="10" step="0.5" value="3"> <span class="mono" id="pa_rangeVal">3.0</span> m
+        every <input id="pa_every" type="range" min="0.5" max="10" step="0.5" value="4"> <span class="mono" id="pa_everyVal">4.0</span> s
+        speed <input id="pa_speed" type="range" min="0.1" max="4" step="0.1" value="1"> <span class="mono" id="pa_speedVal">1.0</span> m/s
+      </div>
+      <canvas id="paths" width="1024" height="640"></canvas>
+      <div class="range mono">Wander: every body picks a random point within the range of itself, each on its own clock, and routes there. Left click (wander off works best): layer bodies go to the click. Shift click: place a high rock (both layers). Alt click: a small rock (Ground only). Right click: clear all requests. Dotted: queued. Red cross: failed.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">block density</span><input id="pa_block" type="range" min="1" max="100" step="1" value="20"><span class="mono" id="pa_blockVal">20</span></div>
+      <div class="range"><span style="min-width:200px">budget (solves per tick)</span><input id="pa_budget" type="range" min="1" max="200" step="1" value="50"><span class="mono" id="pa_budgetVal">50</span></div>
+      <div class="range"><span style="min-width:200px">fast-path cost</span><input id="pa_fast" type="range" min="0" max="10" step="0.1" value="2"><span class="mono" id="pa_fastVal">2.0</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="pa_metrics"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Vision tab -->
+<div id="page-vision" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: circles of sight, nearest hits and states (selected circle lightened)</h3>
+      <div class="range">
+        View <select id="vview"><option value="layer">raw layer</option><option value="seen">seen (grass on top)</option></select>
+        Layer <select id="vopt"></select>
+        <label><input id="vall" type="checkbox"> outline every circle</label>
+      </div>
+      <canvas id="vis" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Shift click: drop a 1-texel probe of the selected creature's target 0 colour. Right click: clear the selection. Marks: orange square chasing, red cross fleeing, grey dot wandering. Solid line: chase hit. Dashed red: run-away hit.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">slice interval (ticks)</span><input id="vi_every" type="range" min="1" max="30" step="1" value="15"><span class="mono" id="vi_everyVal">15</span></div>
+      <div class="range"><span style="min-width:200px">range scale</span><input id="vi_scale" type="range" min="0.5" max="2" step="0.05" value="1"><span class="mono" id="vi_scaleVal">1.00</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="vi_metrics"></div>
+      <h3>Selected creature</h3>
+      <div class="mono" id="vi_sel">none selected</div>
+    </div>
+  </div>
+</div>
+
+<!-- Physics tab -->
+<div id="page-physics" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>World (256 x 160 texels at x4; click moves bodies, right click clears intents)</h3>
+      <div class="range">
+        View <select id="pview">
+          <option value="bodies">bodies</option>
+          <option value="density">density</option>
+          <option value="push">push-out magnitude</option>
+        </select>
+        Layer <select id="popt"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        white at <input id="pdmax" type="number" min="0.1" max="200" step="0.5" value="10">
+        <label><input id="parrows" type="checkbox" checked> arrows</label>
+      </div>
+      <canvas id="phys" width="1024" height="640"></canvas>
+      <div class="range">
+        Presets <button data-preset="random">Random</button> <button data-preset="pileup">Pile-up</button> <button data-preset="wall">Rock wall</button>
+      </div>
+      <div class="range">
+        Click moves the <select id="pclick"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        bodies at <input id="pspeed" type="range" min="0.1" max="4" step="0.1" value="1"> <span class="mono" id="pspeedVal">1.0</span> m/s
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div id="pcfg"></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="pmetrics"></div>
     </div>
   </div>
 </div>
@@ -366,10 +458,25 @@ function frameLoop(ts) {
     if (tab === 'maps') {
       drawMap();
     }
+    if (tab === 'physics') {
+      drawPhysics();
+    }
+    if (tab === 'paths') {
+      drawPaths();
+    }
+    if (tab === 'vision') {
+      drawVision();
+    }
     if (ts - lastPanelMs > 100) {
       lastPanelMs = ts;
       if (tab === 'core') {
         drawPanels(JSON.parse(W.core_panels()));
+      } else if (tab === 'physics') {
+        drawPhysMetrics(JSON.parse(W.status()));
+      } else if (tab === 'paths') {
+        drawPathsMetrics(JSON.parse(W.status()));
+      } else if (tab === 'vision') {
+        drawVisionMetrics(JSON.parse(W.status()));
       } else {
         drawMetrics(JSON.parse(W.status()));
       }
@@ -396,16 +503,277 @@ function pollLog() {
 }
 $('copyLog').addEventListener('click', () => navigator.clipboard.writeText($('log').innerText));
 
+// ---- physics ----
+const PHYS_W = 256, PHYS_H = 160;
+const physOff = document.createElement('canvas');
+physOff.width = PHYS_W; physOff.height = PHYS_H;
+const physOffCtx = physOff.getContext('2d');
+const physCtx = $('phys').getContext('2d');
+physCtx.imageSmoothingEnabled = false;
+// The eight PhysicsConfig fields (see physics/src/config.rs); defaults match physics::PhysicsConfig::default().
+const PHYS_CFG = [
+  { k: 'push', t: 'push (m/s per unit gradient)', min: 0, max: 1, step: 0.01, v: 0.1 },
+  { k: 'max_push', t: 'max push (m/s)', min: 0, max: 10, step: 0.1, v: 3 },
+  { k: 'move_gain', t: 'move gain (1/s)', min: 0, max: 30, step: 0.5, v: 8 },
+  { k: 'arrive', t: 'arrive (m)', min: 0.05, max: 5, step: 0.05, v: 0.5 },
+  { k: 'jitter', t: 'jitter (m/s per density)', min: 0, max: 0.5, step: 0.01, v: 0.1 },
+  { k: 'bank_density', t: 'bank density (outside world)', min: 0, max: 300, step: 1, v: 100 },
+  { k: 'stabilise', t: 'stabilise (share of new push per tick, 1 = off)', min: 0.05, max: 1, step: 0.05, v: 0.25 },
+  { k: 'settle', t: 'settle (dead zone, m/s)', min: 0, max: 0.2, step: 0.005, v: 0.02 },
+];
+function buildCfg() {
+  $('pcfg').innerHTML = PHYS_CFG.map((c) =>
+    `<div class="range"><span style="min-width:220px">${c.t}</span>` +
+    `<input type="range" data-k="${c.k}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.v}">` +
+    `<span class="mono" id="cv_${c.k}">${c.v}</span></div>`).join('');
+  $('pcfg').querySelectorAll('input').forEach((i) => i.addEventListener('input', sendCfg));
+}
+function sendCfg() {
+  const g = (k) => +document.querySelector(`#pcfg input[data-k="${k}"]`).value;
+  PHYS_CFG.forEach((c) => { $('cv_' + c.k).textContent = g(c.k); });
+  if (W) W.physics_set_config(g('push'), g('max_push'), g('move_gain'), g('arrive'), g('jitter'), g('bank_density'), g('stabilise'), g('settle'));
+}
+document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => W.physics_preset(b.dataset.preset)));
+$('pspeed').addEventListener('input', () => { $('pspeedVal').textContent = (+$('pspeed').value).toFixed(1); });
+$('phys').addEventListener('click', (ev) => {
+  // Texels to metres: 10 texels per metre.
+  const r = $('phys').getBoundingClientRect();
+  const mx = (ev.clientX - r.left) / r.width * PHYS_W / 10;
+  const my = (ev.clientY - r.top) / r.height * PHYS_H / 10;
+  W.physics_click(mx, my, +$('pspeed').value, +$('pclick').value);
+});
+$('phys').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.physics_clear_intents(); });
+function drawPhysics() {
+  const v = $('pview').value, o = +$('popt').value || 0, dmax = +$('pdmax').value || 10;
+  physOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.physics_view(v, o, dmax)), PHYS_W, PHYS_H), 0, 0);
+  physCtx.drawImage(physOff, 0, 0, PHYS_W * SCALE, PHYS_H * SCALE);
+  if ($('parrows').checked) {
+    const a = W.physics_arrows(o);
+    physCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+    physCtx.lineWidth = 1.5;
+    physCtx.beginPath();
+    for (let i = 0; i + 4 < a.length; i += 5) {
+      const mag = a[i + 4];
+      if (mag < 1e-3) continue;
+      const x = (a[i] + 0.5) * SCALE, y = (a[i + 1] + 0.5) * SCALE, len = 14;
+      physCtx.moveTo(x, y);
+      physCtx.lineTo(x + a[i + 2] / mag * len, y + a[i + 3] / mag * len);
+    }
+    physCtx.stroke();
+  }
+}
+function drawPhysMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
+  $('pmetrics').textContent =
+    `density ${f(s.density_ms)} ms   push-out ${f(s.push_ms)} ms   motion ${f(s.motion_ms)} ms (rolling 30)\n` +
+    `bodies ${s.bodies}   oversize ${s.oversize}   max density ${f(s.max_density)}   max speed ${f(s.max_speed)} m/s\n` +
+    `non-finite fixes ${s.nan_fixes}`;
+}
+
+// ---- paths ----
+const PA_W = 256, PA_H = 160;
+const paOff = document.createElement('canvas');
+paOff.width = PA_W; paOff.height = PA_H;
+const paOffCtx = paOff.getContext('2d');
+const paCtx = $('paths').getContext('2d');
+paCtx.imageSmoothingEnabled = false;
+function paLayer() { return +$('pa_layer').value || 0; }
+function paSpeed() { return +$('pa_speed').value; }
+function sendPaCfg() {
+  $('pa_blockVal').textContent = $('pa_block').value;
+  $('pa_budgetVal').textContent = $('pa_budget').value;
+  $('pa_fastVal').textContent = (+$('pa_fast').value).toFixed(1);
+  if (W) W.paths_set_config(+$('pa_block').value, +$('pa_budget').value, +$('pa_fast').value);
+}
+['pa_block', 'pa_budget', 'pa_fast'].forEach((id) => $(id).addEventListener('input', sendPaCfg));
+function sendWander() {
+  $('pa_speedVal').textContent = paSpeed().toFixed(1);
+  $('pa_rangeVal').textContent = (+$('pa_range').value).toFixed(1);
+  $('pa_everyVal').textContent = (+$('pa_every').value).toFixed(1);
+  if (W) W.paths_set_wander($('pa_wander').checked, +$('pa_range').value, +$('pa_every').value, paSpeed());
+}
+['pa_wander', 'pa_range', 'pa_every', 'pa_speed'].forEach((id) => $(id).addEventListener('input', sendWander));
+$('paths').addEventListener('click', (ev) => {
+  // Canvas pixels to metres: 4 px per texel, 10 texels per metre.
+  const r = $('paths').getBoundingClientRect();
+  const mx = (ev.clientX - r.left) / r.width * PA_W / 10;
+  const my = (ev.clientY - r.top) / r.height * PA_H / 10;
+  if (ev.shiftKey || ev.altKey) W.paths_place_rock(mx, my, ev.shiftKey);
+  else W.paths_click(mx, my, paSpeed(), paLayer());
+});
+$('paths').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.paths_clear(); });
+function drawPaths() {
+  const o = paLayer();
+  paOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.paths_view(o)), PA_W, PA_H), 0, 0);
+  paCtx.drawImage(paOff, 0, 0, PA_W * SCALE, PA_H * SCALE);
+  if (!$('pa_show').checked) return;
+  const toPx = (m) => m * 10 * SCALE;
+  // The path list is rebuilt at most 10 times a second: building and parsing it every frame cost
+  // more than the simulation. Bodies still move every frame in the picture above.
+  const now = performance.now();
+  if (!drawPaths.cache || now - drawPaths.at > 100 || drawPaths.layer !== o) {
+    drawPaths.cache = JSON.parse(W.paths_data(o));
+    drawPaths.at = now;
+    drawPaths.layer = o;
+  }
+  const bodies = drawPaths.cache;
+  paCtx.lineWidth = 1.5;
+  bodies.forEach((b) => {
+    const x0 = toPx(b.x), y0 = toPx(b.y);
+    if (b.status === 'failed') {
+      paCtx.strokeStyle = '#ff4040';
+      paCtx.beginPath();
+      paCtx.moveTo(x0 - 6, y0 - 6); paCtx.lineTo(x0 + 6, y0 + 6);
+      paCtx.moveTo(x0 + 6, y0 - 6); paCtx.lineTo(x0 - 6, y0 + 6);
+      paCtx.stroke();
+      return;
+    }
+    if (b.status === 'queued') {
+      paCtx.setLineDash([3, 3]);
+      paCtx.strokeStyle = '#9ad';
+      paCtx.beginPath();
+      paCtx.moveTo(x0, y0); paCtx.lineTo(toPx(b.goal[0]), toPx(b.goal[1]));
+      paCtx.stroke();
+      paCtx.setLineDash([]);
+      return;
+    }
+    if (b.status === 'ready' && b.nodes.length) {
+      paCtx.strokeStyle = '#ff8a3d';
+      paCtx.beginPath();
+      paCtx.moveTo(x0, y0);
+      for (let i = b.cursor; i < b.nodes.length; i++) paCtx.lineTo(toPx(b.nodes[i][0]), toPx(b.nodes[i][1]));
+      paCtx.stroke();
+    }
+  });
+}
+function drawPathsMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
+  $('pa_metrics').textContent =
+    `nav ${f(s.nav_ms)} ms   solve ${f(s.solve_ms)} ms (rolling 30)\n` +
+    `queued ${s.queued}   solved this tick ${s.solved_this_tick}\n` +
+    `fast paths ${s.fast_paths}   A* ${s.astar}   failed ${s.failed}\n` +
+    `most nodes expanded by one request ${s.max_expanded}`;
+}
+
+// ---- vision ----
+const VI_W = 256, VI_H = 160;
+const viOff = document.createElement('canvas');
+viOff.width = VI_W; viOff.height = VI_H;
+const viOffCtx = viOff.getContext('2d');
+const viCtx = $('vis').getContext('2d');
+viCtx.imageSmoothingEnabled = false;
+const VI_OPTS = { layer: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass'], seen: ['Lower', 'Higher'] };
+const VI_MARK = { chase: '#ff8a3d', flee: '#ff4040', wander: '#8a9a98' };
+function fillVisOpts() {
+  $('vopt').innerHTML = VI_OPTS[$('vview').value].map((t, i) => `<option value="${i}">${t}</option>`).join('');
+}
+$('vview').addEventListener('change', fillVisOpts);
+fillVisOpts();
+function sendVisCfg() {
+  $('vi_everyVal').textContent = $('vi_every').value;
+  $('vi_scaleVal').textContent = (+$('vi_scale').value).toFixed(2);
+  if (W) W.vision_set_config(+$('vi_every').value, +$('vi_scale').value);
+}
+['vi_every', 'vi_scale'].forEach((id) => $(id).addEventListener('input', sendVisCfg));
+$('vis').addEventListener('click', (ev) => {
+  // Canvas pixels to metres: 4 px per texel, 10 texels per metre.
+  const r = $('vis').getBoundingClientRect();
+  const mx = (ev.clientX - r.left) / r.width * VI_W / 10;
+  const my = (ev.clientY - r.top) / r.height * VI_H / 10;
+  if (ev.shiftKey) W.vision_probe(mx, my);
+  else W.vision_select(mx, my);
+});
+$('vis').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.vision_deselect(); });
+function drawVision() {
+  const v = $('vview').value, o = +$('vopt').value || 0;
+  viOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.vision_view(v, o)), VI_W, VI_H), 0, 0);
+  viCtx.drawImage(viOff, 0, 0, VI_W * SCALE, VI_H * SCALE);
+  const toPx = (m) => m * 10 * SCALE;
+  const cs = JSON.parse(W.vision_creatures());
+  if ($('vall').checked) {
+    viCtx.strokeStyle = 'rgba(255,255,255,0.35)';
+    viCtx.lineWidth = 1;
+    cs.forEach((c) => {
+      if (c.sel) return;
+      viCtx.beginPath();
+      viCtx.arc(toPx(c.x), toPx(c.y), c.r * SCALE, 0, 2 * Math.PI);
+      viCtx.stroke();
+    });
+  }
+  cs.forEach((c) => {
+    const x = toPx(c.x), y = toPx(c.y);
+    if (c.s === 'chase') {
+      viCtx.fillStyle = VI_MARK.chase;
+      viCtx.fillRect(x - 4, y - 4, 8, 8);
+    } else if (c.s === 'flee') {
+      viCtx.strokeStyle = VI_MARK.flee;
+      viCtx.lineWidth = 1.5;
+      viCtx.beginPath();
+      viCtx.moveTo(x - 4, y - 4); viCtx.lineTo(x + 4, y + 4);
+      viCtx.moveTo(x + 4, y - 4); viCtx.lineTo(x - 4, y + 4);
+      viCtx.stroke();
+    } else {
+      viCtx.fillStyle = VI_MARK.wander;
+      viCtx.beginPath();
+      viCtx.arc(x, y, 2.5, 0, 2 * Math.PI);
+      viCtx.fill();
+    }
+  });
+  const s = JSON.parse(W.vision_selected());
+  if (!s) {
+    $('vi_sel').textContent = 'none selected';
+    return;
+  }
+  const x0 = toPx(s.pos[0]), y0 = toPx(s.pos[1]);
+  viCtx.strokeStyle = '#ffffff';
+  viCtx.lineWidth = 1.5;
+  viCtx.beginPath();
+  viCtx.arc(x0, y0, s.range * SCALE, 0, 2 * Math.PI);
+  viCtx.stroke();
+  s.targets.forEach((t) => {
+    if (!t.nearest) return;
+    const x1 = (t.nearest[0] + 0.5) * SCALE, y1 = (t.nearest[1] + 0.5) * SCALE;
+    viCtx.setLineDash(t.kind === 'flee' ? [5, 4] : []);
+    viCtx.strokeStyle = t.kind === 'flee' ? VI_MARK.flee : VI_MARK.chase;
+    viCtx.lineWidth = 1.5;
+    viCtx.beginPath();
+    viCtx.moveTo(x0, y0);
+    viCtx.lineTo(x1, y1);
+    viCtx.stroke();
+  });
+  viCtx.setLineDash([]);
+  $('vi_sel').textContent =
+    `creature ${s.index}  state ${s.state}  range ${s.range} texels  groups ${s.groups}\n` +
+    `last scan tick ${s.tick}  texels in view ${s.scanned}\n` +
+    s.targets.map((t, i) =>
+      `${i} ${t.kind.padEnd(5)} ${t.colour} ${t.group.padEnd(6)} count ${String(t.count).padStart(4)}  ` +
+      `nearest ${t.nearest ? `(${t.nearest[0]}, ${t.nearest[1]}) texel` : '-'}  ` +
+      `dist ${t.dist === null ? '-' : t.dist.toFixed(2) + ' m'}`).join('\n');
+}
+function drawVisionMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
+  $('vi_metrics').textContent =
+    `chasing ${s.chasing}   fleeing ${s.fleeing}   wandering ${s.wandering}   creatures ${s.creatures}\n` +
+    `scans this tick ${s.scans}   texels this tick ${s.texels}\n` +
+    `scan ${f(s.scan_ms)} ms   ${f(s.us_per_creature)} us per scan   ${f(s.texels_per_creature)} texels per scan\n` +
+    `slice every ${s.every} ticks   range scale ${f(s.range_scale)}`;
+}
+
 // ---- boot ----
 buildRange(document.querySelector('[data-range="core"]'), 'core');
 buildRange(document.querySelector('[data-range="maps"]'), 'maps');
 buildBuckets();
+buildCfg();
 $('curveText').dispatchEvent(new Event('input'));
 
 addEventListener('TrunkApplicationStarted', () => {
   W = window.wasmBindings;
   W.start();
   W.set_speed(1);
+  sendCfg();
+  sendPaCfg();
+  sendWander();
+  sendVisCfg();
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });

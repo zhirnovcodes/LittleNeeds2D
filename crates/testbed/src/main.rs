@@ -6,12 +6,19 @@
 mod core_host;
 mod log;
 mod maps_host;
+mod paths_host;
+mod physics_host;
+mod vision_host;
 
 use std::cell::RefCell;
 
 use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
+use maps::CollisionLayer;
 use maps_host::MapsHost;
+use paths_host::PathsHost;
+use physics_host::PhysicsHost;
+use vision_host::VisionHost;
 use wasm_bindgen::prelude::*;
 use bevy_ecs::prelude::*;
 use ln_core::Transform2;
@@ -25,6 +32,9 @@ const DEFAULT_SEED: u64 = 1;
 enum Tab {
     Core,
     Maps,
+    Physics,
+    Paths,
+    Vision,
 }
 
 struct Host {
@@ -33,6 +43,9 @@ struct Host {
     seed: u64,
     core: CoreHost,
     maps: MapsHost,
+    physics: PhysicsHost,
+    paths: PathsHost,
+    vision: VisionHost,
 }
 
 thread_local! {
@@ -113,6 +126,9 @@ pub fn start() {
         seed: DEFAULT_SEED,
         core: CoreHost::new(DEFAULT_N, DEFAULT_SEED),
         maps: MapsHost::new(DEFAULT_N, DEFAULT_SEED),
+        physics: PhysicsHost::new(DEFAULT_N, DEFAULT_SEED),
+        paths: PathsHost::new(DEFAULT_N, DEFAULT_SEED),
+        vision: VisionHost::new(DEFAULT_N, DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -124,6 +140,9 @@ pub fn set_tab(tab: &str) {
         let t = match tab {
             "core" => Tab::Core,
             "maps" => Tab::Maps,
+            "physics" => Tab::Physics,
+            "paths" => Tab::Paths,
+            "vision" => Tab::Vision,
             _ => return,
         };
         if t != h.tab {
@@ -131,6 +150,9 @@ pub fn set_tab(tab: &str) {
             // Only the active app runs; the first frame back must not count the time away.
             h.core.resumed = true;
             h.maps.resumed = true;
+            h.physics.resumed = true;
+            h.paths.resumed = true;
+            h.vision.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -148,6 +170,18 @@ pub fn frame(lag_ms: f64) {
             h.maps.update();
             true
         }
+        Tab::Physics => {
+            h.physics.update();
+            true
+        }
+        Tab::Paths => {
+            h.paths.update();
+            true
+        }
+        Tab::Vision => {
+            h.vision.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -159,7 +193,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -169,7 +203,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -183,12 +217,15 @@ pub fn step() {
         let app = match h.tab {
             Tab::Core => &mut h.core.app,
             Tab::Maps => &mut h.maps.app,
+            Tab::Physics => &mut h.physics.app,
+            Tab::Paths => &mut h.paths.app,
+            Tab::Vision => &mut h.vision.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
 }
 
-/// Despawns everything in both worlds and spawns n random entities in each.
+/// Despawns everything in every tab's world and spawns n random entities in each.
 #[wasm_bindgen]
 pub fn respawn(n: u32, seed: u64) {
     with(|h| {
@@ -197,6 +234,10 @@ pub fn respawn(n: u32, seed: u64) {
         h.seed = seed;
         h.core.respawn(n, seed);
         h.maps.respawn(n, seed);
+        h.physics.respawn(n, seed);
+        h.paths.respawn(n, seed);
+        // Vision: no cap; a large N shows the scan cost in the metrics.
+        h.vision.respawn(n, seed);
     });
 }
 
@@ -208,10 +249,16 @@ pub fn status() -> String {
         let (app_entities, tab) = match h.tab {
             Tab::Core => (h.core.entities(), "core"),
             Tab::Maps => (h.maps.entities(), "maps"),
+            Tab::Physics => (h.physics.entities(), "physics"),
+            Tab::Paths => (h.paths.entities(), "paths"),
+            Tab::Vision => (h.vision.entities(), "vision"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
             Tab::Maps => &h.maps.app,
+            Tab::Physics => &h.physics.app,
+            Tab::Paths => &h.paths.app,
+            Tab::Vision => &h.vision.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -235,8 +282,115 @@ pub fn status() -> String {
                 base.extend(extra);
             }
         }
+        if h.tab == Tab::Physics {
+            let m = h.physics.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Paths {
+            let m = h.paths.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Vision {
+            let m = h.vision.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
         v.to_string()
     })
+}
+
+/// Physics tab. view: bodies | density | push; opt: 0 Ground, 1 Crowd; dmax: the value that is white or full heat.
+#[wasm_bindgen]
+pub fn physics_view(view: &str, opt: u32, dmax: f32) -> Vec<u8> {
+    with(|h| h.physics.view(view, opt, dmax))
+}
+
+/// Flattened x, y, dx, dy, magnitude every 8 texels, for the push arrows.
+#[wasm_bindgen]
+pub fn physics_arrows(opt: u32) -> Vec<f32> {
+    with(|h| h.physics.arrows(opt))
+}
+
+/// Applies all six PhysicsConfig fields at once.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn physics_set_config(push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32) {
+    with(|h| h.physics.set_config(push, max_push, move_gain, arrive, jitter, bank, stabilise, settle));
+}
+
+/// "random", "pileup" or "wall".
+#[wasm_bindgen]
+pub fn physics_preset(name: &str) {
+    with(|h| h.physics.preset(name));
+}
+
+/// Gives every moving body of the chosen layer (0 Ground, 1 Crowd) a MoveIntent to (x, y) metres.
+#[wasm_bindgen]
+pub fn physics_click(x: f32, y: f32, speed: f32, layer: u32) {
+    with(|h| {
+        let l = if layer == 0 { CollisionLayer::Ground } else { CollisionLayer::Crowd };
+        h.physics.click(x, y, speed, l);
+    });
+}
+
+#[wasm_bindgen]
+pub fn physics_clear_intents() {
+    with(|h| h.physics.clear_intents());
+}
+
+/// Paths tab. Own body count and seed (not the top bar's N).
+#[wasm_bindgen]
+pub fn paths_respawn(n: u32, seed: u64) {
+    with(|h| h.paths.respawn(n.clamp(10, 2_000), seed));
+}
+
+/// Left click: every moving body of the chosen layer (0 Ground, 1 Crowd) gets a PathRequest to (x, y) metres.
+#[wasm_bindgen]
+pub fn paths_click(x: f32, y: f32, speed: f32, layer: u32) {
+    with(|h| {
+        let l = if layer == 0 { CollisionLayer::Ground } else { CollisionLayer::Crowd };
+        h.paths.click(x, y, speed, l);
+    });
+}
+
+/// Right click: clears every request, path and intent.
+/// Wander mode: on/off, goal range (m), seconds between one body's goals, speed (m/s).
+#[wasm_bindgen]
+pub fn paths_set_wander(on: bool, range: f32, every_s: f32, speed: f32) {
+    with(|h| h.paths.set_wander(on, range, every_s, speed));
+}
+
+#[wasm_bindgen]
+pub fn paths_clear() {
+    with(|h| h.paths.clear());
+}
+
+/// Shift click (high = true): a high rock (BOTH). Alt click: a small rock (GROUND). At (x, y) metres.
+#[wasm_bindgen]
+pub fn paths_place_rock(x: f32, y: f32, high: bool) {
+    with(|h| h.paths.place_rock(x, y, high));
+}
+
+#[wasm_bindgen]
+pub fn paths_set_config(block_density: f32, budget: u32, fast_path_cost: f32) {
+    with(|h| h.paths.set_config(block_density, budget, fast_path_cost));
+}
+
+/// RGBA bytes, 256 x 160 texels: nav shade of the chosen layer (0 Ground, 1 Crowd) and its bodies.
+#[wasm_bindgen]
+pub fn paths_view(opt: u32) -> Vec<u8> {
+    with(|h| h.paths.view(opt))
+}
+
+/// JSON array of the chosen layer's bodies with their paths (metres).
+#[wasm_bindgen]
+pub fn paths_data(opt: u32) -> String {
+    with(|h| h.paths.paths(opt).to_string())
 }
 
 #[wasm_bindgen]
@@ -278,6 +432,54 @@ pub fn maps_set_range(hmin: u16, hmax: u16, vmin: u8, vmax: u8, hue: bool, grey:
 #[wasm_bindgen]
 pub fn maps_inspect(x: u32, y: u32) -> String {
     with(|h| h.maps.inspect(x, y).to_string())
+}
+
+/// Vision tab. Own count and seed.
+#[wasm_bindgen]
+pub fn vision_respawn(n: u32, seed: u64) {
+    with(|h| h.vision.respawn(n.clamp(3, 20_000), seed));
+}
+
+/// Left click: the creature nearest to (x, y) metres is selected.
+#[wasm_bindgen]
+pub fn vision_select(x: f32, y: f32) {
+    with(|h| h.vision.select(x, y));
+}
+
+/// Right click: clears the selection.
+#[wasm_bindgen]
+pub fn vision_deselect() {
+    with(|h| h.vision.deselect());
+}
+
+/// Shift click: a 1-texel probe of the selected creature's target 0 colour at (x, y) metres.
+#[wasm_bindgen]
+pub fn vision_probe(x: f32, y: f32) {
+    with(|h| h.vision.probe(x, y));
+}
+
+/// Slice interval (1 to 30 ticks) and range scale (0.5 to 2).
+#[wasm_bindgen]
+pub fn vision_set_config(every: u32, scale: f32) {
+    with(|h| h.vision.set_config(every, scale));
+}
+
+/// RGBA bytes, 256 x 160. view: layer | seen; opt as in vision_host.
+#[wasm_bindgen]
+pub fn vision_view(view: &str, opt: u32) -> Vec<u8> {
+    with(|h| h.vision.view(view, opt))
+}
+
+/// JSON array of every creature: {x, y, r (texels), s (state code), sel}. Metres.
+#[wasm_bindgen]
+pub fn vision_creatures() -> String {
+    with(|h| h.vision.creatures().to_string())
+}
+
+/// JSON of the selected creature, or null.
+#[wasm_bindgen]
+pub fn vision_selected() -> String {
+    with(|h| h.vision.selected().to_string())
 }
 
 fn main() {}

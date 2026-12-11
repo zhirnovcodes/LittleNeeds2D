@@ -14,7 +14,7 @@ pub mod testkit;
 
 pub use color_map::{color_map_fill_system, ColorLayer, ColorMap};
 pub use comfort::{comfort_map_fill_system, ComfortMap, ComfortSource};
-pub use density::{collision_of, CollisionLayer, DensityMap, PushOutMap};
+pub use density::{collision_of, CollisionLayer, CollisionMask, DensityMap, PushOutMap};
 pub use grid::{footprint, footprint_raw, side, LayerGrid, TexRect, WorldSize, MARGIN, TILE};
 pub use plugin::{MapsMetrics, MapsPlugin, MapsSet};
 pub use position_hash::{position_hash_system, HashEntry, LayerHash, PositionHash};

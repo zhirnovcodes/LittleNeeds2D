@@ -7,6 +7,9 @@ publish.workspace = true
 [dependencies]
 ln_core = { path = "../core" }
 maps = { path = "../maps", features = ["testkit"] }
+physics = { path = "../physics" }
+pathfinding = { path = "../pathfinding" }
+vision = { path = "../vision" }
 # "web" (bevy_app) selects the browser task-pool path that matches bevy_platform's "web" below.
 bevy_app = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }

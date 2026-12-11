@@ -1,5 +1,5 @@
 [watch]
-watch = ["../core/src", "../maps/src", "src", "index.html"]
+watch = ["../core/src", "../maps/src", "../physics/src", "../pathfinding/src", "../vision/src", "src", "index.html"]
 
 # Runs the workspace tests before every build. A failing test fails the build, by design.
 [[hooks]]

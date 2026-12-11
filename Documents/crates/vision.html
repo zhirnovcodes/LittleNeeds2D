@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vision crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-11</span>
+<h1>vision: what a creature sees in front of it</h1>
+<p class="lead">Near-sighted only. The world has one map resolution, so a creature reads the full-resolution colour presence masks in a circle of radius <b>P texels</b> around itself, skipping the texels its own body covers. For each target colour mask it records how many texels match and the nearest one. Grass hides what lies beneath it. Each creature is scanned once every 15 ticks, spread evenly over the ticks.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> the vision components, the circle scan over <code>ColorMap::seen_mask</code>, time-slicing, writing core's <code>VisionResult</code>.</li>
+<li><b>Out:</b> far-sighted vision and LOD maps (not in v0), scoring what was seen (needs), Safety from danger in view (stats).</li>
+<li><b>Depends:</b> <code>ln_core</code> (<code>VisionResult</code>, <code>VisionHit</code>, <code>ColorMask</code>, <code>LayerGroup</code>, <code>SimTick</code>, <code>in_slice</code>, <code>TickSet</code>), <code>maps</code> (reads <code>ColorMap</code>, <code>WorldSize</code>), <code>bevy_ecs</code>, <code>bevy_app</code>, <code>arrayvec</code>. Not physics and not pathfinding (same row). Dev: <code>maps</code> with <code>testkit</code>, <code>bevy_time</code>.</li>
+<li><b>Bevy first:</b> runs in <code>FixedUpdate</code>, core's <code>TickSet::Behaviour</code>, after maps' <code>MapsSet::Color</code>. Slicing uses core's <code>in_slice</code>; the per-creature loop is <code>Query::par_iter_mut</code> (single-threaded on WASM, parallel natively, no change needed). Bevy has no grid visibility query, so the scan is ours (about 80 lines).</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/vision/
+  src/lib.rs          re-exports, VisionSet
+  src/components.rs   NearSightedVision, VisionTargets, VisionTarget
+  src/scan.rs         View, scan(): pure, no ECS, unit-tested
+  src/plugin.rs       VisionPlugin, VisionConfig, VisionMetrics, attach_system, scan_system
+  tests/v1_v7.rs
+  examples/run.rs     JSON only
+  README.md           contract: reads Transform2, ColorMap; writes VisionResult
+crates/testbed/src/vision_host.rs   the Vision tab</pre>
+
+<h2>3. Types</h2>
+<pre>/// Which layer groups a creature can look at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Groups { Lower, Higher, Both }
+
+#[derive(Component, Clone, Copy, Debug)] pub struct NearSightedVision {
+    pub range: u16,        // P: circle radius in texels (1 texel = 0.1 m = 4×4 screen px). Minnow 15, pike 40
+    pub groups: Groups,    // which layer groups are read at all
+}
+
+#[derive(Clone, Copy, Debug)] pub struct VisionTarget {
+    pub mask: ColorMask,   // built once from a ColorRange (ColorRange::to_mask)
+    pub group: LayerGroup, // which group to look in for it
+}
+/// Up to MAX_VISION_TARGETS (8). VisionResult.hits[i] answers targets[i].
+#[derive(Component, Clone, Debug, Default)] pub struct VisionTargets(pub ArrayVec&lt;VisionTarget, MAX_VISION_TARGETS&gt;);
+
+#[derive(Resource, Clone)] pub struct VisionConfig {
+    pub every: u32,        // ticks between two scans of one creature: 15 (0.5 sim s)
+}
+#[derive(Resource, Default, Clone)] pub struct VisionMetrics {
+    pub scans: u32, pub texels: u64, pub scan_ms: f64,   // this tick
+}
+
+/// Pure scan: everything precomputed for one creature.
+pub struct View { pub centre: Vec2 /* texel units */, pub r2: f32, pub own: TexRect /* own footprint */ }
+pub fn scan(map: &amp;ColorMap, ws: WorldSize, v: &amp;View, groups: Groups,
+            targets: &amp;[VisionTarget], out: &amp;mut VisionResult);</pre>
+<p>A creature needs <code>Transform2</code>, <code>NearSightedVision</code>, <code>VisionTargets</code>; the plugin adds <code>VisionResult</code> to such entities on first sight (an <code>Added&lt;NearSightedVision&gt;</code> system), so DNA and the host never have to.</p>
+
+<h2>4. How it works</h2>
+<h3>4.1 The circle</h3>
+<p>Work in texel units: <code>c = pos × 10</code>, texel <code>(x, y)</code> has centre <code>t = (x + 0.5, y + 0.5)</code>, <code>d = t − c</code>, <code>d2 = |d|²</code>. A texel is in view when</p>
+<pre>d2 ≤ range²   and   (x, y) not in own footprint</pre>
+<p>Only rows of the circle's bounding box clipped to the world are visited, and each row only between its circle edges, so a scan reads about <code>π · range²</code> texels: cost scales with range² (V7). The texels under the creature's own footprint (core's <code>footprint</code> of its position and size) are skipped, so it never sees itself. A body sharing those texels is not seen there either, only in the texels around them.</p>
+
+<h3>4.2 Matching</h3>
+<p>For each texel in view and each group the creature looks at (<code>Groups</code>), read <code>m = map.seen_mask(group, x, y)</code> once: grass replaces the layer below when present, so a minnow under weed reads as weed (V2). For every target <code>i</code> whose group is that group: if <code>m.contains_any(target.mask)</code>, then <code>count += 1</code>, and if <code>d2 &lt; best_d2[i]</code> it becomes the nearest (first in row order on ties). Targets whose group is not looked at stay at count 0 and nearest <code>None</code> (V4). At the end: <code>dist = √best_d2 / 10</code> metres, <code>scanned</code> = texels in view, <code>tick</code> = <code>SimTick</code>. The masks are 32-bit, so one AND per target per texel.</p>
+
+<h3>4.3 Slicing, order, threads</h3>
+<pre>TickSet::Behaviour: MapsSet::Color → VisionSet::Scan (attach → scan) → needs, stats (later)</pre>
+<p>Creature <code>e</code> is processed when <code>in_slice(e.index(), every, tick)</code>, so with <code>every = 15</code> one fifteenth of the creatures scan each tick and each creature exactly once per 15 ticks (V5). <code>ColorMap</code> is read-only during the scan and each creature writes only its own <code>VisionResult</code>, so <code>par_iter_mut</code> is safe. Budget at 2,000 creatures, range 30: 133 scans × ~2,800 texels × 2 groups ≈ 0.75 M mask reads per tick (one group: half that).</p>
+
+<h2>5. Plugin</h2>
+<p><code>VisionPlugin</code> needs <code>CorePlugin</code> and <code>MapsPlugin</code>. It inserts <code>VisionConfig::default()</code> and <code>VisionMetrics</code>, and adds <code>attach_system</code> then <code>scan_system</code> in <code>VisionSet::Scan</code>, configured inside <code>TickSet::Behaviour</code> after <code>MapsSet::Color</code>.</p>
+
+<h2>6. Test page: a Vision tab</h2>
+<p>A tab on the shared testbed page running core, maps, physics and vision. The page itself turns what creatures see into <code>MoveIntent</code>, so vision can be watched working:</p>
+<ul>
+<li><b>Chase and run-away targets.</b> Each creature A gets 2 chase targets: the colour buckets of two random other creatures B. For every such pair, B gets A's colour as a <b>run-away target</b>. Both kinds are ordinary <code>VisionTarget</code>s (the crate does not know the difference); the page remembers which index is which.</li>
+<li><b>Moving.</b> After each scan: if any run-away target is seen, move directly away from the nearest one at full speed; otherwise if a chase target is seen, move to its nearest hit; otherwise wander to a random point. Chases and escapes should be visible at a glance.</li>
+</ul>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>N creatures (default 150, seed adjustable), random colour, Ground or Crowd, size 1–3, range 8–40, groups matching their layer (20% Both), chase and run-away targets as above (at most 8 in all; extra run-away targets are dropped and logged). Static grass: 6 LowerGrass patches (algae green) and 6 HigherGrass patches (weed green), 10–30 texels; 4 rocks.</td></tr>
+<tr><td>Click</td><td>Select a creature (nearest to the click). Shift-click: drop a 1-texel probe of target 0's colour there.</td></tr>
+<tr><td>Views</td><td>Layer picker: raw layer masks or the seen mask of Lower / Higher (grass on top). Selected creature: its circle, texels in view shaded, matches per target in that target's colour, a line to each nearest hit (solid for chase, dashed red for run-away). Toggle: outline every circle. Each creature drawn with a small mark for its state: chasing, fleeing, wandering.</td></tr>
+<tr><td>Config</td><td>Sliders: slice interval (1–30), range scale (0.5–2×). Run, Step, speed 0.5–4.</td></tr>
+<tr><td>Metrics</td><td>Creatures chasing / fleeing / wandering, scans per tick, texels per tick, scan ms, µs per creature, texels per creature; for the selected creature its <code>VisionResult</code> (count, nearest, dist per target, scanned, tick).</td></tr>
+<tr><td>Log</td><td>Selected creature: one line per scan (tick, hits, chosen move); warnings when a target list exceeds 8.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p vision --release --example run -- --creatures 2000 --ranges 10,20,40 --ticks 150</pre>
+<p>A testkit world filled with random coloured bodies and grass patches (no physics). For each range it runs the ticks and prints one JSON line: <code>{"range":20,"scans":…,"texels_per_scan":…,"us_per_scan":…,"ms_per_tick":…}</code>.</p>
+
+<h2>8. Tests</h2>
+<p>Tests build a world with maps' testkit, spawn bodies with <code>Transform2</code> + <code>Render</code>, let <code>MapsSet::Color</code> paint them. Except V5 they use <code>every: 1</code>.</p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>V1</td><td>Range</td><td>Viewer with range 20. A 1-texel target at 19 texels: count 1. Moved to 21 texels: count 0. Repeated in +x, −y and diagonal directions. A target inside the viewer's own footprint: count 0.</td></tr>
+<tr><td>V2</td><td>Hiding</td><td>A pike (Higher) and a minnow on Crowd 5 texels away, inside a HigherGrass patch: count 0; minnow moved out of the patch: count 1. A Lower scanner and a snail on Ground under LowerGrass: count 0; outside: 1.</td></tr>
+<tr><td>V3</td><td>Nearest hit</td><td>200 random 1-texel targets (seeded) around a viewer. Brute force over every world texel with the in-view test of 4.1: <code>nearest</code> and <code>dist</code> equal it exactly (same tie rule).</td></tr>
+<tr><td>V4</td><td>Layer choice</td><td>Lower-only viewer, a target in group Higher whose colour sits on Crowd next to it: count 0, nearest None; the Lower target in the same scan still counts.</td></tr>
+<tr><td>V5</td><td>Slicing</td><td>300 viewers, <code>every = 15</code>, 150 ticks. Each viewer's <code>VisionResult.tick</code> changes exactly 10 times, always 15 ticks apart; each tick scans 20 ± 1 viewers.</td></tr>
+<tr><td>V6</td><td>Count</td><td>Random blobs of matching and non-matching colours. Count per target equals the brute-force number of in-view texels whose seen mask matches; <code>scanned</code> equals the brute-force in-view texel count.</td></tr>
+<tr><td>V7</td><td>Bench</td><td>Ranges 10, 20, 40 on the same world. Logs µs and texels per scan. Asserts only texels: each doubling of range gives 4× ± 10%. Time is logged, not asserted.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>VI1</td><td>P is in texels (0.1 m each; one texel is drawn as 4×4 screen pixels), stored per creature as <code>range: u16</code>. Distances in <code>VisionResult</code> stay in metres, as core defines them.</td><td>decided by you</td></tr>
+<tr><td>VI2</td><td>The view is a plain circle of radius P around the creature: no facing, no field of view.</td><td>decided by you</td></tr>
+<tr><td>VI3</td><td>A creature's own footprint is not scanned, so it never sees itself.</td><td>decided by you</td></tr>
+<tr><td>VI4</td><td>One global scan interval (<code>VisionConfig.every</code> = 15 ticks, 0.5 sim s) through <code>in_slice</code>, matching needs' re-decide rate. Per-creature intervals are not needed in v0.</td><td>recommended</td></tr>
+<tr><td>VI5</td><td>A target is a (mask, layer group) pair; <code>NearSightedVision.groups</code> decides which groups are read at all.</td><td>decided by you</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>V1–V7 pass in <code>cargo test -p vision --release</code>.</li>
+<li>The Vision tab shows a selected creature's circle, matches and nearest hits; creatures chase their targets and run from their hunters; creatures under grass vanish from the seen view and are not chased.</li>
+<li><code>examples/run.rs</code> prints JSON per range, with texels per scan growing as range².</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

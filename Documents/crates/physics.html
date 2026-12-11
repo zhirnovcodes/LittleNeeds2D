@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>physics crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved 2026-12-11</span>
+<h1>physics: bodies spread by density, no collisions</h1>
+<p class="lead">Every body adds its density to its layer's map. The push-out field is the negative gradient of that density: crowds and rocks push bodies apart, and denser things push harder. Push-out shifts position directly; velocity only carries inertia, friction and the body's own movement. There are no collisions and no impulses.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> fill <code>DensityMap</code> and <code>PushOutMap</code> (defined in maps), bake static density into <code>StaticBase.density</code>, move bodies toward a <code>MoveIntent</code>, inertia, friction, integration, keeping bodies inside the world.</li>
+<li><b>Out:</b> collisions, impulses, hard walls (decided: a fast body may tunnel through a rock), rotation, pathfinding (own crate).</li>
+<li><b>Depends:</b> <code>ln_core</code>, <code>maps</code>, <code>bevy_ecs</code>, <code>bevy_app</code>. Dev: <code>bevy_time</code>, <code>serde_json</code>, <code>maps</code> with <code>testkit</code>.</li>
+<li><b>Bevy first:</b> the tick is Bevy's <code>FixedUpdate</code> via core's <code>TickSet::Physics</code>; <code>Vec2</code> from bevy_math; dt is the fixed <code>Res&lt;Time&gt;</code> delta (1/30 s). Bevy has no 2D density solver, so the fields are ours. The density fill reuses maps' <code>TileBins</code> and <code>run_fill</code>, so it is phase-safe for threads later.</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/physics/
+  src/lib.rs          re-exports, PhysicsSet
+  src/components.rs   RigidBody, Dynamic, MoveIntent
+  src/config.rs       PhysicsConfig
+  src/density.rs      density_bake_system, density_fill_system
+  src/push_out.rs     push_out_system, sample_push
+  src/motion.rs       move_system, dynamics_system
+  src/plugin.rs       PhysicsPlugin, PhysicsMetrics
+  tests/p1_p7.rs      P1–P7
+  examples/run.rs     scenarios and the P8 bench, JSON only
+  README.md</pre>
+
+<h2>3. Components and resources</h2>
+<p>Static bodies reuse maps' <code>MapStatic</code> tag: one tag means "never moves" for colour, comfort and density.</p>
+<pre>/// Takes part in physics. Density is added to every texel of the footprint, per texel.
+/// Which collision layers a body fills: a bit mask, like a C# [Flags] enum. Lives in maps, next to CollisionLayer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct CollisionMask(pub u8);
+impl CollisionMask {
+    pub const NONE: Self = Self(0);
+    pub const GROUND: Self = Self(1 &lt;&lt; 0);
+    pub const CROWD: Self = Self(1 &lt;&lt; 1);
+    pub const BOTH: Self = Self(0b11);
+    pub const fn of(l: CollisionLayer) -&gt; Self;           // the single-layer mask
+    pub const fn contains(self, l: CollisionLayer) -&gt; bool;
+    pub fn layers(self) -&gt; impl Iterator&lt;Item = CollisionLayer&gt;;
+}
+impl BitOr for CollisionMask { .. }                         // GROUND | CROWD == BOTH
+
+/// Takes part in physics. Density is added to every texel of the footprint, per texel, on every layer in `layers`.
+#[derive(Component, Clone, Copy)] pub struct RigidBody { pub density: f32, pub layers: CollisionMask }
+impl RigidBody {
+    pub fn on(density: f32, group: LayerGroup) -&gt; Self;    // its own group's layer: the usual case
+    pub fn both(density: f32) -&gt; Self;                     // blocks both layers, e.g. a high rock
+}
+// e.g. minnow 1 (own layer), pike 3 (own layer), small rock 50 (GROUND), high rock 50 (BOTH)
+
+/// A body that moves. Statics (MapStatic) have no Dynamic and are never moved.
+#[derive(Component, Clone, Copy)] pub struct Dynamic {
+    pub inertia: f32,    // mass-like, &gt; 0: divides push-out and movement force
+    pub velocity: Vec2,  // m/s
+    pub friction: f32,   // 1/s: velocity decays by exp(-friction · dt) each tick
+}
+
+/// Where the body wants to go. Removed by nobody here: the caller (actions, host) owns it.
+#[derive(Component, Clone, Copy)] pub struct MoveIntent { pub target: Vec2, pub speed: f32 }   // m, m/s
+
+#[derive(Resource, Clone)] pub struct PhysicsConfig {
+    pub push: f32,         // m/s per unit of density gradient (density per texel, per texel): 0.1
+    pub max_push: f32,     // cap on the push shift, m/s: 3.0
+    pub move_gain: f32,    // how fast velocity reaches the wanted velocity, 1/s, before inertia: 8.0
+    pub arrive: f32,       // slow down inside this distance of the target, m: 0.5
+    pub jitter: f32,       // see 4.3, m/s per unit of overlapping density: 0.1
+    pub bank_density: f32, // density of everything outside the world, the pond bank: 100
+    pub stabilise: f32,    // stabiliser: share of the new push taken each tick, 0..1 (1 = off): 0.25
+    pub settle: f32,       // stabiliser dead zone, m/s: a smoothed push below this is 0: 0.02
+}
+
+#[derive(Resource, Default, Clone)] pub struct PhysicsMetrics {
+    pub density_ms: f64, pub push_ms: f64, pub motion_ms: f64,
+    pub bodies: u32, pub oversize: u32, pub max_density: f32, pub max_speed: f32,
+}</pre>
+
+<h2>4. How it works</h2>
+<h3>4.1 Density fill (every tick)</h3>
+<p>Copy <code>StaticBase.density</code> into <code>DensityMap</code>, then add every moving body: <code>density[l][texel] += body.density</code> over its footprint, for every layer <code>l</code> in <code>body.layers</code>. Bodies normally fill only their own group's layer (<code>RigidBody::on</code>): Lower bodies fill Ground, Higher bodies fill Crowd, so the two groups never push each other (P5). A body whose mask has both bits fills both, so it pushes both groups: a high rock. A moving body still samples its push from its own group's layer only. Bins and phases come from maps (<code>TileBins&lt;f32&gt;</code>, ring 0, <code>run_fill</code>); bodies larger than the spill go to the oversize pass. Sums are plain f32.</p>
+<p><b>Static bake.</b> When <code>StaticBase.version</code> changes (maps bumps it whenever a static is added, moved or removed), physics clears <code>base.density</code> and adds every <code>MapStatic</code> body with a <code>RigidBody</code>. Runs right after <code>MapsSet::Bake</code>.</p>
+
+<h3>4.1b Exact squares, not whole texels (PH10)</h3>
+<p>A body covers an exact square of side max(1, size) texels centred on its position, so texels on its edges are covered only partly. Density is added in proportion to the covered share of each texel, and a body reads the push with the same weights (<code>Coverage</code>). Both then change smoothly as a body moves: a fraction of a texel changes the push a little, never in one jump. With whole-texel footprints, a walker pressed against a rock stepped in (full push out), stepped out (no push) and walked in again every tick; now it finds the point where push equals walking and rests there. Its own density still cancels exactly, because it adds and reads through the same square. The tile bins use ring 1, since the square can reach one texel past the whole-texel footprint.</p>
+<h3>4.2 Push-out field (every tick, gather)</h3>
+<p>For every texel of both layers, each cell reads its 4 neighbours and writes only itself:</p>
+<pre>g  = ( (D[x+1,y] - D[x-1,y]) / 2 , (D[x,y+1] - D[x,y-1]) / 2 )   // outside the world: D = bank_density
+PushOut[x,y] = [-g.x, -g.y, |g|]                                     // points from dense to sparse</pre>
+<p>This is pure maths: a step from 0 to density d gives a push of d/2 at the edge, so a rock of density 50 pushes 25 times harder than a minnow of density 1. Every texel beyond the map edge counts as <code>bank_density</code>, the densest thing in the pond, so the whole border pushes inward like a bank.</p>
+
+<h3>4.3 Sampling the push for one body</h3>
+<p>A body sums <code>PushOut</code> over its own footprint and divides by the footprint area. Its own density cancels exactly: with central differences, the sum of the gradient over a box telescopes to the box's edges, where its own step contributes <code>+d</code> and <code>−d</code>. So a body is pushed only by others.</p>
+<p><b>Stacked bodies.</b> Bodies stacked on exactly the same footprint also cancel each other, so a pile would never spread. When the density under a body minus its own (the overlap) is above 0 and the summed push is nearly 0, the body gets a push in a random direction of size <code>jitter · overlap</code>. The direction is drawn once per body from its own <code>SimRng</code> stream and kept while it overlaps, so the pile splits instead of shaking. The simulation is not deterministic, and this is fine.</p>
+
+<h3>4.4 Motion (every tick, per body, no shared writes)</h3>
+<pre>// move_system: MoveIntent -&gt; velocity
+to     = target - pos;  dist = |to|
+want   = if dist &lt; 0.01 { 0 } else { to / dist · min(speed, speed · dist / arrive) }
+v     += (want - v) · min(1, move_gain · dt / inertia)
+
+// dynamics_system
+v     *= exp(-friction · dt)
+raw    = clamp_len(push_sample · cfg.push / inertia, cfg.max_push)
+smooth = smooth + (raw - smooth) · stabilise          // PushSmooth, required by Dynamic
+shift  = if |smooth| &lt; settle { 0 } else { smooth }
+pos   += (v + shift) · dt
+pos    = keep inside [0, w) × [0, h) m; the velocity component into the edge is set to 0</pre>
+<p><b>Stabiliser.</b> Footprints snap to whole texels, so a body between neighbours can sample a push that flips direction every tick, and the stacked-body jitter can switch on and off. Each body keeps a smoothed push (<code>PushSmooth</code>, added automatically with <code>Dynamic</code> as a Bevy required component) and moves only part of the way to the new push each tick, so flips average out; a leftover push below <code>settle</code> counts as zero, so balanced bodies come to rest.</p>
+<p>Push-out never enters velocity (decided), so a pile settles calmly instead of bouncing. A body slower than 0.001 m/s with no intent and no push snaps to 0 so it really stops (P3). A NaN or infinite position or velocity is replaced by the last good value and logged once (P6).</p>
+
+<h3>4.5 Order inside the physics tick</h3>
+<pre>TickSet::Physics:
+  MapsSet::Bake → PhysicsSet::Bake → MapsSet::Hash → PhysicsSet::Density → PhysicsSet::PushOut → PhysicsSet::Move → PhysicsSet::Dynamics</pre>
+<p>The position hash is built before bodies move, so behaviour systems in this tick see positions from the start of the tick. That is the GDD's order (hash, density, push-out, move, dynamics).</p>
+
+<h3>4.6 Threads later</h3>
+<p>Density fill is the scatter step and uses the tile phases. Push-out is a gather: one writer per cell. Motion writes only each body's own components. All three can become <code>par_iter</code> without locks.</p>
+
+<h2>5. Plugin</h2>
+<p><code>PhysicsPlugin</code> needs <code>CorePlugin</code> and <code>MapsPlugin</code> first. It inserts <code>PhysicsConfig::default()</code> and <code>PhysicsMetrics</code>, configures the sets above, and adds <code>density_bake_system</code> (run if <code>StaticBase.version</code> changed), <code>density_fill_system</code>, <code>push_out_system</code>, <code>move_system</code> and <code>dynamics_system</code>.</p>
+
+<h2>6. Test page: a Physics tab</h2>
+<p>A new tab on the shared testbed page (<a href="testbed.html">testbed.html</a>); same top bar (N, seed, speed, pause, step, lag).</p>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>N random bodies (default 500): random colour, layer Ground or Crowd, size 0.5–6 texels, density 0.5–3, inertia 0.5–3, friction 0.5–3, random starting velocity up to 1 m/s. Plus 6 random rocks: static, size 10–24, density 50; half are <b>small rocks</b> (mask GROUND: only Lower bodies are blocked, Crowd swims over) and half <b>high rocks</b> (mask BOTH). The view marks high rocks with an outline.</td></tr>
+<tr><td>Presets</td><td><b>Random</b> (above), <b>Pile-up</b> (20 bodies in one cell, as P1), <b>Rock wall</b> (a wall of rocks and 50 walkers aimed at it). Buttons, not tests.</td></tr>
+<tr><td>Views</td><td>bodies (squares of their colour); density per collision layer (black 0 → white at the slider's max); push-out magnitude heat map with a direction arrow every 8 texels.</td></tr>
+<tr><td>Click</td><td>Gives every moving body on the chosen layer a <code>MoveIntent</code> to the clicked point at the speed slider's value; right click removes the intents.</td></tr>
+<tr><td>Config</td><td>Sliders for every <code>PhysicsConfig</code> field, applied live.</td></tr>
+<tr><td>Metrics</td><td>density / push-out / motion ms, bodies, oversize, max density, max speed.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p physics --release --example run -- --scenario random --bodies 2000 --ticks 600
+cargo run -p physics --release --example run -- --bench          # P8: 1k, 10k, 100k bodies</pre>
+<p>Scenarios: <code>random</code>, <code>pileup</code>, <code>wall</code>. One JSON line every 100 ticks with the metrics, then a summary. <code>--bench</code> prints one JSON line per body count with the mean ms per tick of each set.</p>
+
+<h2>8. Tests</h2>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>P1</td><td>Pile-up: 20 bodies in one cell spread out within 2 sim s</td><td>20 bodies, size 1, density 1, inertia 1, friction 2, all at the centre of one texel of an empty 64×64 world. Run 60 ticks. No texel's density is above 2 (no more than 2 bodies still on one texel), and the bodies cover at least 15 distinct texels.</td></tr>
+<tr><td>P2</td><td>Rock holds a walker <span class="tag">changed, needs approval</span></td><td>Was “no body crosses static density in 60 s”. With density-only walls a fast body can tunnel through, so: a static rock (size 20, density 50) and 10 walkers (size 2, density 1, inertia 1) with <code>MoveIntent</code> through the rock at 1 m/s. Run 10 sim s. No walker's centre ever enters the rock's footprint. Walkers at normal speed are held; fast ones are allowed through by design.</td></tr>
+<tr><td>P3</td><td>Friction: a body stops within the expected distance ± 5 %</td><td>One body, no intent, empty world, v0 = 1 m/s, friction 2. Expected distance = v0 · dt · r / (1 − r) with r = exp(−friction · dt). Run until it stops (speed 0); distance within 5 %.</td></tr>
+<tr><td>P4</td><td>Move intent: reaches its target within 1 texel</td><td>One body, intent 3 m away at 1 m/s. Within 3 s / 1 m/s + 2 s it is within 0.1 m of the target, and its top speed never exceeds 1.05 m/s.</td></tr>
+<tr><td>P5</td><td>Layers apart: Lower never pushes Higher</td><td>A Ground pile of 20 bodies and one Crowd body at the same spot. The Crowd body's push sample is exactly 0 and it does not move; the Crowd density map holds only its own density. Then a small rock (GROUND) and a high rock (BOTH), density 50: the small rock appears only in Ground density, the high rock in both, and a Crowd walker into each passes the small rock and is held by the high one.</td></tr>
+<tr><td>P6</td><td>Long run: 10 sim minutes, no NaN, all inside</td><td>Testkit world of 2,000 bodies plus rocks, random intents re-picked every 60 ticks, 18,000 ticks. Every tick: no NaN in positions, velocities or maps; every body inside the world.</td></tr>
+<tr><td>P7</td><td>Speed invariance within 10 %</td><td>The same seeded world run 30 sim s at x0.5 and at x4 (ManualDuration frames, as C1). Mean speed and the spread (mean distance from the centroid) match within 10 %. Runs are not identical; the statistics are close.</td></tr>
+<tr><td>P8</td><td>Bench at 1k, 10k, 100k bodies</td><td>The example's <code>--bench</code>; logged, no threshold yet.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>PH1</td><td>Walls are density only. A fast body may tunnel through a rock.</td><td>decided by you</td></tr>
+<tr><td>PH2</td><td>Push-out shifts position, divided by inertia; it never enters velocity.</td><td>decided by you</td></tr>
+<tr><td>PH3</td><td>P2 reworded as above.</td><td>needs your approval</td></tr>
+<tr><td>PH10</td><td>Density is added and push is read by exact covered area (4.1b), so the push is continuous in position. Walkers at a rock wall: 0 direction flips per second after 20 s (was a flip every tick). <code>jitter</code> default 0.05 → 0.1 so P1 still spreads in 2 s. P5 checks the texels a rock covers fully.</td><td>decided by you</td></tr>
+<tr><td>PH9</td><td>Stabiliser pass: each body smooths its push over ticks (<code>stabilise</code> 0.25) with a dead zone (<code>settle</code> 0.02 m/s), so bodies between others stop shaking.</td><td>decided by you</td></tr>
+<tr><td>PH8</td><td><code>RigidBody.layers</code> is a <code>CollisionMask</code> bit mask (GROUND, CROWD, BOTH), defined in maps beside <code>CollisionLayer</code>. Small rocks block Ground only; high rocks block both.</td><td>decided by you</td></tr>
+<tr><td>PH7</td><td>Everything beyond the map edge counts as <code>bank_density</code> (100), so the border pushes bodies inward.</td><td>recommended</td></tr>
+<tr><td>PH4</td><td>Statics reuse maps' <code>MapStatic</code>; there is no separate physics Static tag.</td><td>recommended</td></tr>
+<tr><td>PH5</td><td>A body is pushed by the average push under its whole body, not just its centre. Its own density then cancels out by itself, so only other bodies and rocks push it. Bodies stacked exactly on top of each other also cancel each other, so each gets a small push in a random direction to split the pile (4.3).</td><td>recommended</td></tr>
+<tr><td>PH6</td><td>The push-out field is computed for the whole map every tick (a gather over 2 × 40,960 texels), not only under bodies: simple, and the page and later crates can read it.</td><td>recommended</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>P1–P7 pass in <code>cargo test -p physics --release</code>; the example's bench prints P8.</li>
+<li>The Physics tab shows bodies, density and push-out, the presets work, and clicking sends bodies to a point.</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

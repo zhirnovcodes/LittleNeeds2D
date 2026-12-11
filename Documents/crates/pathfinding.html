@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pathfinding crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved 2026-12-11</span>
+<h1>pathfinding: routes around dense areas</h1>
+<p class="lead">A* on a coarse grid of 4×4-texel nodes built from the density map. Cost is 1 plus density; nodes at or above a block density are walls. A clear straight line returns a single node. Each tick solves at most a budget of requests; the rest wait in a queue. Pathfinding only produces paths: it never moves a body.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> the nav grid per collision layer, a request queue with a per-tick budget, the straight-line fast path, A*, path shortening to at most 8 nodes, advancing a path's cursor as its body moves, re-requesting when a route is blocked or the goal moves more than 1 m.</li>
+<li><b>Out:</b> moving bodies (decided: the actions crate copies the current node into physics' <code>MoveIntent</code>; until then the test page does it), local avoidance (physics' push-out does that).</li>
+<li><b>Depends:</b> <code>ln_core</code>, <code>maps</code> (reads <code>DensityMap</code>), <code>bevy_ecs</code>, <code>bevy_app</code>, <code>arrayvec</code>. Not physics, so both crates can be built at the same time. Dev: <code>bevy_time</code>, <code>maps</code> with <code>testkit</code>.</li>
+<li><b>Bevy first:</b> runs in core's <code>TickSet::Behaviour</code> on <code>FixedUpdate</code>. Bevy has no grid pathfinder, so A* is ours (about 100 lines; a crate such as <code>pathfinding</code> would need its own graph copy every tick).</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/pathfinding/
+  src/lib.rs        re-exports, PathSet
+  src/grid.rs       NavGrid, NavLayer, build_nav_system, line_clear
+  src/astar.rs      solve(): fast path, A*, shortening
+  src/request.rs    PathRequest, Path, PathStatus, PathQueue, queue/solve/follow systems
+  src/plugin.rs     PathfindingPlugin, NavConfig, PathMetrics
+  tests/f1_f6.rs
+  examples/run.rs   JSON only
+  README.md</pre>
+
+<h2>3. Types</h2>
+<pre>pub const NODE: u32 = 4;          // texels per node side: 256×160 texels → 64×40 nodes
+pub const MAX_NODES: usize = 8;
+
+#[derive(Resource, Clone)] pub struct NavConfig {
+    pub block_density: f32,   // a node whose densest texel is at or above this is a wall: 20
+    pub budget: u32,          // requests solved per tick: 50
+    pub fast_path_cost: f32,  // a straight line is "clear" if no node on it costs more than this: 2.0
+    pub replan_dist: f32,     // goal moved more than this, m: re-request: 1.0
+    pub nav_every: u32,       // ticks to refresh the whole grid, one slice of rows per tick: 15 (0.5 s)
+    pub check_every: u32,     // ticks between one path's blocked checks, staggered by entity: 10
+}
+
+pub struct NavLayer { pub w: u32, pub h: u32, pub cost: Vec&lt;f32&gt;, pub wall: Vec&lt;bool&gt; }   // row-major nodes
+#[derive(Resource)] pub struct NavGrid { pub layers: [NavLayer; 2] }                       // by CollisionLayer
+
+/// Ask for a route. Set or change it; the queue notices (Changed). Layer = the body's collision layer.
+#[derive(Component, Clone, Copy)] pub struct PathRequest { pub goal: Vec2, pub layer: CollisionLayer }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum PathStatus { Queued, Ready, Arrived, Failed }
+
+/// The answer. Nodes are world positions in metres (node centres, the last is the exact goal).
+#[derive(Component, Clone)] pub struct Path {
+    pub nodes: ArrayVec&lt;Vec2, MAX_NODES&gt;,
+    pub cursor: u8,            // the node the body is heading for
+    pub status: PathStatus,
+    pub goal: Vec2,            // the goal this path was solved for
+    pub partial: bool,         // the route needed more than 8 nodes; re-requested when the last is reached
+}
+impl Path { pub fn current(&amp;self) -&gt; Option&lt;Vec2&gt;; }   // None unless Ready
+
+#[derive(Resource, Default)] pub struct PathQueue { pub waiting: VecDeque&lt;Entity&gt; }
+#[derive(Resource, Default, Clone)] pub struct PathMetrics {
+    pub nav_ms: f64, pub solve_ms: f64, pub queued: u32, pub solved_this_tick: u32,
+    pub fast_paths: u32, pub astar: u32, pub failed: u32, pub max_expanded: u32,
+}</pre>
+
+<h2>4. How it works</h2>
+<h3>4.1 Nav grid (in slices, whole grid every 0.5 s)</h3>
+<p>For each collision layer and each 4×4 block of texels: <code>cost = 1 + mean density</code>, <code>wall = max density ≥ block_density</code>. A gather: each node reads its 16 texels and writes only itself. The grid is not rebuilt in one go: each tick refreshes the rows where <code>row % nav_every == tick % nav_every</code> (core's <code>in_slice</code>), so the whole grid is current within <code>nav_every</code> ticks and the cost is spread evenly (about 0.01 ms per tick). Nodes beyond the map edge are walls: the bank. Crowds of light bodies raise cost but stay below the block density, so they are never walls (F6); rocks (density 50) are.</p>
+
+<h3>4.2 Queue and budget</h3>
+<ul>
+<li><code>queue_system</code>: for each <code>Changed&lt;PathRequest&gt;</code>, if the entity has no <code>Path</code>, or its goal moved more than <code>replan_dist</code>, or the path failed, set <code>Path.status = Queued</code> and push the entity to the back of <code>PathQueue</code> (once).</li>
+<li><code>solve_system</code>: pop up to <code>budget</code> entities (skipping despawned ones and ones no longer Queued), solve each, write its <code>Path</code>. Everything else waits for later ticks in order (F4). Callers keep moving straight toward the goal meanwhile.</li>
+</ul>
+
+<h3>4.3 Solving one request</h3>
+<ol>
+<li>Start node = the body's node, goal node = the goal's node. A goal inside a wall or outside the world: <code>Failed</code> at once.</li>
+<li><b>Fast path:</b> walk the node line (Bresenham, with both neighbours checked on diagonal steps). If no node on it is a wall and none costs more than <code>fast_path_cost</code>, the path is the single node <code>[goal]</code> (F1).</li>
+<li><b>A*:</b> 8 neighbours, step cost = step length × the mean cost of the two nodes, octile heuristic, no diagonal moves past a wall corner. Open set is a binary heap; closed and g-scores are flat arrays reused between requests. The open set empties when the goal is walled in, so the search ends having visited each reachable node at most once (at most 2,560): <code>Failed</code>, never a hang (F3).</li>
+<li><b>Shorten:</b> from the start, jump to the farthest later node still reachable by a clear line (same test as the fast path), repeat. Keep up to 8 nodes; the last is the exact goal. If more than 8 remain, keep the first 8 and set <code>partial</code>: the body follows those and asks again from there.</li>
+</ol>
+
+<h3>4.4 Following and replanning</h3>
+<p><code>follow_system</code> (every tick, needs the body's <code>Transform2</code>): when the body is within 0.15 m of the current node, advance the cursor; past the last node the status becomes <code>Arrived</code>, or, if <code>partial</code>, the path is queued again from where the body is. Each path checks the line from its body to its current node once every <code>check_every</code> ticks, staggered so each entity checks on its own tick (<code>in_slice(entity.index(), check_every, tick)</code>); if a wall now stands on it (a rock was placed, a crowd grew past the block density), the path is queued again (F5).</p>
+
+<h3>4.5 Order and threads</h3>
+<pre>TickSet::Behaviour: PathSet::Nav → PathSet::Queue → PathSet::Solve → PathSet::Follow</pre>
+<p>The grid is read-only while solving, and each request writes only its own <code>Path</code>, so solving can later run as <code>par_iter</code> over the popped batch with one scratch buffer per thread.</p>
+
+<h2>5. Plugin</h2>
+<p><code>PathfindingPlugin</code> needs <code>CorePlugin</code> and <code>MapsPlugin</code>. It inserts <code>NavConfig::default()</code>, <code>NavGrid</code> sized from <code>WorldSize</code>, <code>PathQueue</code> and <code>PathMetrics</code>, and adds the four systems in the sets above.</p>
+
+<h2>6. Test page: a Paths tab</h2>
+<p>A tab on the shared testbed page that runs core, maps, physics and pathfinding together. The page itself bridges paths to movement: each tick it sets <code>MoveIntent.target = path.current()</code> (or the goal while queued).</p>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>The top bar's N bodies, random colour, Ground or Crowd, size 1–4, density 0.5–2; 8 random rocks (static, size 10–30, density 50; half small rocks blocking Ground only, half high rocks blocking both layers, via physics' <code>CollisionMask</code>) and one wall of high rocks across the middle with a gap. Shift-click places a high rock, Alt-click a small one.</td></tr>
+<tr><td>Wander (default)</td><td>Each body, on its own staggered clock (<code>in_slice</code>, every 0.5–10 s, default 4 s), asks for a route to a random point within a range of itself (0.5–10 m, default 3 m). Short routes keep A* small and requests spread evenly: 2,000 bodies cost about 0.03 ms of solving per tick natively (max 0.23 ms). Real creatures will also path over short distances.</td></tr>
+<tr><td>Click</td><td>Left click: every body on the chosen layer gets a <code>PathRequest</code> to the click (with wander off). Shift-click places a high rock there, Alt-click a small one (tests replanning).</td></tr>
+<tr><td>Views</td><td>Bodies over a nav grid layer: node cost as shade, walls in dark red. Each body's path as a polyline to its nodes; queued bodies dotted, failed ones marked.</td></tr>
+<tr><td>Config</td><td>Sliders for block density, budget, fast-path cost.</td></tr>
+<tr><td>Metrics</td><td>nav / solve ms, queued, solved this tick, fast paths vs A*, failed, most nodes expanded by one request.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p pathfinding --release --example run -- --requests 1000 --rocks 20 --ticks 300</pre>
+<p>Builds a nav grid from a testkit world with random rocks written straight into the density map (no physics needed), files random requests and prints one JSON line per 50 ticks: solve ms, solved, fast paths, A*, failed, queue length.</p>
+
+<h2>8. Tests</h2>
+<p>Tests write density into <code>DensityMap</code> directly instead of running physics, so the crate is tested alone. Except F5, they set <code>nav_every: 1</code> so the grid is current after one tick.</p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>F1</td><td>Clear line: a single node</td><td>Empty world, request 10 m across. After one tick: <code>Ready</code>, one node, equal to the goal.</td></tr>
+<tr><td>F2</td><td>Around a wall: every node free</td><td>A wall of density 50 across the world with a gap at one end; start and goal on opposite sides. <code>Ready</code>, more than one node, every node in a non-wall node, and every segment between nodes passes the clear-line test. Then walk the segments with a test body: it reaches the goal.</td></tr>
+<tr><td>F3</td><td>Unreachable: Failed, never hangs</td><td>The goal enclosed by a ring of walls. One tick: <code>Failed</code>; nodes expanded ≤ 2,560.</td></tr>
+<tr><td>F4</td><td>Budget</td><td>200 requests in one tick, budget 50. Each tick solves ≤ 50; all 200 are <code>Ready</code> after 4 ticks, in the order they were asked.</td></tr>
+<tr><td>F5</td><td>Blocked route is re-requested</td><td>A ready path along a clear corridor; then write a wall across the corridor between the body and its current node. Within <code>check_every</code> ticks plus the grid refresh (25 ticks) the path is queued again and the new path avoids the wall.</td></tr>
+<tr><td>F6</td><td>Crowds cost, not walls</td><td>A band of density 5 (below block density 20) between start and goal, and a free detour twice as long. The path avoids the band when the detour is cheaper, and goes straight through it when the detour is walled off; it never fails.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>PF1</td><td>Pathfinding produces paths only; actions (later) and the test page turn them into <code>MoveIntent</code>.</td><td>decided by you</td></tr>
+<tr><td>PF2</td><td>Wall = a node whose densest texel reaches <code>block_density</code> (20); cost uses the mean. Everything beyond the map edge is a wall (the bank), matching physics' <code>bank_density</code>.</td><td>recommended</td></tr>
+<tr><td>PF3</td><td>The nav grid refreshes one slice of rows per tick, the whole grid every <code>nav_every</code> ticks (0.5 s). Each path checks for blocks on its own staggered tick. Work is spread evenly; nothing spikes.</td><td>decided by you</td></tr>
+<tr><td>PF4</td><td>At most 8 nodes per path; a longer route keeps its first 8 and asks again on reaching the 8th (<code>partial</code>).</td><td>decided by you</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>F1–F6 pass in <code>cargo test -p pathfinding --release</code>.</li>
+<li>The Paths tab routes bodies around the wall, shows paths and the grid, and replans when a rock is placed.</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>
