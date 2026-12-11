@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>testbed</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link data-trunk rel="rust" data-bin="testbed" data-wasm-opt="0">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0;padding:12px 16px 40px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+button,select,input{font:inherit}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:2}
+.bar label{display:inline-flex;gap:4px;align-items:center}
+.tabs button{border:1px solid var(--rule);background:var(--code);padding:4px 12px;cursor:pointer}
+.tabs button.on{border-color:var(--koi);color:var(--koi)}
+.speed button.on{border-color:var(--koi);color:var(--koi)}
+button{border:1px solid var(--rule);background:var(--code);color:var(--ink);padding:3px 9px;cursor:pointer;border-radius:4px}
+input[type=number]{width:72px}
+#status{font-family:ui-monospace,Consolas,monospace;color:var(--mute);margin-left:auto}
+.page{display:none}.page.on{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:12px}
+.panel{border:1px solid var(--rule);border-radius:6px;padding:10px;min-width:0}
+.panel h3{margin:0 0 6px;font-size:15px}
+.wide{grid-column:1/-1}
+canvas{display:block;max-width:100%;background:var(--code)}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre-wrap}
+.buckets{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+.bk{height:44px;border-radius:3px;color:#fff;text-shadow:0 0 3px #000;font-size:12px;display:flex;align-items:flex-end;justify-content:flex-end;padding:2px;box-sizing:border-box;border:2px solid transparent}
+.bk.in{border-color:#fff;box-shadow:0 0 0 2px #000 inset}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--rule);padding:3px 5px;text-align:right}th:first-child,td:first-child{text-align:left}
+.err{color:var(--koi)}
+.range{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.range input[type=number]{width:60px}
+#map{cursor:crosshair;image-rendering:pixelated}
+.sw{display:inline-block;width:14px;height:14px;border:1px solid var(--rule);vertical-align:middle;margin:1px}
+#log{height:220px;overflow:auto;background:var(--code);border:1px solid var(--rule);padding:6px}
+.lvl-warn{color:var(--koi)}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button></div>
+  <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
+  <label>seed <input id="seed" type="number" value="1"></label>
+  <button id="respawn">Respawn</button>
+  <button id="rand">Randomize</button>
+  <span class="speed"><button data-speed="0.5">x0.5</button><button data-speed="1" class="on">x1</button><button data-speed="2">x2</button><button data-speed="3">x3</button><button data-speed="4">x4</button></span>
+  <button id="pause">Pause</button>
+  <button id="step">Step</button>
+  <label>lag <input id="lag" type="range" min="0" max="200" value="0"><span id="lagVal">0</span> ms</label>
+  <span id="status"></span>
+</div>
+
+<!-- Core tab -->
+<div id="page-core" class="page on">
+  <div class="grid">
+    <div class="panel">
+      <h3>Clock</h3>
+      <canvas id="spark" width="360" height="60"></canvas>
+      <div class="mono" id="clock"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Buckets (8 columns x 4 rows) and range editor</h3>
+      <div class="buckets" id="buckets"></div>
+      <div class="range" data-range="core"></div>
+      <div class="mono" id="rangeOut"></div>
+    </div>
+    <div class="panel">
+      <h3>Chance</h3>
+      <div class="range">roll every
+        <button data-every="1">1</button><button data-every="3">3</button><button data-every="10">10</button> ticks</div>
+      <table id="chance"></table>
+    </div>
+    <div class="panel wide">
+      <h3>RNG strip (32 streams x last 120 ticks) and pair scatter</h3>
+      <canvas id="rng" width="480" height="192"></canvas>
+      <canvas id="scatter" width="192" height="192"></canvas>
+    </div>
+    <div class="panel wide">
+      <h3>Curves (x 0..100, y 0..1)</h3>
+      <canvas id="curves" width="600" height="200"></canvas>
+      <div class="range">custom curve <input id="curveText" type="text" value="0,1 20,0.64 50,0.25 100,0" size="60"></div>
+      <div class="mono err" id="curveErr"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Maps tab -->
+<div id="page-maps" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Map (256 x 160 texels at x4)</h3>
+      <div class="range">
+        View <select id="view">
+          <option value="composite">entities</option>
+          <option value="mix">viewer colour (mask)</option>
+          <option value="layer">layer</option>
+          <option value="seen">seen</option>
+          <option value="range">range</option>
+          <option value="hash">hash count</option>
+          <option value="comfort">comfort</option>
+        </select>
+        Option <select id="opt"></select>
+        <label><input id="tiles" type="checkbox"> Tiles</label>
+      </div>
+      <canvas id="map" width="1024" height="640"></canvas>
+    </div>
+    <div class="panel">
+      <h3>Inspector</h3>
+      <div class="mono" id="inspector">Click the map.</div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Range (used by the range view and inspector)</h3>
+      <div class="range" data-range="maps"></div>
+      <div class="mono" id="mapRangeOut"></div>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="panel wide">
+    <h3>Log <button id="copyLog">Copy</button> <select id="lvl"><option value="all">all</option><option value="warn">warn</option></select></h3>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script>
+let W = null;               // window.wasmBindings, set after TrunkApplicationStarted
+let tab = 'core';
+let logSeq = 0;
+let rangeState = { hmin: 0, hmax: 1535, vmin: 0, vmax: 255, hue: true, grey: true };
+let lastPanels = null;
+const MAP_W = 256, MAP_H = 160, SCALE = 4;
+const mapOff = document.createElement('canvas');
+mapOff.width = MAP_W; mapOff.height = MAP_H;
+const mapOffCtx = mapOff.getContext('2d');
+const mapCtx = document.getElementById('map').getContext('2d');
+mapCtx.imageSmoothingEnabled = false;
+const PHASE_TINT = ['rgba(255,80,80,0.35)', 'rgba(80,200,255,0.35)', 'rgba(255,220,60,0.35)', 'rgba(160,100,255,0.35)'];
+
+const $ = (id) => document.getElementById(id);
+
+// ---- range editor (one widget per tab, same markup) ----
+function buildRange(el, kind) {
+  el.innerHTML = `
+    <label>hue <input type="checkbox" class="rh" checked></label>
+    <input type="number" class="rhmin" min="0" max="1535" value="0"> to
+    <input type="number" class="rhmax" min="0" max="1535" value="1535">
+    <label>V <input type="number" class="rvmin" min="0" max="255" value="0"> to
+    <input type="number" class="rvmax" min="0" max="255" value="255"></label>
+    <label><input type="checkbox" class="rg" checked> grey</label>`;
+  el.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => readRange(el, kind)));
+  el.querySelectorAll('input').forEach((i) => i.addEventListener('input', () => readRange(el, kind)));
+}
+function readRange(el, kind) {
+  const r = {
+    hmin: +el.querySelector('.rhmin').value, hmax: +el.querySelector('.rhmax').value,
+    vmin: +el.querySelector('.rvmin').value, vmax: +el.querySelector('.rvmax').value,
+    hue: el.querySelector('.rh').checked, grey: el.querySelector('.rg').checked,
+  };
+  rangeState = r;
+  document.querySelectorAll('[data-range]').forEach((other) => {
+    if (other === el) return;
+    other.querySelector('.rhmin').value = r.hmin; other.querySelector('.rhmax').value = r.hmax;
+    other.querySelector('.rvmin').value = r.vmin; other.querySelector('.rvmax').value = r.vmax;
+    other.querySelector('.rh').checked = r.hue; other.querySelector('.rg').checked = r.grey;
+  });
+  if (!W) return;
+  W.maps_set_range(r.hmin, r.hmax, r.vmin, r.vmax, r.hue, r.grey);
+  const res = JSON.parse(W.core_range(r.hmin, r.hmax, r.vmin, r.vmax, r.hue, r.grey));
+  const text = res.ok
+    ? `buckets in mask: ${res.buckets.join(', ')}\nentities in mask: ${res.in_mask}   entities where contains(): ${res.exact}`
+    : `error: ${res.error}`;
+  $('rangeOut').textContent = text; $('rangeOut').className = res.ok ? 'mono' : 'mono err';
+  $('mapRangeOut').textContent = text; $('mapRangeOut').className = res.ok ? 'mono' : 'mono err';
+  if (res.ok) {
+    const hit = new Set(res.buckets);
+    document.querySelectorAll('.bk').forEach((b) => b.classList.toggle('in', hit.has(+b.dataset.b)));
+  }
+}
+
+// ---- top bar ----
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('on', p.id === 'page-' + t));
+  if (W) W.set_tab(t);
+}
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+function respawn(n, seed) {
+  $('n').value = n; $('nNum').value = n;
+  W.respawn(n, BigInt(Math.trunc(seed) || 0)); // u64 in Rust = BigInt in JS
+}
+$('n').addEventListener('input', () => { $('nNum').value = $('n').value; respawn(+$('n').value, +$('seed').value); });
+$('nNum').addEventListener('change', () => { $('n').value = $('nNum').value; respawn(+$('nNum').value, +$('seed').value); });
+$('seed').addEventListener('change', () => respawn(+$('nNum').value, +$('seed').value));
+$('respawn').addEventListener('click', () => respawn(+$('nNum').value, +$('seed').value));
+$('rand').addEventListener('click', () => {
+  const s = Math.floor(Math.random() * 1e9);
+  $('seed').value = s;
+  respawn(+$('nNum').value, s);
+});
+document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('on', x === b));
+  W.set_speed(+b.dataset.speed);
+}));
+let paused = false;
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Run' : 'Pause';
+  W.set_paused(paused);
+});
+$('step').addEventListener('click', () => { paused = true; $('pause').textContent = 'Run'; W.set_paused(true); W.step(); });
+$('lag').addEventListener('input', () => { $('lagVal').textContent = $('lag').value; });
+
+// ---- core panels ----
+function drawSpark(arr) {
+  const c = $('spark'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const max = Math.max(4, ...arr);
+  g.fillStyle = '#ff8a3d';
+  arr.forEach((v, i) => {
+    const h = (v / max) * (c.height - 4);
+    g.fillRect(i * (c.width / 120), c.height - h, Math.max(1, c.width / 120 - 1), h);
+  });
+}
+function buildBuckets() {
+  const el = $('buckets');
+  el.innerHTML = '';
+  for (let b = 0; b < 32; b++) {
+    const d = document.createElement('div');
+    d.className = 'bk'; d.dataset.b = b;
+    el.appendChild(d);
+  }
+}
+function drawPanels(p) {
+  drawSpark(p.clock.spark);
+  $('clock').textContent =
+    `tick ${p.clock.tick}   sim ${p.clock.sim_s.toFixed(2)} s   speed ${p.clock.speed}${p.clock.paused ? '   paused' : ''}\n` +
+    `ticks this frame ${p.clock.ticks_frame}   achieved ${p.clock.achieved.toFixed(2)}   dropped ${p.clock.dropped}` +
+    `${p.clock.cap_hit ? '   CAP HIT' : ''}`;
+  document.querySelectorAll('.bk').forEach((d) => {
+    const bk = p.buckets[+d.dataset.b];
+    d.style.background = bk.hex;
+    d.textContent = bk.count;
+  });
+  let rows = '<tr><th>p bin</th><th>entities</th><th>mean p</th><th>observed</th><th>rolls</th><th>hits</th></tr>';
+  p.chance.bins.forEach((b) => {
+    const f = (x) => (x === null ? '-' : x.toFixed(3));
+    rows += `<tr><td>${b.lo.toFixed(1)} to ${b.hi.toFixed(1)}</td><td>${b.entities}</td><td>${f(b.mean_p)}</td><td>${f(b.observed)}</td><td>${b.rolls}</td><td>${b.hits}</td></tr>`;
+  });
+  $('chance').innerHTML = rows;
+  drawRng(p.rng);
+  drawCurves(p.curves);
+}
+function drawRng(rows) {
+  const c = $('rng'), g = c.getContext('2d');
+  const cw = c.width / 120, rh = c.height / 32;
+  g.clearRect(0, 0, c.width, c.height);
+  rows.forEach((row, t) => row.forEach((v, i) => {
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(t * cw, i * rh, cw, rh);
+  }));
+  const s = $('scatter'), sg = s.getContext('2d');
+  sg.clearRect(0, 0, s.width, s.height);
+  sg.fillStyle = 'rgba(255,138,61,0.35)';
+  rows.forEach((row) => {
+    for (let i = 0; i + 1 < row.length; i++) {
+      sg.fillRect(row[i] / 255 * s.width, (1 - row[i + 1] / 255) * s.height, 1.5, 1.5);
+    }
+  });
+}
+let customCurve = null;
+function drawCurves(cv) {
+  const c = $('curves'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const plot = (ys, col) => {
+    g.strokeStyle = col; g.beginPath();
+    ys.forEach((y, x) => {
+      const px = (x / 100) * c.width, py = c.height - y * c.height;
+      x === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+    });
+    g.stroke();
+  };
+  plot(cv.linear, '#3a9');
+  plot(cv.square, '#58f');
+  if (customCurve) plot(customCurve, '#ff8a3d');
+}
+$('curveText').addEventListener('input', () => {
+  if (!W) return;
+  const r = JSON.parse(W.core_curve($('curveText').value));
+  if (r.error) { $('curveErr').textContent = r.error; customCurve = null; }
+  else { $('curveErr').textContent = ''; customCurve = r.samples; }
+});
+document.querySelectorAll('[data-every]').forEach((b) => b.addEventListener('click', () => W.core_chance_every(+b.dataset.every)));
+
+// ---- maps ----
+function fillOptions() {
+  const v = $('view').value, sel = $('opt');
+  const list = {
+    layer: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass'],
+    mix: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass', 'seen Lower', 'seen Higher'],
+    seen: ['Lower', 'Higher'],
+    range: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass', 'seen Lower', 'seen Higher'],
+    hash: ['Ground', 'Crowd'],
+    comfort: ['Ground', 'Crowd'],
+  }[v] || ['-'];
+  sel.innerHTML = list.map((t, i) => `<option value="${i}">${t}</option>`).join('');
+}
+$('view').addEventListener('change', fillOptions);
+fillOptions();
+
+function drawMap() {
+  const v = $('view').value, o = +$('opt').value || 0;
+  const bytes = W.maps_view(v, o);
+  mapOffCtx.putImageData(new ImageData(new Uint8ClampedArray(bytes), MAP_W, MAP_H), 0, 0);
+  mapCtx.drawImage(mapOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  if ($('tiles').checked) {
+    for (let ty = 0; ty < MAP_H / 16; ty++) for (let tx = 0; tx < MAP_W / 16; tx++) {
+      const phase = (tx & 1) | ((ty & 1) << 1);
+      mapCtx.fillStyle = PHASE_TINT[phase];
+      mapCtx.fillRect(tx * 16 * SCALE, ty * 16 * SCALE, 16 * SCALE, 16 * SCALE);
+      mapCtx.strokeStyle = 'rgba(0,0,0,0.6)';
+      mapCtx.strokeRect(tx * 16 * SCALE + 0.5, ty * 16 * SCALE + 0.5, 16 * SCALE, 16 * SCALE);
+    }
+  }
+}
+$('map').addEventListener('click', (ev) => {
+  const r = $('map').getBoundingClientRect();
+  const x = Math.floor((ev.clientX - r.left) * (MAP_W * SCALE / r.width) / SCALE);
+  const y = Math.floor((ev.clientY - r.top) * (MAP_H * SCALE / r.height) / SCALE);
+  const ins = JSON.parse(W.maps_inspect(x, y));
+  if (ins.error) { $('inspector').textContent = ins.error; return; }
+  const L = ins.layers.map((l) =>
+    `${l.layer.padEnd(12)} in range ${l.in_range}`).join('\n');
+  const bits = ins.layers.map((l) => `${l.layer.padEnd(12)} ` + (l.buckets.join(' | ') || '-')).join('\n');
+  const ents = ins.entities.map((e) => `  ${e.entity} ${e.layer} size ${e.size.toFixed(2)} ${e.colour}  ${e.hue}`).join('\n') || '  none';
+  const com = ins.comfort.map((c) => `${c.layer} ${c.value.toFixed(3)}`).join('   ');
+  $('inspector').textContent =
+    `texel (${ins.x}, ${ins.y})  tile (${ins.tile[0]}, ${ins.tile[1]})  phase ${ins.phase}\n` +
+    `${L}\nbuckets present (mask):\n${bits}\n` +
+    `entities covering texel:\n${ents}\ncomfort: ${com}`;
+});
+
+function drawMetrics(m) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
+  $('metrics').textContent =
+    `hash ${f(m.hash_ms)} ms   colour ${f(m.color_ms)} ms   comfort ${f(m.comfort_ms)} ms (rolling 30)\n` +
+    `entities ${JSON.stringify(m.entities)}   oversize colour ${m.oversize_color}   comfort ${m.oversize_comfort}   statics ${m.statics}`;
+}
+
+// ---- status, log, loop ----
+let lastPanelMs = 0;
+function frameLoop(ts) {
+  if (W) {
+    W.frame(+$('lag').value);
+    const s = JSON.parse(W.status());
+    $('status').textContent =
+      `${s.tab}  tick ${s.tick}  sim ${s.sim_s.toFixed(2)} s  ticks/frame ${s.ticks_this_frame}  ` +
+      `achieved ${s.achieved.toFixed(2)}  ${s.cap_hit ? 'CAP HIT  ' : ''}${s.speed}  entities ${s.entities}`;
+    if (tab === 'maps') {
+      drawMap();
+    }
+    if (ts - lastPanelMs > 100) {
+      lastPanelMs = ts;
+      if (tab === 'core') {
+        drawPanels(JSON.parse(W.core_panels()));
+      } else {
+        drawMetrics(JSON.parse(W.status()));
+      }
+    }
+    pollLog();
+  }
+  requestAnimationFrame(frameLoop);
+}
+function pollLog() {
+  const rows = JSON.parse(W.log_since(logSeq));
+  if (!rows.length) return;
+  const el = $('log');
+  const show = $('lvl').value;
+  rows.forEach((r) => {
+    logSeq = Math.max(logSeq, r.seq);
+    if (show === 'warn' && r.level !== 'warn') return;
+    const d = document.createElement('div');
+    d.className = 'lvl-' + r.level;
+    d.textContent = `[${r.seq}] ${r.level} ${r.msg}`;
+    el.appendChild(d);
+  });
+  while (el.childNodes.length > 500) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+$('copyLog').addEventListener('click', () => navigator.clipboard.writeText($('log').innerText));
+
+// ---- boot ----
+buildRange(document.querySelector('[data-range="core"]'), 'core');
+buildRange(document.querySelector('[data-range="maps"]'), 'maps');
+buildBuckets();
+$('curveText').dispatchEvent(new Event('input'));
+
+addEventListener('TrunkApplicationStarted', () => {
+  W = window.wasmBindings;
+  W.start();
+  W.set_speed(1);
+  readRange(document.querySelector('[data-range="core"]'), 'core');
+  requestAnimationFrame(frameLoop);
+});
+</script>
+</body>
+</html>

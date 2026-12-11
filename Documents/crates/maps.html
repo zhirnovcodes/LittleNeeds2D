@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>maps crate</title>
+<meta name="claude:search" content="Technical design for the maps crate of Little Needs 2D, the Rust and Bevy pond simulation. It specifies the per-texel layered grids, colour, comfort, density and push-out maps, the position hash, 16-texel tiles with four lock-free fill phases, the plugin, the Canvas2D web host and the tests M1 to M7. It is written for an implementing agent and awaits the developer's approval.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an exact build spec that one developer approves and a cheaper agent implements without asking questions
+   IDEA the map as a chessboard of tiles: same-colour tiles never touch, so they can be painted at once
+   PICTURE a 4x3 grid of 16x16 tiles coloured by phase, one creature spilling over a tile edge inside its dashed write window
+   COLOUR deep pond teal header band, white paper, weed green for done, koi orange for decisions awaiting approval
+   TYPE Outfit 700 display + Inter text, JetBrains Mono for code, types and paths
+   LAYOUT title band with conclusion and diagram; sticky section nav; numbered sections, tables that stack on phones, code with copy buttons */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--pond:#0f3b3d;--weed:light-dark(#2f7a3a,#6cc277);--koi:light-dark(#d4580b,#ff8a3d);--panel:light-dark(#eef5f3,#132524);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,48px)}
+h2{font-size:clamp(22px,3vw,30px);margin-bottom:14px}
+h3{font-size:19px;margin:22px 0 8px}
+p,li{max-width:76ch}
+p{margin:0 0 12px}
+a{color:inherit}
+.band{padding:clamp(28px,4vw,52px) max(5vw,16px)}
+.wrap{max-width:1080px;margin:0 auto}
+.top{background:var(--pond);color:#eaf6f3}
+.top p{color:#bcd6d1;font-size:17px}
+.top code{color:#fff}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:28px;align-items:center;margin-top:18px}
+.hero svg{width:100%;height:auto;display:block}
+nav.scroll{display:flex;gap:4px 18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);font-size:14px;white-space:nowrap;background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--mute)}
+nav.scroll a:hover{color:var(--koi)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+section{border-bottom:1px solid var(--rule)}
+.lead{font-size:17px}
+code{font:13.5px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.cb{position:relative}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:14px;font:13px/1.5 "JetBrains Mono",ui-monospace,monospace;margin:8px 0 14px;overflow-x:auto}
+pre code{overflow-wrap:normal;font-size:inherit}
+.copy{position:absolute;top:6px;right:6px;font:12px Inter,sans-serif;padding:2px 8px;border-radius:4px;border:1px solid var(--rule);background:var(--bg);color:var(--mute);cursor:pointer}
+.copy:hover{color:var(--koi);border-color:var(--koi)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:6px 0 14px}
+th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);padding:8px 10px 6px 0;font-size:14px;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;border:1px solid var(--koi);color:var(--koi);white-space:nowrap}
+.top .tag{border-color:#ff8a3d;color:#ffb27a}
+.dec{border-left:3px solid var(--koi);padding:4px 0 4px 14px;margin:14px 0}
+.dec b.k{color:var(--koi)}
+.done{border-left:3px solid var(--weed);padding:4px 0 4px 14px;margin:14px 0}
+.tests td.id{font:13.5px "JetBrains Mono",monospace;color:var(--koi);white-space:nowrap}
+ol.dod li,ul li{margin-bottom:4px}
+footer{color:var(--mute);font-size:14px}
+figure{margin:14px 0}
+figcaption{color:var(--mute);font-size:14px}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none;max-width:40%}}
+</style>
+<script>{new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})}</script>
+</head>
+<body>
+
+<header class="band top"><div class="wrap">
+ <p style="margin:0 0 6px;font-size:14px"><span class="tag">Awaiting approval</span>&nbsp; Little Needs 2D, v0.0.0, crate 2 of 11</p>
+ <h1>maps crate</h1>
+ <div class="hero">
+  <div>
+   <p><b style="color:#fff">Conclusion.</b> <code>maps</code> owns every per-texel buffer of the world (colour, presence mask, density, push-out, comfort) and the position hash, all as flat row-major grids that can later be handed to a texture or split across threads. It fills colour and comfort itself; physics fills density and push-out into buffers defined here. Every scatter fill follows one rule: entities are binned into 16×16-texel tiles and painted in four parity phases, and an entity may spill at most 8 texels past its own tile, so two tiles of the same phase never write the same texel. That gives exactly one writer per texel at any moment, which is what makes the fills safe to run on several threads later with no locks and no lost or torn writes. v0 runs the phases as a plain loop on one thread; going parallel only swaps the loop over one phase's tiles for <code>par_iter</code>.</p>
+   <p style="font-size:15px">Dependencies: <code>core</code>, <code>bevy_ecs</code> 0.20, <code>bevy_app</code> 0.20 (headless, for <code>Plugin</code>), <code>bevy_math</code> 0.20. No renderer, no clock of its own: it runs in Bevy's <code>FixedUpdate</code>, set up by core.</p>
+  </div>
+  <svg viewBox="0 0 440 400" role="img" aria-label="A 4 by 3 grid of 16 by 16 texel tiles coloured by phase. One entity in an odd/odd tile spills three texels into the next tile but stays inside its dashed write window, which touches but never overlaps the window of the next odd/odd tile.">
+   <g stroke="#0f3b3d" stroke-width="2">
+    <rect x="20" y="10" width="100" height="100" fill="#1f6f6b"/><rect x="120" y="10" width="100" height="100" fill="#3b8f6a"/><rect x="220" y="10" width="100" height="100" fill="#1f6f6b"/><rect x="320" y="10" width="100" height="100" fill="#3b8f6a"/>
+    <rect x="20" y="110" width="100" height="100" fill="#4e7aa6"/><rect x="120" y="110" width="100" height="100" fill="#8a6aa8"/><rect x="220" y="110" width="100" height="100" fill="#4e7aa6"/><rect x="320" y="110" width="100" height="100" fill="#8a6aa8"/>
+    <rect x="20" y="210" width="100" height="100" fill="#1f6f6b"/><rect x="120" y="210" width="100" height="100" fill="#3b8f6a"/><rect x="220" y="210" width="100" height="100" fill="#1f6f6b"/><rect x="320" y="210" width="100" height="100" fill="#3b8f6a"/>
+   </g>
+   <g font-family="JetBrains Mono,monospace" font-size="15" fill="#eaf6f3">
+    <text x="28" y="30">0</text><text x="128" y="30">1</text><text x="228" y="30">0</text><text x="328" y="30">1</text>
+    <text x="28" y="130">2</text><text x="128" y="130">3</text><text x="228" y="130">2</text><text x="328" y="130">3</text>
+    <text x="28" y="230">0</text><text x="128" y="230">1</text><text x="228" y="230">0</text><text x="328" y="230">1</text>
+   </g>
+   <rect x="70" y="60" width="200" height="200" fill="none" stroke="#ffb27a" stroke-width="2.5" stroke-dasharray="7 5"/>
+   <rect x="270" y="60" width="150" height="200" fill="none" stroke="#ffe0c4" stroke-width="2" stroke-dasharray="3 5"/>
+   <rect x="201.25" y="153.75" width="37.5" height="37.5" fill="#ff8a3d" stroke="#fff" stroke-width="1.5"/>
+   <circle cx="216.9" cy="172.5" r="3" fill="#0f3b3d"/>
+   <g font-family="Inter,sans-serif" font-size="13" fill="#eaf6f3">
+    <text x="20" y="334">Tile phases: 0 even/even, 1 odd/even, 2 even/odd, 3 odd/odd</text>
+    <rect x="20" y="346" width="22" height="10" fill="none" stroke="#ffb27a" stroke-width="2" stroke-dasharray="5 3"/><text x="50" y="356">write window of a phase-3 tile = tile + 8 texels</text>
+    <rect x="20" y="368" width="12" height="12" fill="#ff8a3d"/><text x="50" y="379">6×6 footprint, centre texel in tile 3, spills 3 texels</text>
+    <text x="20" y="398" fill="#bcd6d1">Next phase-3 window (dotted) touches it, never overlaps.</text>
+   </g>
+  </svg>
+ </div>
+</div></header>
+
+<nav class="scroll" aria-label="Sections"><a href="#s1">1 Scope</a><a href="#s2">2 Files</a><a href="#s3">3 Geometry</a><a href="#s4">4 Resources</a><a href="#s5">5 Components</a><a href="#s6">6 Tile phases</a><a href="#s7">7 Position hash</a><a href="#s8">8 Systems</a><a href="#s9">9 Plugin</a><a href="#s10">10 Web host</a><a href="#s11">11 Example</a><a href="#s12">12 Tests</a><a href="#s13">13 Decisions</a><a href="#s14">14 Performance</a><a href="#s15">15 Done</a></nav>
+
+<main>
+<section class="band" id="s1"><div class="wrap">
+ <h2>1. maps owns the world's buffers and the machinery to fill them without locks</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Item</th><th>Defined in maps</th><th>Filled by</th><th>Read by</th></tr></thead>
+  <tbody>
+   <tr><td>ColorMap (4 layers: presence mask only)</td><td>yes</td><td>maps, every tick</td><td>vision, needs, game, host</td></tr>
+   <tr><td>ComfortMap (Ground, Crowd)</td><td>yes</td><td>maps, every n ticks</td><td>stats (Comfort)</td></tr>
+   <tr><td>DensityMap (Ground, Crowd)</td><td>yes</td><td>physics</td><td>physics, pathfinding</td></tr>
+   <tr><td>PushOutMap (Ground, Crowd)</td><td>yes</td><td>physics (gather)</td><td>physics</td></tr>
+   <tr><td>PositionHash (Ground and Crowd, see D4)</td><td>yes</td><td>maps, every tick</td><td>actions (Bite), physics, host</td></tr>
+   <tr><td>StaticBase (baked statics)</td><td>yes</td><td>maps (colour, comfort), physics (density)</td><td>every fill, as its starting state</td></tr>
+   <tr><td>Tiles, phases, TileBins, footprint, oversize pass</td><td>yes</td><td>—</td><td>physics and any future scatter pass</td></tr>
+  </tbody></table></div>
+ <p>Out of scope: motion, density values, vision scanning, rendering, LOD, DNA slots (v0.1). maps never reads real time; its systems run in <code>FixedUpdate</code> and use core's <code>SimTick</code> only through run conditions. The simulation is not deterministic, so nothing in maps exists to make runs repeatable: tests check that every entity is covered once and that values are right.</p>
+</div></section>
+
+<section class="band" id="s2"><div class="wrap">
+ <h2>2. One file per concern, a testkit shared by tests, example, bench and web page</h2>
+<div class="cb"><pre><code>crates/maps/
+  Cargo.toml
+  README.md            contract: resources, components, sets, read/write table
+  src/lib.rs           pub mod + re-exports; consts TILE = 16, MARGIN = 8
+  src/grid.rs          LayerGrid&lt;T&gt;, WorldSize, TexRect
+  src/tiles.rs         TileId, tile math, for_phase, footprint, TileBins, TileWriter, run_fill
+  src/color_map.rs     ColorLayer, ColorMap, seen_mask, cell_has, color_map_fill_system
+  src/density.rs       CollisionLayer, DensityMap, PushOutMap (definitions only, filled by physics)
+  src/comfort.rs       ComfortMap, ComfortSource, comfort_map_fill_system
+  src/position_hash.rs PositionHash, LayerHash, HashEntry, position_hash_system, query_rect
+  src/statics.rs       MapStatic, StaticBase, statics_changed, static_bake_system
+  src/plugin.rs        MapsPlugin, MapsSet, FillMode, MapsMetrics
+  src/testkit.rs       #[cfg(feature = "testkit")] random world builder + drift system
+  tests/m1_m7.rs       scenario and unit tests (section 12)
+  benches/fills.rs     criterion: hash, colour, comfort at 1k / 10k / 100k
+  examples/run.rs      headless run, prints JSON metrics
+  web/                 main.rs + index.html for trunk, uses the testbed crate</code></pre></div>
+<div class="cb"><pre><code>[package]
+name = "maps"
+edition = "2024"
+
+[features]
+testkit = []
+
+[dependencies]
+core     = { path = "../core" }
+bevy_ecs = "0.20"
+bevy_app = { version = "0.20", default-features = false }
+
+[dev-dependencies]
+testbed   = { path = "../testbed" }
+criterion = "0.5"
+
+[[example]]
+name = "run"
+required-features = ["testkit"]
+
+[[bench]]
+name = "fills"
+harness = false
+required-features = ["testkit"]</code></pre></div>
+ <p><code>arrayvec</code> from the brief is dropped: nothing in maps needs a fixed-capacity vector (D9). Glam's <code>Vec2</code> and the random source for the testkit come through <code>core</code>.</p>
+</div></section>
+
+<section class="band" id="s3"><div class="wrap">
+ <h2>3. The world is a row-major texel grid in whole 16-texel tiles; a footprint is a centred square</h2>
+ <ul>
+  <li><b>Size.</b> <code>WorldSize { w: 256, h: 160 }</code> texels by default (25.6 × 16 m). Both must be non-zero multiples of 16 and ≤ 4096; the plugin panics otherwise. 256×160 gives 16 × 10 = 160 tiles and 40,960 cells.</li>
+  <li><b>Storage.</b> Every buffer is row-major: <code>i = y * w + x</code>, row 0 first. This is the order a texture upload wants. A tile is not a storage unit, it is a set of index ranges: rows <code>ty*16..ty*16+16</code>, columns <code>tx*16..tx*16+16</code>.</li>
+  <li><b>Axes.</b> Texel <code>(x, y)</code> = <code>(floor(pos.x · 10), floor(pos.y · 10))</code>; y grows downward like texture rows, no flip (D8).</li>
+  <li><b>Rect.</b> All rectangles are <code>TexRect</code>, half-open <code>[x0, x1) × [y0, y1)</code> in <code>i32</code>, so a footprint can be computed before clipping.</li>
+ </ul>
+ <h3>Footprint</h3>
+<div class="cb"><pre><code>/// n = max(1, ceil(size)) texels per side; size is in texels (Transform2.size).
+pub fn side(size: f32) -&gt; i32 {
+    if size.is_finite() &amp;&amp; size &gt; 1.0 { (size.ceil() as i32).min(4096) } else { 1 }  // NaN, 0, negatives → 1 (debug_assert!(size &gt;= 0.0))
+}
+/// Centre texel, unclamped.
+pub fn centre_texel(pos: Vec2) -&gt; IVec2 { (pos * TEXELS_PER_M).floor().as_ivec2() }   // TEXELS_PER_M = 10.0 from core
+/// Unclipped square: start = c − (n−1)/2 (n ≥ 1 so plain integer division is a floor), covers [start, start+n).
+pub fn footprint_raw(pos: Vec2, size: f32) -&gt; TexRect {
+    let n = side(size); let c = centre_texel(pos); let s = c - IVec2::splat((n - 1) / 2);
+    TexRect { x0: s.x, y0: s.y, x1: s.x + n, y1: s.y + n }
+}
+pub fn footprint(pos: Vec2, size: f32, ws: WorldSize) -&gt; TexRect { footprint_raw(pos, size).clip(ws) }</code></pre></div>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>pos (m)</th><th>size</th><th>n</th><th>centre</th><th>covers (clipped)</th></tr></thead>
+  <tbody>
+   <tr><td>(1.05, 1.05)</td><td>0.25</td><td>1</td><td>(10,10)</td><td>[10,11)²  M7</td></tr>
+   <tr><td>(1.05, 1.05)</td><td>1.7</td><td>2</td><td>(10,10)</td><td>[10,12)²  M7, even sizes extend right/down</td></tr>
+   <tr><td>(1.05, 1.05)</td><td>3</td><td>3</td><td>(10,10)</td><td>[9,12)²</td></tr>
+   <tr><td>(1.05, 1.05)</td><td>4</td><td>4</td><td>(10,10)</td><td>[9,13)²</td></tr>
+   <tr><td>(0.0, 0.0)</td><td>3</td><td>3</td><td>(0,0)</td><td>[0,2)², clipped at the world edge</td></tr>
+  </tbody></table></div>
+ <p>Binning uses the centre texel clamped into the world (<code>clamp(0, w−1)</code>); physics keeps bodies inside, and a clamped centre emits a <code>debug!</code> log. Tests place entities at texel centres (<code>k/10 + 0.05</code>) so f32 rounding never decides a boundary.</p>
+</div></section>
+
+<section class="band" id="s4"><div class="wrap">
+ <h2>4. Resources are plain structs of LayerGrids, about 4.1 MB in total at v0 size</h2>
+<div class="cb"><pre><code>// grid.rs
+pub const TILE: i32 = 16;
+pub const MARGIN: i32 = 8;   // max spill past the owner tile, = TILE / 2 (see section 6)
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldSize { pub w: u32, pub h: u32 }
+impl WorldSize {
+    pub const V0: Self = Self { w: 256, h: 160 };
+    pub fn cells(self) -&gt; usize;  pub fn tiles_x(self) -&gt; u32 /* w/16 */;  pub fn tiles_y(self) -&gt; u32;  pub fn tiles(self) -&gt; usize;
+    pub fn rect(self) -&gt; TexRect;  // [0,w)×[0,h)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TexRect { pub x0: i32, pub y0: i32, pub x1: i32, pub y1: i32 }   // half-open
+impl TexRect {
+    pub fn w(self) -&gt; i32; pub fn h(self) -&gt; i32; pub fn is_empty(self) -&gt; bool;
+    pub fn clip(self, ws: WorldSize) -&gt; Self;       // intersect with world; may become empty
+    pub fn expand(self, r: i32) -&gt; Self;
+    pub fn intersects(self, o: Self) -&gt; bool;  pub fn contains_rect(self, o: Self) -&gt; bool;  pub fn contains(self, x: i32, y: i32) -&gt; bool;
+    pub fn cells(self) -&gt; impl Iterator&lt;Item = (i32, i32)&gt;;   // row-major
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerGrid&lt;T&gt; { w: u32, h: u32, data: Vec&lt;T&gt; }
+impl&lt;T: Copy&gt; LayerGrid&lt;T&gt; {
+    pub fn new(ws: WorldSize, v: T) -&gt; Self;
+    pub fn w(&amp;self) -&gt; u32;  pub fn h(&amp;self) -&gt; u32;
+    #[inline] pub fn idx(&amp;self, x: u32, y: u32) -&gt; usize { debug_assert!(x &lt; self.w &amp;&amp; y &lt; self.h); (y * self.w + x) as usize }
+    #[inline] pub fn get(&amp;self, x: u32, y: u32) -&gt; T;
+    #[inline] pub fn set(&amp;mut self, x: u32, y: u32, v: T);
+    #[inline] pub fn at_mut(&amp;mut self, i: usize) -&gt; &amp;mut T;
+    pub fn fill(&amp;mut self, v: T);
+    pub fn clear(&amp;mut self) where T: Default { self.fill(T::default()) }
+    pub fn copy_from(&amp;mut self, src: &amp;Self);   // assert same size; one memcpy
+    pub fn rows(&amp;self) -&gt; std::slice::ChunksExact&lt;'_, T&gt;;   // one slice per row
+    pub fn as_slice(&amp;self) -&gt; &amp;[T];
+}</code></pre></div>
+<div class="cb"><pre><code>// color_map.rs
+pub struct ColorLayer {
+    pub mask: LayerGrid&lt;ColorMask&gt;,  // OR of 1 &lt;&lt; bucket of every entity covering the texel
+}
+#[derive(Resource)] pub struct ColorMap { pub layers: [ColorLayer; 4] }   // indexed by Layer as usize
+impl ColorMap {
+    pub fn layer(&amp;self, l: Layer) -&gt; &amp;ColorLayer;
+    /// What a scanner of `group` sees: the grass layer's mask if non-zero, else the layer below.
+    /// Lower: LowerGrass over Ground. Higher: HigherGrass over Crowd. Grass hides (M2).
+    pub fn seen_mask(&amp;self, g: Group, x: u32, y: u32) -&gt; ColorMask;
+    /// Does layer `l` at (x, y) hold any colour in `range` (from ColorRange::to_mask, built once)? Bucket-coarse.
+    pub fn cell_has(&amp;self, l: Layer, x: u32, y: u32, range: ColorMask) -&gt; bool;
+    /// The same, on what a scanner of `group` sees (grass hides).
+    pub fn seen_cell_has(&amp;self, g: Group, x: u32, y: u32, range: ColorMask) -&gt; bool;
+}
+
+// density.rs: defined here, written only by physics
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] #[repr(u8)] pub enum CollisionLayer { Ground = 0, Crowd = 1 }
+pub fn collision_of(g: Group) -&gt; CollisionLayer;   // Lower → Ground, Higher → Crowd
+#[derive(Resource)] pub struct DensityMap { pub layers: [LayerGrid&lt;f32&gt;; 2] }      // summed
+#[derive(Resource)] pub struct PushOutMap { pub layers: [LayerGrid&lt;[f32; 3]&gt;; 2] } // [dx, dy, magnitude]
+
+// comfort.rs
+#[derive(Resource)] pub struct ComfortMap { pub layers: [LayerGrid&lt;f32&gt;; 2] }      // raw sum
+impl ComfortMap {
+    /// Clamped to −1..=1. The stored sum is never clamped.
+    pub fn read(&amp;self, cl: CollisionLayer, x: u32, y: u32) -&gt; f32;
+}
+
+// statics.rs
+#[derive(Resource)] pub struct StaticBase {
+    pub color: [ColorLayer; 4],
+    pub comfort: [LayerGrid&lt;f32&gt;; 2],
+    pub density: [LayerGrid&lt;f32&gt;; 2],   // written by physics' own bake system (D6)
+    pub version: u64,                   // +1 after every maps bake
+}</code></pre></div>
+ <p><b>No display colour (D10).</b> The colour map is simulation data only: one mask per layer, where every entity covering a texel ORs in its bucket bit, so every colour stays visible to viewers (M1). Nothing in the simulation reads an RGB colour, so the map does not store one. Renderers draw the entities themselves from <code>Transform2</code> and <code>Render</code>: the test page fills each footprint into its picture once per drawn frame, and the game will use Bevy sprites.</p>
+ <h3>Memory at 256×160 with 2,000 entities</h3>
+ <div class="scroll"><table>
+  <thead><tr><th>Buffer</th><th class="n">Bytes per cell</th><th class="n">Total</th></tr></thead>
+  <tbody>
+   <tr><td>ColorMap: 4 layers × mask 4</td><td class="n">16</td><td class="n">0.66 MB</td></tr>
+   <tr><td>DensityMap 2 × 4, ComfortMap 2 × 4</td><td class="n">16</td><td class="n">0.66 MB</td></tr>
+   <tr><td>PushOutMap 2 × 12</td><td class="n">24</td><td class="n">0.98 MB</td></tr>
+   <tr><td>StaticBase: colour 16 + comfort 8 + density 8</td><td class="n">32</td><td class="n">1.31 MB</td></tr>
+   <tr><td>PositionHash offsets, 2 layers × (cells + 1) × 4</td><td class="n">8</td><td class="n">0.33 MB</td></tr>
+   <tr><td>Hash entries + slots, TileBins scratch (per entity, not per cell)</td><td class="n">—</td><td class="n">0.15 MB</td></tr>
+   <tr><td><b>Total</b></td><td class="n">96</td><td class="n">4.1 MB</td></tr>
+  </tbody></table></div>
+ <p>The GDD estimated 2.8 MB. The difference is the StaticBase copy and the 12-byte push-out cell. 4.1 MB is trivial in a browser.</p>
+</div></section>
+
+<section class="band" id="s5"><div class="wrap">
+ <h2>5. Two components; oversize is decided per fill, not stored</h2>
+<div class="cb"><pre><code>/// Adds comfort around the entity. Clamped to −1..=1 by the constructor.
+#[derive(Component, Clone, Copy, Debug)] pub struct ComfortSource(pub f32);
+impl ComfortSource { pub fn new(v: f32) -&gt; Self { Self(if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }) } }
+
+/// Never moves. Baked into StaticBase, skipped by per-tick fills (but still in the position hash).
+#[derive(Component, Clone, Copy, Debug, Default)] pub struct MapStatic;</code></pre></div>
+ <p>A ComfortSource on a grass layer writes to its group's comfort map: LowerGrass → Ground, HigherGrass → Crowd (D5). Objects listed as “Both” layers in the GDD (bank, rock) are spawned by <code>sim</code> as one entity per layer; maps sees one layer per entity.</p>
+ <p>The brief's <code>Oversize</code> component is replaced: whether an entity fits its tile depends on where its centre sits inside the tile, so it changes as the entity moves, and toggling a component every tick moves it between archetypes. Instead <code>TileBins</code> routes it to an oversize list each fill and <code>MapsMetrics</code> counts it (D2).</p>
+</div></section>
+
+<section class="band" id="s6"><div class="wrap">
+ <h2>6. Tile phases: an entity may spill 8 texels past its tile, so same-phase tiles never share a texel</h2>
+ <p>Tile <code>(tx, ty)</code> has phase <code>(tx &amp; 1) | ((ty &amp; 1) &lt;&lt; 1)</code>: 0 even/even, 1 odd/even, 2 even/odd, 3 odd/odd. Its <b>write window</b> is the tile grown by <code>MARGIN = 8</code> texels on every side, clipped to the world. Two tiles of the same phase are at least 2 tiles apart on one axis, so their windows start 32 texels apart and are 32 texels wide: they touch and never overlap. All tiles of one phase can therefore be written at the same time by different threads, with exactly one writer per texel.</p>
+ <p><b>Why bother on one thread.</b> Without this rule, two threads adding into the same texel would race: a <code>+=</code> is a read and a write, so one add can be lost, and a colour can be half-written by two threads. Locks or atomics per texel would fix that but cost more than the fill. Tile phases remove the race by construction, so the v0 code is already thread-safe in shape and going parallel is a loop change, not a redesign. On one thread the phases cost the same as a plain loop.</p>
+ <div class="dec"><p><b class="k">Fix to the brief (D1).</b> “Spill reaches only adjacent tiles” is not enough. With full-tile spill, tile 0 and tile 2 (same phase) could both write into tile 1. The safe limit is half a tile: every texel an entity writes must lie inside its owner tile's window. The check is exact, per entity, per fill. Sizes ≤ 15 texels (13 with the comfort ring) always fit wherever the centre sits; bigger ones fit only near the tile centre. The pike (4) and carp (3) never go oversize.</p></div>
+<div class="cb"><pre><code>// tiles.rs
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct TileId(pub u16);   // ty * tiles_x + tx
+pub fn tile_of(c: IVec2) -&gt; (u32, u32);          // (c.x / 16, c.y / 16), c already clamped
+pub fn tile_rect(ws: WorldSize, t: TileId) -&gt; TexRect;
+pub fn write_window(ws: WorldSize, t: TileId) -&gt; TexRect { tile_rect(ws, t).expand(MARGIN).clip(ws) }
+pub fn phase_of(t: TileId, ws: WorldSize) -&gt; u8;
+/// Calls f for every tile of `phase` in row-major tile order.
+pub fn for_phase(ws: WorldSize, phase: u8, mut f: impl FnMut(TileId)) {
+    let (px, py) = ((phase &amp; 1) as u32, (phase &gt;&gt; 1) as u32);
+    for ty in (py..ws.tiles_y()).step_by(2) { for tx in (px..ws.tiles_x()).step_by(2) { f(TileId((ty * ws.tiles_x() + tx) as u16)) } }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BinItem&lt;P: Copy&gt; { pub entity: Entity, pub layer: Layer, pub fp_raw: TexRect, pub fp: TexRect /* clipped */, pub p: P }
+
+/// Entities binned per tile by centre texel. Buffers are reused, no allocation after warm-up.
+#[derive(Default)]
+pub struct TileBins&lt;P: Copy&gt; {
+    items: Vec&lt;BinItem&lt;P&gt;&gt;,          // grouped by tile; order inside a tile is query order
+    start: Vec&lt;u32&gt;,                 // tiles + 1 offsets into items
+    pub oversize: Vec&lt;BinItem&lt;P&gt;&gt;,
+    scratch: Vec&lt;(u16, BinItem&lt;P&gt;)&gt;,
+}
+impl&lt;P: Copy&gt; TileBins&lt;P&gt; {
+    /// ring = extra texels written around the footprint (0 colour, 1 comfort).
+    pub fn rebuild(&amp;mut self, ws: WorldSize, ring: i32, src: impl Iterator&lt;Item = (Entity, Layer, Vec2, f32, P)&gt;);
+    pub fn tile(&amp;self, t: TileId) -&gt; &amp;[BinItem&lt;P&gt;];
+    pub fn all(&amp;self) -&gt; impl Iterator&lt;Item = &amp;BinItem&lt;P&gt;&gt;;   // binned then oversize (plain mode)
+    pub fn len(&amp;self) -&gt; usize;                                 // binned + oversize
+}</code></pre></div>
+ <h3>rebuild, step by step</h3>
+ <ol>
+  <li>For each source, compute the clamped centre texel, its tile, <code>fp_raw</code> and <code>fp</code>. If <code>fp_raw.expand(ring).clip(ws)</code> is not inside <code>write_window(tile)</code>, push to <code>oversize</code>; else push <code>(tile, item)</code> to <code>scratch</code>.</li>
+  <li>Counting sort <code>scratch</code> by tile into <code>items</code>: count per tile, exclusive prefix sum into <code>start</code>, scatter.</li>
+ </ol>
+ <p>No sorting by entity id: nothing depends on the order inside a tile.</p>
+ <h3>Running a fill</h3>
+<div class="cb"><pre><code>#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FillMode { #[default] Phased, Plain }     // Plain exists for M4 and for debugging
+
+pub fn run_fill&lt;P: Copy&gt;(ws: WorldSize, bins: &amp;TileBins&lt;P&gt;, mode: FillMode, mut write: impl FnMut(&amp;BinItem&lt;P&gt;, TileWriter)) {
+    match mode {
+        FillMode::Plain  =&gt; for it in bins.all() { write(it, TileWriter::ANY) },
+        FillMode::Phased =&gt; {
+            for it in &amp;bins.oversize { write(it, TileWriter::ANY) }          // serial, before the phases (M5)
+            for phase in 0..4 {
+                for_phase(ws, phase, |t| {                                  // later: tiles of one phase → par_iter
+                    let w = TileWriter::owner(write_window(ws, t));
+                    for it in bins.tile(t) { write(it, w) }
+                });
+            }
+        }
+    }
+}
+/// Debug guard: in debug builds every texel write calls w.check(x, y), which asserts the texel lies
+/// inside the owner window. Zero cost in release.
+#[derive(Clone, Copy)] pub struct TileWriter { #[cfg(debug_assertions)] window: Option&lt;TexRect&gt; }</code></pre></div>
+ <p><b>Going parallel later.</b> Only the inner <code>for_phase</code> loop changes to a <code>par_iter</code> over that phase's tiles, with the buffers wrapped in a <code>Sync</code> raw-pointer writer whose safety argument is exactly the window rule and the debug guard above. The oversize pass stays serial. No locks, no atomics. f32 sums may then differ in the last bits between runs because the add order changes; that is accepted.</p>
+</div></section>
+
+<section class="band" id="s7"><div class="wrap">
+ <h2>7. The position hash is a sorted list per layer, keyed by centre texel, with no cap</h2>
+ <p>Per layer: <code>entries</code> (one per entity, query order); <code>slots</code> = entry indices sorted by cell; <code>off</code> = one <code>u32</code> start per cell plus a sentinel. Cells are numbered <b>tile-major</b>: <code>key = tile * 256 + (y &amp; 15) * 16 + (x &amp; 15)</code>, so each tile owns one contiguous range of <code>off</code> and <code>slots</code> and can be sorted by its own thread later. Every entity is in exactly one cell, so nothing is lost and nothing appears twice (M3).</p>
+<div class="cb"><pre><code>#[derive(Clone, Copy, Debug)]
+pub struct HashEntry { pub entity: Entity, pub cx: u16, pub cy: u16, pub fp: TexRect }  // fp clipped
+
+#[derive(Default)]
+pub struct LayerHash {
+    entries: Vec&lt;HashEntry&gt;,
+    slots: Vec&lt;u32&gt;,           // indices into entries, grouped by tile-major cell
+    off: Vec&lt;u32&gt;,             // cells + 1, indexed by tile-major key
+    big: Vec&lt;u32&gt;,             // entries whose footprint reaches more than MARGIN from the centre
+}
+#[derive(Resource)] pub struct PositionHash { pub layers: [LayerHash; 2], ws: WorldSize }   // [Ground, Crowd]; grass is not hashed (D4)
+impl PositionHash { pub fn layer(&amp;self, l: Layer) -&gt; Option&lt;&amp;LayerHash&gt; }  // None for grass layers
+
+impl LayerHash {
+    /// Entities whose CENTRE texel is (x, y), as entry indices.
+    pub fn cell(&amp;self, x: u32, y: u32) -&gt; &amp;[u32];
+    pub fn entry(&amp;self, slot: u32) -&gt; &amp;HashEntry;
+    pub fn len(&amp;self) -&gt; usize;
+    pub fn entities(&amp;self) -&gt; impl Iterator&lt;Item = Entity&gt; + '_;   // snapshot of this tick
+    /// Every entity whose FOOTPRINT intersects rect. Clears out, then appends entry indices, each once.
+    pub fn query_rect(&amp;self, rect: TexRect, out: &amp;mut Vec&lt;u32&gt;);
+}</code></pre></div>
+ <div class="dec"><p><b class="k">D3: hash by centre texel only, find by footprint.</b> An entity is inserted once, at its centre cell. <code>query_rect</code> scans the cells of <code>rect.expand(MARGIN).clip(ws)</code>, keeps a slot if its <code>fp</code> intersects <code>rect</code> and it is not in <code>big</code>, then adds matching <code>big</code> entries by a linear scan (usually 0–5 of them). A Bite on the edge texel of a pike finds the pike. The alternative, inserting every covered texel, multiplies memory by the area (a size-6 object takes 36 slots), needs de-duplication in every query and still needs the footprint. <b>Recommendation: centre-only.</b></p></div>
+ <h3>Rebuild (position_hash_system)</h3>
+ <ol>
+  <li>Clear each layer. For each entity with <code>Transform2</code> (statics included): push a <code>HashEntry</code> into its layer, centre clamped into the world.</li>
+  <li>Bin by tile: count per tile, prefix sum, scatter entry indices into a per-tile range of a scratch array.</li>
+  <li>Per tile, counting sort its range by local cell (256 buckets) into <code>slots</code>, writing that tile's 256 <code>off</code> values. Each tile writes only its own ranges, so this step can run one tile per thread later.</li>
+  <li>Mark <code>big</code>: entries with <code>max(cx − fp.x0, fp.x1 − 1 − cx, cy − fp.y0, fp.y1 − 1 − cy) &gt; MARGIN</code>.</li>
+ </ol>
+ <p>There is no per-cell cap: 100 entities in one cell give a 100-long slice (M3). Timing: the hash is built from positions at the start of the Physics tick; Dynamics then moves bodies by at most 0.3 texels per tick (pike 0.9 m/s), so consumers in Behaviour should query with a 1-texel slack.</p>
+</div></section>
+
+<section class="band" id="s8"><div class="wrap">
+ <h2>8. Four systems in two sets: bake and hash in Physics, colour and comfort in Behaviour</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Order</th><th>System</th><th>Set</th><th>Runs</th><th>Writes</th></tr></thead>
+  <tbody>
+   <tr><td>1</td><td><code>static_bake_system</code></td><td>MapsSet::Bake in TickSet::Physics</td><td>only if <code>statics_changed</code></td><td>StaticBase colour + comfort, version</td></tr>
+   <tr><td>2</td><td><code>position_hash_system</code></td><td>MapsSet::Hash, Physics</td><td>every tick, first per-tick work</td><td>PositionHash</td></tr>
+   <tr><td>—</td><td>physics: density bake, DensityFill, PushOut, Move, Dynamics</td><td>Physics, <code>.after(MapsSet::Hash)</code></td><td>every tick</td><td>DensityMap, PushOutMap</td></tr>
+   <tr><td>3</td><td><code>color_map_fill_system</code></td><td>MapsSet::Color, TickSet::Behaviour</td><td>every tick</td><td>ColorMap</td></tr>
+   <tr><td>4</td><td><code>comfort_map_fill_system</code></td><td>MapsSet::Comfort, Behaviour</td><td><code>every_ticks(n, offset)</code> or when StaticBase.version changed</td><td>ComfortMap</td></tr>
+  </tbody></table></div>
+<div class="cb"><pre><code>fn color_map_fill_system(ws: Res&lt;WorldSize&gt;, mode: Res&lt;FillMode&gt;, base: Res&lt;StaticBase&gt;, mut map: ResMut&lt;ColorMap&gt;,
+                         mut bins: Local&lt;TileBins&lt;u8&gt;&gt;, mut m: ResMut&lt;MapsMetrics&gt;,
+                         q: Query&lt;(Entity, &amp;Transform2, &amp;Render), Without&lt;MapStatic&gt;&gt;) {
+    for l in 0..4 { map.layers[l].mask.copy_from(&amp;base.color[l].mask) }
+    bins.rebuild(*ws, 0, q.iter().map(|(e, t, r)| (e, t.layer, t.pos, t.size, r.bucket)));
+    m.oversize_color = bins.oversize.len() as u32;
+    run_fill(*ws, &amp;bins, *mode, |it, w| {
+        let lay = &amp;mut map.layers[it.layer as usize]; let b = it.p;
+        for (x, y) in it.fp.cells() { w.check(x, y);
+            let i = (y as u32 * ws.w + x as u32) as usize;
+            lay.mask.data[i] |= ColorMask::bit(b);   // every entity's bucket is kept
+        }
+    });
+}
+
+fn comfort_map_fill_system(/* same shape */ q: Query&lt;(Entity, &amp;Transform2, &amp;ComfortSource), Without&lt;MapStatic&gt;&gt;) {
+    for c in 0..2 { map.layers[c].copy_from(&amp;base.comfort[c]) }
+    bins.rebuild(*ws, 1, q.iter().map(|(e, t, s)| (e, t.layer, t.pos, t.size, s.0)));
+    m.oversize_comfort = bins.oversize.len() as u32;
+    run_fill(*ws, &amp;bins, *mode, |it, w| {
+        let g = &amp;mut map.layers[collision_of(it.layer.group()) as usize];
+        let (v, half) = (it.p, it.p * 0.5);
+        for (x, y) in it.fp_raw.expand(1).clip(*ws).cells() { w.check(x, y);   // footprint + 1-texel ring incl. diagonals
+            *g.at_mut(g.idx(x as u32, y as u32)) += if it.fp.contains(x, y) { v } else { half };
+        }
+    });
+}
+
+fn static_bake_system(/* queries over With&lt;MapStatic&gt; */) {
+    // Rare: rebuild from scratch, serial plain loop (no phases needed).
+    // clear base.color[*] and base.comfort[*]; apply the same colour op and comfort op to every static; base.version += 1
+}
+pub fn statics_changed(added: Query&lt;(), Added&lt;MapStatic&gt;&gt;,
+    moved: Query&lt;(), (With&lt;MapStatic&gt;, Or&lt;(Changed&lt;Transform2&gt;, Changed&lt;Render&gt;, Changed&lt;ComfortSource&gt;)&gt;)&gt;,
+    mut removed: RemovedComponents&lt;MapStatic&gt;) -&gt; bool;    // drain removed; true if any of the three is non-empty</code></pre></div>
+ <p>The ring is computed from the unclipped footprint, so a source at the world edge still gets its in-world ring and never indexes outside. A texel covered by one source's footprint and another's ring receives both adds. The sum is never clamped; <code>ComfortMap::read</code> clamps. Comfort stays unchanged between runs. Default cadence: <code>comfort_every = 15</code> ticks (0.5 sim s at 30 Hz), offset 0. Physics' density bake system checks <code>StaticBase.version</code> and rebuilds <code>base.density</code> when it changes; it runs after Bake in the same tick.</p>
+</div></section>
+
+<section class="band" id="s9"><div class="wrap">
+ <h2>9. MapsPlugin inserts the resources and orders the four systems</h2>
+<div class="cb"><pre><code>pub struct MapsPlugin { pub size: WorldSize, pub comfort_every: u32, pub comfort_offset: u32 }
+impl Default for MapsPlugin { fn default() -&gt; Self { Self { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 } } }
+
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum MapsSet { Bake, Hash, Color, Comfort }
+
+#[derive(Resource, Default, Debug, Clone)]
+pub struct MapsMetrics { pub hashed: [u32; 2], pub oversize_color: u32, pub oversize_comfort: u32, pub statics: u32, pub bakes: u64 }
+
+impl Plugin for MapsPlugin {
+    fn build(&amp;self, app: &amp;mut App) {
+        let ws = self.size; assert!(ws.w &gt; 0 &amp;&amp; ws.h &gt; 0 &amp;&amp; ws.w % 16 == 0 &amp;&amp; ws.h % 16 == 0 &amp;&amp; ws.w &lt;= 4096 &amp;&amp; ws.h &lt;= 4096);
+        app.insert_resource(ws).insert_resource(ColorMap::new(ws)).insert_resource(DensityMap::new(ws))
+           .insert_resource(PushOutMap::new(ws)).insert_resource(ComfortMap::new(ws)).insert_resource(PositionHash::new(ws))
+           .insert_resource(StaticBase::new(ws)).init_resource::&lt;FillMode&gt;().init_resource::&lt;MapsMetrics&gt;()
+           .configure_sets(SimTick, (MapsSet::Bake, MapsSet::Hash).chain().in_set(TickSet::Physics))
+           .configure_sets(SimTick, (MapsSet::Color, MapsSet::Comfort).chain().in_set(TickSet::Behaviour))
+           .add_systems(SimTick, (
+               static_bake_system.in_set(MapsSet::Bake).run_if(statics_changed),
+               position_hash_system.in_set(MapsSet::Hash),
+               color_map_fill_system.in_set(MapsSet::Color),
+               comfort_map_fill_system.in_set(MapsSet::Comfort)
+                   .run_if(every_ticks(self.comfort_every, self.comfort_offset).or(base_version_changed)),
+           ));
+    }
+}</code></pre></div>
+ <p>All four systems are added to Bevy's <code>FixedUpdate</code>, so they run once per tick, as many times per frame as the speed needs. The plugin assumes core's plugin has configured the <code>TickSet</code> sets and <code>SimTick</code>; it does not add them itself. <code>base_version_changed</code> keeps the last seen <code>StaticBase.version</code> in a <code>Local&lt;u64&gt;</code>. Timings are not measured inside maps (it has no clock): the host and example wrap the sets with stamp systems.</p>
+</div></section>
+
+<section class="band" id="s10"><div class="wrap">
+ <h2>10. The web host shows every map on a Canvas2D page with random drifting entities</h2>
+ <p>Built on the shared dev-only <code>testbed</code> crate, plain Canvas2D, no Bevy renderer. Run with <code>trunk serve</code> from <code>crates/maps/web</code>. It builds a headless <code>World</code> with core + maps plugins, the <code>testkit</code> world builder and a host-only drift system, and draws the selected buffer as an <code>ImageData</code> scaled ×4 with nearest filtering. This page is the only way maps are viewed.</p>
+ <figure>
+  <svg viewBox="0 0 640 300" width="100%" role="img" aria-label="Wireframe of the maps web host: controls bar on top, map canvas on the left, inspector and metrics on the right, scenarios and log at the bottom." style="max-width:640px;display:block;font-family:Inter,sans-serif;font-size:12px">
+   <g fill="none" stroke="currentColor" stroke-opacity=".5"><rect x="1" y="1" width="638" height="36" rx="4"/><rect x="1" y="44" width="420" height="160" rx="4"/><rect x="428" y="44" width="211" height="88" rx="4"/><rect x="428" y="138" width="211" height="66" rx="4"/><rect x="1" y="211" width="210" height="88" rx="4"/><rect x="218" y="211" width="421" height="88" rx="4"/></g>
+   <g fill="currentColor"><text x="10" y="24">Entities [2000] · Seed · Randomize · Speed 0.5–4 · Pause · Step · View ▾ · Bucket ▾ · Phases ☐</text>
+   <text x="12" y="64" font-weight="600">Map canvas 1024×640 (×4)</text><text x="12" y="82" fill-opacity=".7">click a texel → inspector</text>
+   <text x="438" y="64" font-weight="600">Inspector</text><text x="438" y="82" fill-opacity=".7">texel (x,y), buckets</text><text x="438" y="98" fill-opacity=".7">mask swatches, cell entities</text><text x="438" y="114" fill-opacity=".7">comfort per layer</text>
+   <text x="438" y="158" font-weight="600">Metrics</text><text x="438" y="176" fill-opacity=".7">hash / colour / comfort ms</text><text x="438" y="192" fill-opacity=".7">entities, oversize count</text>
+   <text x="10" y="231" font-weight="600">Scenarios</text><text x="10" y="249" fill-opacity=".7">M1 … M7 · Run · Run all</text><text x="10" y="267" fill-opacity=".7">pass / fail per check</text>
+   <text x="228" y="231" font-weight="600">Log</text><text x="228" y="249" fill-opacity=".7">level + target filter · Copy</text></g>
+  </svg>
+  <figcaption>Host page wireframe. Below 900px the parts stack: controls, canvas (scaled to width), inspector, metrics, scenarios, log.</figcaption>
+ </figure>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Part</th><th>Spec</th></tr></thead>
+  <tbody>
+   <tr><td>World</td><td>Slider 10–20,000 entities (default 2,000), seed, Randomize. Each entity: random <code>Rgba8</code>; layer 40% Ground, 35% Crowd, 15% LowerGrass, 10% HigherGrass; size uniform 0.25–6 texels, plus 3 oversize ones of 20–40 texels; <code>ComfortSource</code> uniform −1..1 on ~30%; <code>MapStatic</code> on ~5%.</td></tr>
+   <tr><td>Drift (host only)</td><td>maps has no physics, so each non-static entity gets a random velocity of 0–1 m/s, re-picked every 60 ticks, integrated with the fixed <code>Res&lt;Time&gt;</code> delta (1/30 s) and reflected at world edges. Runs in TickSet::Physics after MapsSet::Hash.</td></tr>
+   <tr><td>Views</td><td>Entities drawn from their own colour (all layers, or one); viewer colour from the mask; seen mask Lower / Higher with a bucket filter (only texels whose seen mask has the chosen bucket; shows weed hiding); hash count heatmap for Ground and Crowd (entities per centre cell, 0 = black); comfort heatmap (red −1, white 0, green +1, clamped read); tile phase overlay toggle (tile borders tinted by phase, oversize entities outlined in orange).</td></tr>
+   <tr><td>Inspector</td><td>Click a texel: coordinates, tile and phase, mask bits as 32 swatches (7 hues + grey × 4 brightness), entities from <code>query_rect</code> of that texel for Ground and Crowd (entity, layer, size, colour), comfort read per collision layer.</td></tr>
+   <tr><td>Controls</td><td>Speed 0.5, 1, 2, 3, 4 via core's <code>SimSpeed</code>; pause and step one tick via <code>SimControl</code>.</td></tr>
+   <tr><td>Metrics</td><td>hash ms, colour fill ms, comfort ms (rolling mean of 30, from stamp systems around each set using Bevy's <code>bevy_platform::time::Instant</code>, which also works in the browser), entities, oversize colour / comfort, statics.</td></tr>
+   <tr><td>Scenarios</td><td>M1–M7 from <code>testbed::Scenario</code>, Run / Run all, pass/fail per check, log panel with level and target filter and Copy.</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="s11"><div class="wrap">
+ <h2>11. The native example runs the same random world headless and prints JSON metrics only</h2>
+ <p><code>cargo run -p maps --release --features testkit --example run -- --entities 2000 --seed 7 --ticks 300</code>. It builds the same world as the host, runs N ticks with timing stamps (<code>std::time::Instant</code>), and prints one JSON object per line: one every 100 ticks and a final summary. Nothing else is printed.</p>
+<div class="cb"><pre><code>// sample output, values illustrative
+{"tick":100,"entities":2000,"hash_ms":0.08,"color_ms":0.55,"comfort_ms":0.19,"oversize_color":2,"oversize_comfort":3}
+{"tick":200,"entities":2000,"hash_ms":0.08,"color_ms":0.54,"comfort_ms":0.20,"oversize_color":1,"oversize_comfort":3}
+{"final":true,"ticks":300,"entities":2000,"statics":97,"hashed":[812,701],"mean_hash_ms":0.08,"mean_color_ms":0.55,"mean_comfort_ms":0.19}</code></pre></div>
+</div></section>
+
+<section class="band" id="s12"><div class="wrap">
+ <h2>12. Tests M1–M7 check coverage and values, never identical runs</h2>
+ <p>Scenario tests are <code>testbed::Scenario</code> values in <code>tests/m1_m7.rs</code> (re-used by <code>web/</code>); M7 is a pure unit test. Unless stated, worlds are 32×32 texels with core + maps plugins and no drift. The “Test” and “Passes when” columns are copied from the crate plan.</p>
+ <div class="scroll"><table class="stack tests">
+  <thead><tr><th>Id</th><th>Test</th><th>Passes when</th><th>Implementation notes</th></tr></thead>
+  <tbody>
+   <tr><td class="id">M1</td><td>Two in one cell</td><td>Two entities in one cell set both mask bits; layers stay separate</td><td>Spawn A (blue, Crowd, size 0.5) and B (red, Crowd) at (1.05,1.05). Texel (10,10): Crowd mask has both buckets. Then C (green, HigherGrass) there: HigherGrass mask = green bit, Crowd mask unchanged. Despawn C: HigherGrass mask empty, Crowd mask still blue and red.</td></tr>
+   <tr><td class="id">M2</td><td>Grass hides</td><td>Weed over a minnow: the Higher-layer view shows weed bits only</td><td>Weed HigherGrass size 6 at (1.05,1.05); minnow Crowd size 1 at the same pos. <code>seen_mask(Higher, 10, 10)</code> == weed bit. A minnow outside the weed at (2.05,1.05) shows its own bit. <code>seen_mask(Lower, ..)</code> unaffected. <code>cell_has</code> / <code>seen_cell_has</code> with a green range and a grey range: the scanner sees green but not the hidden grey minnow; the Crowd layer itself still has grey.</td></tr>
+   <tr><td class="id">M3</td><td>Hash keeps everyone</td><td>100 entities in one cell: all 100 found, none twice</td><td>100 Ground entities at (1.05,1.05): <code>cell(10,10)</code> has 100 slots whose entities form a set of size 100 equal to the spawned set; <code>query_rect</code> of that texel returns the same set. Second part: 5,000 random entities on 256×160: every entity appears exactly once over all cells of its layer; offsets non-decreasing; last offset == len.</td></tr>
+   <tr><td class="id">M4</td><td>Phases cover everything <span class="tag">approved</span></td><td>Tile-phase fill and a plain loop set the same footprints, mask bits and hash entries (values within float tolerance) on 50 random worlds</td><td>50 testkit worlds, 256×160, 2,000 entities incl. oversize and statics. Run the colour and comfort fills once with <code>FillMode::Phased</code> and once with <code>Plain</code> on the same world. Compare: mask buffers equal exactly, and every texel's mask equals the OR of the buckets of the entities covering it; comfort per texel within 1e-5; hash: same entity set per cell. Run in debug so the TileWriter guard is active; on failure print the first differing texel.</td></tr>
+   <tr><td class="id">M5</td><td>Oversize footprint</td><td>An object larger than a tile is rejected or routed to the oversize pass</td><td>Routed, never rejected (D2). On 64×64: size 20 at a tile corner → <code>oversize_color == 1</code> and all 400 texels carry its bit; size 15 anywhere → 0. Size 18 at a tile edge (footprint starts on the window edge): colour 0, comfort 1 (the ring pushes it out). Comfort runs every tick here (<code>comfort_every: 1</code>), so the comfort checks really run. No TileWriter assertion fires.</td></tr>
+   <tr><td class="id">M6</td><td>Comfort spread</td><td>Covered cells get the value, neighbours get value / 2</td><td>Source +0.5, size 2 at (1.05,1.05), Ground: 4 covered texels read 0.5, the 12 ring texels read 0.25, others 0 (all within 1e-6). Source −0.5: ring −0.25. Two +0.8 sources on one texel read 1.0 (clamped) while the raw sum is 1.6. Source at (0,0): ring clipped, no panic. A LowerGrass source writes the Ground map.</td></tr>
+   <tr><td class="id">M7</td><td>Sizes to texels</td><td>Size 1.7 covers 2×2; size 0.25 covers 1 texel</td><td>Unit test of <code>footprint</code> with the table in section 3, plus size 0 and NaN → 1, size 2.0 → 2, size 2.01 → 3.</td></tr>
+  </tbody></table></div>
+ <p>M8 (ASCII snapshot, later golden hash) is removed from the plan.</p>
+</div></section>
+
+<section class="band" id="s13"><div class="wrap">
+ <h2>13. Nine decisions await your approval; each has a recommendation</h2>
+ <div class="dec"><p><b class="k">D1 Spill limit is half a tile.</b> The brief says spill may reach adjacent tiles; that lets two same-phase tiles write one texel, which is a data race once threads arrive. Rule: every write stays within the owner tile + 8 texels. <b>Recommend:</b> adopt, with an exact per-entity check.</p></div>
+ <div class="dec"><p><b class="k">D2 Oversize is routed, and is not a component.</b> Entities that break D1 go to a serial pass before the phases; nothing is rejected. Fit depends on position, so an auto-inserted <code>Oversize</code> component would churn archetypes. <b>Recommend:</b> a per-fill list and a metric count.</p></div>
+ <div class="dec"><p><b class="k">D3 Position hash by centre texel</b>, with <code>query_rect</code> expanding by 8 and filtering by footprint; very large entities are kept in a side list. <b>Recommend:</b> centre-only.</p></div>
+ <div class="dec"><p><b class="k">D4 Hash Ground and Crowd only.</b> <span class="tag">decided</span> Grass layers are not hashed, so Bite cannot find algae or weed through the hash. Eating grass needs another mechanism, designed with actions later.</p></div>
+ <div class="dec"><p><b class="k">D5 Grass comfort goes to its group's map.</b> <span class="tag">decided</span> LowerGrass → Ground comfort, HigherGrass → Crowd comfort (weed is comfortable cover). <b>Recommend:</b> adopt.</p></div>
+ <div class="dec"><p><b class="k">D6 StaticBase is split by owner.</b> maps bakes colour and comfort; physics bakes <code>base.density</code> (it owns density values) when <code>version</code> changes. <b>Recommend:</b> adopt.</p></div>
+ <div class="dec"><p><b class="k">D7 Plain f32 and last writer wins.</b> Density and comfort are f32 sums, not fixed point; the mask carries every bucket, so vision loses nothing. Memory is 4.1 MB rather than 2.8 MB because of StaticBase, 12-byte push-out and grass hashes. <b>Recommend:</b> adopt.</p></div>
+ <div class="dec"><p><b class="k">D8 Texel y grows downward</b>, matching texture rows, so the game uploads without a flip. Confirm against <code>core</code>'s axis convention. <b>Recommend:</b> y down.</p></div>
+ <div class="dec"><p><b class="k">D9 Small API fixes.</b> <code>TexRect</code> (half-open, i32) instead of Bevy's <code>IRect</code>, because <code>IRect::contains</code> includes the max edge and every loop here is half-open; <code>arrayvec</code> dropped; timings measured by host stamps, not inside maps. <b>Recommend:</b> adopt.</p></div>
+ <div class="dec"><p><b class="k">D10 Mask only, no display colour.</b> The colour map stores one mask per layer and no RGB. Renderers draw entities from their own components. Colour fill at 20,000 entities went from 3.7 to 3.0 ms natively and memory from 5.4 to 4.1 MB. <b>Decided by you.</b></p></div>
+</div></section>
+
+<section class="band" id="s14"><div class="wrap">
+ <h2>14. Budget: about 1 ms per fill at 256×160 with 2,000 entities</h2>
+ <div class="scroll"><table>
+  <thead><tr><th>Pass</th><th>Main cost</th><th class="n">Budget at v0</th></tr></thead>
+  <tbody>
+   <tr><td>position_hash_system</td><td>binning ~2,000 entries + 4 × 41k offsets</td><td class="n">≤ 0.3 ms</td></tr>
+   <tr><td>color_map_fill_system</td><td>0.66 MB copy from StaticBase + ~25k texel writes</td><td class="n">≤ 1.0 ms</td></tr>
+   <tr><td>comfort_map_fill_system</td><td>0.33 MB copy + ~600 sources with rings</td><td class="n">≤ 0.5 ms (every 15 ticks)</td></tr>
+  </tbody></table></div>
+ <p><code>benches/fills.rs</code> (criterion) measures each pass at 1k, 10k and 100k testkit entities on 256×160, for Phased and Plain. Logged, no threshold yet. No allocation per tick after warm-up: <code>TileBins</code> and hash buffers are owned by <code>Local</code>s or resources and cleared, not dropped.</p>
+</div></section>
+
+<section class="band" id="s15"><div class="wrap">
+ <h2>15. Done when the crate, the host page and M1–M7 all pass</h2>
+ <div class="done"><ol class="dod">
+  <li>All files of section 2 exist; <code>cargo test -p maps --features testkit</code> passes M1–M7 natively in debug and release.</li>
+  <li><code>cargo clippy -p maps -- -D warnings</code> is clean; no <code>unsafe</code>, no locks, no atomics; every scatter write goes through <code>run_fill</code> and <code>TileWriter::check</code>.</li>
+  <li>The web host builds with <code>trunk serve</code>, shows every view of section 10, and Run all passes M1–M7 in the browser.</li>
+  <li><code>examples/run.rs</code> prints JSON metrics only.</li>
+  <li>Benches run at 1k / 10k / 100k; v0 numbers meet section 14 or the gap is written in the README.</li>
+  <li>README lists every resource, component, set and run condition, and which crate writes each buffer.</li>
+  <li>Decisions D1–D9 and the M4 wording approved or amended in this document before implementation starts.</li>
+ </ol></div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">maps crate design, Little Needs 2D v0.0.0. Companion to the design document and the v0 crate plan. Numbers are starting values.</div></footer>
+
+<script>{
+ for (const pre of document.querySelectorAll('.cb pre')) {
+  const b = document.createElement('button'); b.className = 'copy'; b.type = 'button'; b.textContent = 'Copy';
+  b.addEventListener('click', async () => {
+   try { await navigator.clipboard.writeText(pre.innerText); b.textContent = 'Copied'; }
+   catch (e) { b.textContent = 'Copy failed'; }
+   setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+  });
+  pre.parentElement.appendChild(b);
+ }
+}</script>
+</body>
+</html>

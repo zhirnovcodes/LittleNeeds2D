@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Needs v0 Crates</title>
+<meta name="claude:search" content="The list of Rust crates to build for version 0.0.0 of Little Needs 2D, a pond simulation on Bevy. It shows the dependency tiers, what each crate owns, its systems, headless tests and done criteria, the build order, and a comparison of three ways to implement action chaining with a recommendation. Styled as a technical plan with a tiered dependency diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a build plan one developer and their LLM helpers follow crate by crate
+   IDEA the parts list on an engineering sheet: every part, what it holds, what it connects to
+   PICTURE the dependency tiers drawn as stacked strata, like pond sediment, each crate a block
+   COLOUR deep pond teal header, white paper, weed green for done checks, koi orange for decisions
+   TYPE Outfit 700 display + Inter text, JetBrains Mono for crate names and code
+   LAYOUT title band over the tier diagram; then crate cards in two columns; then chaining comparison and build order */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--pond:#0f3b3d;--weed:light-dark(#2f7a3a,#6cc277);--koi:light-dark(#d4580b,#ff8a3d);--panel:light-dark(#eef5f3,#132524);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,48px)}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:19px;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+a{color:inherit}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1080px;margin:0 auto}
+.top{background:var(--pond);color:#eaf6f3}
+.top p{color:#bcd6d1;font-size:17px}
+.strata{display:grid;gap:6px;margin-top:24px}
+.st{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:10px;align-items:stretch}
+.st .lbl{font-size:13px;color:#a9cbc5;padding:10px 0;line-height:1.3}
+.st .row{display:flex;flex-wrap:wrap;gap:6px}
+.st a{flex:1 1 130px;text-decoration:none;background:#164a4c;border:1px solid #2c6466;border-radius:6px;padding:8px 10px;color:#eaf6f3;font-size:13.5px;line-height:1.35}
+.st a:hover{border-color:#ff8a3d}
+.st a b{display:block;font:400 14.5px "JetBrains Mono",monospace;color:#ffb27a;margin-bottom:2px}
+.st:nth-child(2) a{background:#1a5254}.st:nth-child(3) a{background:#1d5a5b}.st:nth-child(4) a{background:#215f5d}.st:nth-child(5) a{background:#24645e}.st:nth-child(6) a{background:#28695f}.st:nth-child(7) a{background:#2c6e60}
+.arrow{font-size:13px;color:#a9cbc5;margin-top:10px}
+nav.scroll{display:flex;gap:4px 18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);font-size:14px;white-space:nowrap;background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--mute)}
+nav.scroll a:hover{color:var(--koi)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+section{border-bottom:1px solid var(--rule)}
+.lead{font-size:17px}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.card{border:1px solid var(--rule);border-radius:8px;padding:16px 18px;background:var(--bg)}
+.card h3{margin:0 0 4px;font:400 19px "JetBrains Mono",monospace;color:var(--koi)}
+.card .what{color:var(--mute);margin-bottom:10px}
+.card dl{margin:0;display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:6px 12px;font-size:14.5px}
+.card dt{color:var(--mute)}
+.card dd{margin:0}
+.card .done{margin-top:12px;padding-top:10px;border-top:1px dashed var(--rule);font-size:14.5px}
+.card .done b{color:var(--weed)}
+code{font:13.5px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:14px;font:13.5px/1.5 "JetBrains Mono",ui-monospace,monospace;margin:8px 0 14px;overflow-x:auto}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:6px 0 14px}
+th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);padding:8px 10px 6px 0;font-size:14px;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;vertical-align:top}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;border:1px solid var(--koi);color:var(--koi);white-space:nowrap}
+.dec{border-left:3px solid var(--koi);padding:4px 0 4px 14px;margin:14px 0}
+.good{color:var(--weed)}
+.bad{color:var(--koi)}
+.road{display:grid}
+.road>div{display:grid;grid-template-columns:4em minmax(0,1fr) minmax(0,1.1fr);gap:16px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.road b{font:700 20px Outfit,sans-serif;color:var(--koi)}
+.road span:last-child{color:var(--mute);font-size:14.5px}
+footer{color:var(--mute);font-size:14px}
+.tests td.id{font:13.5px "JetBrains Mono",monospace;color:var(--koi);white-space:nowrap;width:3.5em}
+.tests tr.grp td{padding-top:18px;border-bottom:1.5px solid var(--ink)}
+.tests tr.grp code{font-size:15px;color:var(--ink)}
+.card ul{margin:0;padding-left:18px;font-size:14.5px}
+.card p{font-size:14.5px}
+@media(max-width:820px){.cards{grid-template-columns:minmax(0,1fr)}.road>div{grid-template-columns:3em minmax(0,1fr)}.road span:last-child{grid-column:2}}
+@media(max-width:600px){.st{grid-template-columns:minmax(0,1fr);gap:2px}.st .lbl{padding:4px 0 0}.card dl{grid-template-columns:minmax(0,1fr);gap:0 0}.card dt{margin-top:6px}table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none;max-width:40%}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top"><div class="wrap">
+ <h1>Little Needs v0 crates</h1>
+ <p style="margin-top:12px">Eleven parts and one test tool in one Cargo workspace. Ten crates use only <code style="color:#fff">bevy_ecs</code> and test headless. One app uses full Bevy and builds to the browser. A crate may only depend on crates in rows below it.</p>
+ <div class="strata" aria-label="Crate dependency tiers, top depends on bottom">
+  <div class="st"><div class="lbl">App, full Bevy</div><div class="row"><a href="#game"><b>game</b>Browser app: textures, camera, speed UI, debug</a></div></div>
+  <div class="st"><div class="lbl">Composition</div><div class="row"><a href="#sim"><b>sim</b>Plugins, set order, scenarios, spawn requests, runner</a></div></div>
+  <div class="st"><div class="lbl">Creation</div><div class="row"><a href="#dna"><b>dna</b>DNA chains, creature builder</a></div></div>
+  <div class="st"><div class="lbl">Decisions</div><div class="row"><a href="#needs"><b>needs</b>Advertisers, scoring</a><a href="#actions"><b>actions</b>Chains, sub-actions, interactions</a></div></div>
+  <div class="st"><div class="lbl">Simulation</div><div class="row"><a href="#physics"><b>physics</b>Density, push-out, motion</a><a href="#pathfinding"><b>pathfinding</b>Routes over density</a><a href="#vision"><b>vision</b>Colour scans</a><a href="#stats"><b>stats</b>Stats and stat systems</a></div></div>
+  <div class="st"><div class="lbl">World data</div><div class="row"><a href="#maps"><b>maps</b>Layered grids, tiles, position hash</a></div></div>
+  <div class="st"><div class="lbl">Foundation</div><div class="row"><a href="#core"><b>core</b>Math, colours, RNG, sim clock, shared ids</a></div></div>
+ </div>
+ <p class="arrow">Plus one dev-only tool crate, <code style="color:#fff">testbed</code>, used by every crate's tests and web page. Crates in the same row never import each other. Types they must share (ActionId, Decision, VisionResult, Layer, ColorMask) live in <code style="color:#fff">core</code>.</p>
+</div></header>
+
+<nav class="scroll" aria-label="Sections"><a href="#crates">Crates</a><a href="#done">Definition of done</a><a href="#tests">Tests</a><a href="#chaining">Action chaining</a><a href="#order">Build order</a><a href="#common">Common to every crate</a></nav>
+
+<main>
+<section class="band" id="crates"><div class="wrap">
+ <h2>What each crate owns</h2>
+ <p class="lead">Every crate has one Bevy <code>Plugin</code>. Its README lists the components it reads and writes and the set it runs in. It ships unit and scenario tests, a lightweight HTML testbed page and an <code>examples/run.rs</code> that prints JSON metrics. The simulation is not deterministic, so tests check correctness and rates, never identical runs.</p>
+ <div class="cards">
+
+  <div class="card" id="core"><h3>core</h3><div class="what">Shared foundation that every other crate builds on</div><dl>
+   <dt>Types</dt><dd><code>Vec2</code> (glam), <code>Layer</code> (4 layers, 2 groups), <code>ColorRange</code>, <code>ColorMask</code> (32 buckets: 8 hues × 4 brightness), <code>ActionId</code>, <code>Decision</code>, <code>VisionResult</code>, <code>Curve</code> (need attenuation, piecewise linear)</dd>
+   <dt>Components</dt><dd><code>Transform2</code> (position, size, layer), <code>Render</code> (colour, render layer)</dd>
+   <dt>Resources</dt><dd><code>SimTime</code> (tick, fixed dt, sim seconds), <code>SimClock</code> (speed 0.5–4, pause, step, 8-ticks-per-frame cap, achieved speed)</dd>
+   <dt>Utilities</dt><dd>Fast RNG; per-second chance → per-roll</dd>
+   <dt>Depends</dt><dd><code>bevy_ecs</code>, <code>glam</code></dd></dl>
+   <div class="done"><b>Done when</b> the clock gives exactly 30 ticks per sim second at every speed, and every reference colour lands in its expected bucket.</div></div>
+
+  <div class="card" id="maps"><h3>maps</h3><div class="what">All per-texel world data and the lock-free fill machinery</div><dl>
+   <dt>Resources</dt><dd><code>LayerGrid&lt;T&gt;</code>; <code>ColorMap</code> (RGBA + presence mask) ×4 layers; <code>DensityMap</code> (f32), <code>PushOutMap</code>, <code>ComfortMap</code> for Ground and Crowd; <code>PositionHash</code> (sorted list) ×2</dd>
+   <dt>Components</dt><dd><code>ComfortSource</code> (−1…1)</dd>
+   <dt>Systems</dt><dd>PositionHash (counting sort per tile), ColorMapFill, ComfortMapFill (spread /2)</dd>
+   <dt>Machinery</dt><dd>16×16 tiles, a 4-phase tile iterator, a footprint check (≤ tile), an oversize pass</dd>
+   <dt>Depends</dt><dd>core</dd></dl>
+   <div class="done"><b>Done when</b> two entities in one cell both show in the mask, nothing is lost from the hash, and tile-phase fills cover every entity exactly once, like a plain loop.</div></div>
+
+  <div class="card" id="physics"><h3>physics</h3><div class="what">Push-out physics from density, no collisions or impulses</div><dl>
+   <dt>Components</dt><dd><code>RigidBody</code> (density), <code>Dynamic</code> (inertia, velocity, friction), <code>Static</code> tag, <code>MoveIntent</code> (target, speed)</dd>
+   <dt>Systems</dt><dd>DensityFill (tile phases), PushOut (gather), Move (intent → velocity), Dynamics (inertia, friction, integrate)</dd>
+   <dt>Runs</dt><dd>Physics tick, every tick</dd>
+   <dt>Depends</dt><dd>core, maps</dd></dl>
+   <div class="done"><b>Done when</b> 20 bodies dropped in one cell spread out within 2 s, nothing passes through a rock, and there are no NaNs after 10 minutes.</div></div>
+
+  <div class="card" id="pathfinding"><h3>pathfinding</h3><div class="what">Routes around dense areas</div><dl>
+   <dt>Components</dt><dd><code>PathRequest</code> (goal, layer), <code>Path</code> (up to 16 nodes, cursor)</dd>
+   <dt>Systems</dt><dd>BuildNavGrid (4×4 texels per node, cost 1 + density), SolvePaths (A*, budget per tick, straight-line fast path)</dd>
+   <dt>Runs</dt><dd>Behaviour tick</dd>
+   <dt>Depends</dt><dd>core, maps</dd></dl>
+   <div class="done"><b>Done when</b> a creature routes around a rock wall to the log, an unreachable goal fails cleanly, and the budget is never exceeded.</div></div>
+
+  <div class="card" id="vision"><h3>vision</h3><div class="what">What a creature sees, by colour</div><dl>
+   <dt>Components</dt><dd><code>NearSightedVision</code> (range, layers), <code>VisionTargets</code> (list of masks to look for), <code>VisionResult</code> (per target: texel count, nearest position and distance)</dd>
+   <dt>Systems</dt><dd>VisionScan (time-sliced). Grass masks replace the masks of the layer below.</dd>
+   <dt>Runs</dt><dd>Behaviour tick, sliced</dd>
+   <dt>Depends</dt><dd>core, maps</dd></dl>
+   <div class="done"><b>Done when</b> a minnow under weed is invisible to the pike, the nearest hit is exact, and the cost per creature scales with range².</div></div>
+
+  <div class="card" id="stats"><h3>stats</h3><div class="what">The seven stats and the systems that change them</div><dl>
+   <dt>Components</dt><dd><code>Stats</code> (Satiety, Energy, Safety, Health, Comfort, Social, Toilet), <code>StatRates</code> (per sim second), <code>Bio</code>, <code>Sex</code>, <code>Safety</code> with DangerFlags buffer</dd>
+   <dt>Systems</dt><dd>StatDecay, Safety (from VisionResult), Comfort (map average), Nutrition (death chance), Energy (sleep chance), Communication (males lose Health), Toilet (forced drop at 100), Health (death)</dd>
+   <dt>Emits</dt><dd><code>Died</code>, <code>ForceSleep</code>, <code>ForcePoop</code> messages</dd>
+   <dt>Depends</dt><dd>core, maps (reads <code>VisionResult</code>, defined in core)</dd></dl>
+   <div class="done"><b>Done when</b> the death chance at a given Satiety is the same per sim second at every speed and every “every n”.</div></div>
+
+  <div class="card" id="needs"><h3>needs</h3><div class="what">Picks the best action from what is in view</div><dl>
+   <dt>Components</dt><dd><code>Advertisers</code> (colour mask, layer, ActionId, stat deltas, distance attenuation), <code>NeedCurves</code>, <code>Decision</code> (from core)</dd>
+   <dt>Systems</dt><dd>Score: colour × stat × distance, best wins, under the idle threshold → Wander. Forced re-score on a Safety drop.</dd>
+   <dt>Runs</dt><dd>Behaviour tick, sliced (about every 0.5 sim s per creature)</dd>
+   <dt>Depends</dt><dd>core, vision, stats</dd></dl>
+   <div class="done"><b>Done when</b> a hungry minnow picks algae, a minnow seeing a pike picks Flee, and a creature with every need satisfied wanders.</div></div>
+
+  <div class="card" id="actions"><h3>actions</h3><div class="what">Turns decisions into chains of sub-actions</div><dl>
+   <dt>Components</dt><dd><code>ActionChain</code> (current ActionId, fixed array of sub-actions, cursor, cancel), <code>ActionOutput</code></dd>
+   <dt>Systems</dt><dd>The 8 chained ActionStep sets; InteractionResolve (Bite by target cell, sorted); turns ForceSleep and ForcePoop into chains</dd>
+   <dt>Emits</dt><dd><code>Bite</code> signals, <code>SpawnRequest</code> (Poop)</dd>
+   <dt>Design</dt><dd>See <a href="#chaining">Action chaining</a> <span class="tag">decide</span></dd>
+   <dt>Depends</dt><dd>core, maps, physics (MoveIntent), pathfinding, stats</dd></dl>
+   <div class="done"><b>Done when</b> every sub-action has a pure unit test, Attack → kill → Eat corpse runs without a new decision, and cancel stops a chain within one tick.</div></div>
+
+  <div class="card" id="dna"><h3>dna</h3><div class="what">Data-only DNA and building creatures from it</div><dl>
+   <dt>Components</dt><dd>DNA entity (child of its creature) with <code>DnaBioChain</code>, <code>DnaStatsChain</code>, <code>DnaPhysicsChain</code>, <code>DnaRenderChain</code>, <code>DnaVisionChain</code>, <code>DnaAdvertisersChain</code>, <code>DnaDangerChain</code>, <code>DnaPoopPrefabChain</code></dd>
+   <dt>API</dt><dd><code>build_creature(dna)</code>, which sets every creature component from the chains. Species DNA is loaded from RON files. <code>build_dna(mother, father)</code> comes in v0.1.</dd>
+   <dt>Depends</dt><dd>every simulation and decision crate (for their component types)</dd></dl>
+   <div class="done"><b>Done when</b> building a creature from DNA and reading it back gives identical values, and despawning a creature also despawns its DNA.</div></div>
+
+  <div class="card" id="sim"><h3>sim</h3><div class="what">Puts the world together and runs it headless</div><dl>
+   <dt>Does</dt><dd>Adds all plugins in the right ActionStep and tick order. Loads scenario files (world size, bank, rocks, log, grass patches, objects, species counts). Handles SpawnRequest and Died (Corpse, Poop). Ticks Corpse and Poop decay.</dd>
+   <dt>Runner</dt><dd><code>cargo run -p sim -- pond.ron --ticks 18000 --speed 4</code> prints metrics and population over time</dd>
+   <dt>Depends</dt><dd>all crates above except game</dd></dl>
+   <div class="done"><b>Done when</b> the v0.0.0 acceptance list in the design document passes headless.</div></div>
+
+  <div class="card" id="game"><h3>game</h3><div class="what">The browser app, the only crate with full Bevy</div><dl>
+   <dt>Does</dt><dd>Colour maps → 4 image textures with nearest filtering; position interpolation between ticks; camera pan and zoom; speed buttons 0.5–4, pause, step, achieved speed; debug overlays (density, comfort, paths, selected creature's stats and chain)</dd>
+   <dt>Build</dt><dd>Native with <code>dynamic_linking</code> for development, <code>trunk</code> to WASM for the browser</dd>
+   <dt>Depends</dt><dd>sim, full <code>bevy</code></dd></dl>
+   <div class="done"><b>Done when</b> 2,000 entities run at 60 fps at x1 in a laptop browser, and at x4 the achieved speed is reported honestly.</div></div>
+ </div>
+ <p style="margin-top:16px"><b>Why <code>VisionResult</code> lives in core:</b> vision writes it and stats (Safety) reads it, and the two crates sit in the same row. Keeping the type in core means vision and stats never import each other.</p>
+</div></section>
+
+<section class="band" id="done"><div class="wrap">
+ <h2>A crate is finished when it has three things: headless code, a web testbed and its approved tests</h2>
+ <div class="cards">
+  <div class="card"><h3>1. Headless crate</h3><div class="what">Runs with no window, Bevy renderer or browser</div><p>It uses <code>bevy_ecs</code> only and provides one Plugin. The README lists its contract, and <code>cargo test -p &lt;crate&gt;</code> passes natively in seconds.</p></div>
+  <div class="card"><h3>2. Web testbed</h3><div class="what">A small page per crate to run its scenarios and read logs</div><p>The page is a WASM build of the crate's scenarios with plain Canvas2D, no Bevy. Its controls:</p><ul><li>Scenario list, Run, Step, Run all, seed, speed 0.5–4</li><li>Map view with a layer picker (colour, density, push-out, comfort, hash count)</li><li>Log panel with level and target filter, plus Copy</li><li>Pass/fail list of checks and a metrics panel</li></ul></div>
+  <div class="card"><h3>3. Approved tests</h3><div class="what">Each test listed below, implemented and passing</div><p>Scenario tests are written once and run in two places: natively in <code>cargo test</code>, and in the browser in the testbed. Unit tests of pure functions run natively only. A test is added or removed only with your approval.</p></div>
+  <div class="card"><h3>How the testbed is built</h3><div class="what">One shared tool crate, a small folder per crate</div><p>A dev-only <code>testbed</code> crate defines a <code>Scenario</code>: name, setup, step, checks, metrics and an optional map image. It provides <code>run_headless</code> for <code>cargo test</code> and <code>web::launch</code> for the page. Logs use <code>tracing</code>, sent to the terminal natively and to the log panel in the browser. Each crate adds <code>web/</code>, a few lines of <code>main.rs</code> and <code>index.html</code>, served by <code>trunk serve</code>.</p></div>
+ </div>
+</div></section>
+
+<section class="band" id="tests"><div class="wrap">
+ <h2>Proposed tests: 78 across 11 crates, waiting for your approval</h2>
+ <p class="lead"><span class="tag">awaiting approval</span> Approve, change or drop tests by their id (for example “drop P8, change S4 to …”). Thresholds are starting values.</p>
+ <div class="scroll"><table class="tests">
+  <thead><tr><th>Id</th><th>Test</th><th>Passes when</th></tr></thead>
+  <tbody>
+   <tr class="grp"><td colspan="3"><code>core</code></td></tr>
+   <tr><td class="id">C1</td><td>Clock at every speed</td><td>60 sim s at x0.5, 1, 2, 3, 4 gives exactly 1,800 ticks</td></tr>
+   <tr><td class="id">C2</td><td>Pause and step</td><td>Paused: 0 ticks over 10 s; step: exactly 1 tick</td></tr>
+   <tr><td class="id">C3</td><td>Tick cap</td><td>A simulated 1 s frame runs at most 8 ticks and reports the achieved speed</td></tr>
+   <tr><td class="id">C4</td><td>Chance per sim second</td><td>P = 0.1/s rolled every tick and every 3rd tick: rate within 1% of 0.1/s over 60M rolls (every tick) and 20M (every 3rd tick)</td></tr>
+   <tr><td class="id">C5</td><td>RNG quality</td><td>Values are uniform (chi-square) and neighbouring entities' streams are uncorrelated</td></tr>
+   <tr><td class="id">C6</td><td>Colour buckets</td><td>Reference colours land in their expected bucket, including hue and brightness boundaries</td></tr>
+   <tr><td class="id">C7</td><td>Colour range to mask</td><td>A range covers exactly the buckets it overlaps</td></tr>
+   <tr><td class="id">C8</td><td>Need curve</td><td>Endpoints exact, monotonic, matches sample points</td></tr>
+   <tr class="grp"><td colspan="3"><code>maps</code></td></tr>
+   <tr><td class="id">M1</td><td>Two in one cell</td><td>Two entities in one cell set both mask bits; display colour picks the top layer</td></tr>
+   <tr><td class="id">M2</td><td>Grass hides</td><td>Weed over a minnow: the Higher-layer view shows weed bits only</td></tr>
+   <tr><td class="id">M3</td><td>Hash keeps everyone</td><td>100 entities in one cell: all 100 found, none twice</td></tr>
+   <tr><td class="id">M4</td><td>Phases cover everything</td><td>Tile-phase fill and a plain loop set the same footprints, mask bits and hash entries (values within float tolerance) on 50 random worlds</td></tr>
+   <tr><td class="id">M5</td><td>Oversize footprint</td><td>An object larger than a tile is rejected or routed to the oversize pass</td></tr>
+   <tr><td class="id">M6</td><td>Comfort spread</td><td>Covered cells get the value, neighbours get value / 2</td></tr>
+   <tr><td class="id">M7</td><td>Sizes to texels</td><td>Size 1.7 covers 2×2; size 0.25 covers 1 texel</td></tr>
+   <tr class="grp"><td colspan="3"><code>physics</code></td></tr>
+   <tr><td class="id">P1</td><td>Pile-up</td><td>20 bodies in one cell spread out within 2 sim s</td></tr>
+   <tr><td class="id">P2</td><td>Rock wall</td><td>No body crosses static density in 60 s of pushing</td></tr>
+   <tr><td class="id">P3</td><td>Friction</td><td>A body with initial velocity stops within the expected distance ± 5%</td></tr>
+   <tr><td class="id">P4</td><td>Move intent</td><td>A body reaches its target within 1 texel at the given speed</td></tr>
+   <tr><td class="id">P5</td><td>Layers apart</td><td>Lower bodies never push Higher bodies</td></tr>
+   <tr><td class="id">P6</td><td>Long run</td><td>10 sim minutes: no NaN, every body inside the world</td></tr>
+   <tr><td class="id">P7</td><td>Speed invariance</td><td>After the same sim time at x0.5 and x4, the bodies' mean speed and spread match within 10%</td></tr>
+   <tr><td class="id">P8</td><td>Bench</td><td>ms per tick at 1k, 10k, 100k bodies (logged, no threshold yet)</td></tr>
+   <tr class="grp"><td colspan="3"><code>pathfinding</code></td></tr>
+   <tr><td class="id">F1</td><td>Clear line</td><td>Unobstructed goal returns a single node</td></tr>
+   <tr><td class="id">F2</td><td>Around a wall</td><td>Route goes around a rock wall and every node is free</td></tr>
+   <tr><td class="id">F3</td><td>Unreachable</td><td>A walled-in goal returns Fail, never hangs</td></tr>
+   <tr><td class="id">F4</td><td>Budget</td><td>200 requests in one tick: at most the budget solved per tick, all solved eventually</td></tr>
+   <tr><td class="id">F5</td><td>Blocked route</td><td>A path blocked mid-way is re-requested</td></tr>
+   <tr><td class="id">F6</td><td>Crowds cost</td><td>A dense crowd raises cost but is not treated as a wall</td></tr>
+   <tr class="grp"><td colspan="3"><code>vision</code></td></tr>
+   <tr><td class="id">V1</td><td>Range</td><td>Sees a colour at range − 1, not at range + 1</td></tr>
+   <tr><td class="id">V2</td><td>Hiding</td><td>A pike can't see a minnow under weed; a creature scanning Lower can't see a snail under algae</td></tr>
+   <tr><td class="id">V3</td><td>Nearest hit</td><td>Nearest position and distance are exact</td></tr>
+   <tr><td class="id">V4</td><td>Layer choice</td><td>A Lower-only creature never sees the Crowd layer</td></tr>
+   <tr><td class="id">V5</td><td>Slicing</td><td>Each creature is scanned exactly once per interval</td></tr>
+   <tr><td class="id">V6</td><td>Count</td><td>The texel count equals the number of matching texels</td></tr>
+   <tr><td class="id">V7</td><td>Bench</td><td>Cost per creature versus range (logged)</td></tr>
+   <tr class="grp"><td colspan="3"><code>stats</code></td></tr>
+   <tr><td class="id">S1</td><td>Decay</td><td>The same decay per sim second at every speed and every “every n”</td></tr>
+   <tr><td class="id">S2</td><td>Safety</td><td>Drops with danger in view by distance attenuation and danger factor; recovers when danger is gone</td></tr>
+   <tr><td class="id">S3</td><td>Comfort</td><td>Equals the average of the comfort map square around the creature</td></tr>
+   <tr><td class="id">S4</td><td>Starvation chance</td><td>Observed death rate per sim second at Satiety 5, 10, 20 matches the curve (large sample)</td></tr>
+   <tr><td class="id">S5</td><td>Falling asleep</td><td>Below minimum Energy, ForceSleep fires at the expected rate</td></tr>
+   <tr><td class="id">S6</td><td>Communication</td><td>A male with low Social loses Health; a female doesn't</td></tr>
+   <tr><td class="id">S7</td><td>Toilet</td><td>Fills with time and bites; at 100 sends ForcePoop once</td></tr>
+   <tr><td class="id">S8</td><td>Death</td><td>Health 0 sends Died exactly once</td></tr>
+   <tr class="grp"><td colspan="3"><code>needs</code></td></tr>
+   <tr><td class="id">N1</td><td>Hungry</td><td>A hungry minnow with algae in view picks Eat</td></tr>
+   <tr><td class="id">N2</td><td>Danger first</td><td>A pike in view makes Flee beat Eat</td></tr>
+   <tr><td class="id">N3</td><td>Content</td><td>With every need satisfied, picks Wander</td></tr>
+   <tr><td class="id">N4</td><td>Out of reach</td><td>A target beyond its distance attenuation scores 0</td></tr>
+   <tr><td class="id">N5</td><td>Near and urgent</td><td>A small near target that is badly needed beats a big far one</td></tr>
+   <tr><td class="id">N6</td><td>Safety interrupt</td><td>A Safety drop forces an immediate re-score</td></tr>
+   <tr><td class="id">N7</td><td>Ties</td><td>Equal scores still give a decision, and the creature doesn't flip between the tied actions every re-score</td></tr>
+   <tr class="grp"><td colspan="3"><code>actions</code></td></tr>
+   <tr><td class="id">A1</td><td>Each sub-action</td><td>MoveTo, PathTo, Bite, Sleep, Hold, DropPoop, PickAway: Running, Success and Fail cases from hand-built inputs</td></tr>
+   <tr><td class="id">A2</td><td>Eat chain</td><td>PathTo → MoveTo → Bite until full, ending in Success</td></tr>
+   <tr><td class="id">A3</td><td>Attack chain</td><td>Kill, corpse, then Eat on the corpse with no new decision</td></tr>
+   <tr><td class="id">A4</td><td>Cancel</td><td>A cancel stops the chain within 1 tick</td></tr>
+   <tr><td class="id">A5</td><td>Empty bite</td><td>Bite on an empty cell returns Fail</td></tr>
+   <tr><td class="id">A6</td><td>Bite targets</td><td>Only entities matching the colour are hit, never the actor</td></tr>
+   <tr><td class="id">A7</td><td>Two biters</td><td>Two creatures biting one target in the same tick: both bites apply and the target dies at most once</td></tr>
+   <tr><td class="id">A8</td><td>Flee</td><td>Moves away from danger each step and prefers cover</td></tr>
+   <tr><td class="id">A9</td><td>Forced</td><td>ForceSleep interrupts the chain; ForcePoop drops Poop on Ground</td></tr>
+   <tr><td class="id">A10</td><td>Step order</td><td>The 8 ActionStep sets run in order (schedule check)</td></tr>
+   <tr class="grp"><td colspan="3"><code>dna</code></td></tr>
+   <tr><td class="id">D1</td><td>Build</td><td>Every creature component equals its DNA value</td></tr>
+   <tr><td class="id">D2</td><td>Round trip</td><td>RON file → DNA → creature → read back is identical</td></tr>
+   <tr><td class="id">D3</td><td>Cleanup</td><td>Despawning a creature also despawns its DNA</td></tr>
+   <tr><td class="id">D4</td><td>Poop prefab</td><td>Poop is built from DnaPoopPrefabChain</td></tr>
+   <tr><td class="id">D5</td><td>Bad file</td><td>A broken DNA file gives a clear error naming the field</td></tr>
+   <tr class="grp"><td colspan="3"><code>sim</code></td></tr>
+   <tr><td class="id">I1</td><td>Default pond</td><td>10 sim minutes headless: no NaN, no leaked entities</td></tr>
+   <tr><td class="id">I2</td><td>Speeds</td><td>Populations, death rates and food eaten at x0.5 and x4 match within a tolerance</td></tr>
+   <tr><td class="id">I3</td><td>Predation</td><td>Minnows flee a pike in range; some survive under weed</td></tr>
+   <tr><td class="id">I4</td><td>Food web</td><td>A pike kill leaves a corpse that snails or crayfish eat</td></tr>
+   <tr><td class="id">I5</td><td>Rest</td><td>Tired creatures path to the log and rest</td></tr>
+   <tr><td class="id">I6</td><td>Toilet</td><td>Poop appears and is eaten</td></tr>
+   <tr><td class="id">I7</td><td>Population</td><td>No species dies out in the first sim minute</td></tr>
+   <tr class="grp"><td colspan="3"><code>game</code></td></tr>
+   <tr><td class="id">G1</td><td>Frame rate</td><td>60 fps with 2,000 entities at x1 in a laptop browser (logged)</td></tr>
+   <tr><td class="id">G2</td><td>Speed UI</td><td>Each button changes the achieved speed; the cap is shown when hit</td></tr>
+   <tr><td class="id">G3</td><td>Camera</td><td>Pan and zoom stay inside the world</td></tr>
+   <tr><td class="id">G4</td><td>Smooth x0.5</td><td>Interpolated motion has no visible stutter (manual check)</td></tr>
+   <tr><td class="id">G5</td><td>Build</td><td>WASM size and load time logged per build</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="chaining"><div class="wrap">
+ <h2>Action chaining: use a Rust enum, which gives your option 2 without its data problem</h2>
+ <p class="lead">You named three approaches. Rust adds a fourth shape that keeps the shared Input → Output interface from your document while letting every action carry its own data. My recommendation is option 4.</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Approach</th><th>How it works</th><th>For Little Needs</th></tr></thead>
+  <tbody>
+   <tr><td><b>1. A system per action, with tag components</b></td><td>An <code>Eating</code> component switches on EatSystem for that entity. Each action has its own components and queries.</td><td><span class="good">ECS-native, parallel per action, each action is a small file.</span> <span class="bad">Chain logic (next step, fail, cancel, Attack → Eat) is spread over many systems. Inserting and removing tags moves entities between tables (sparse-set storage helps). The 8-step pipeline still needs a shared output component.</span></td></tr>
+   <tr><td><b>2. Generic Input/Output, actions as functions</b></td><td>Your document: <code>Output = Action(Input)</code>, every action has the same signature.</td><td><span class="good">One pipeline, pure functions, easy to unit-test, matches the 8 steps.</span> <span class="bad">As you say, one data shape must fit every action and every creature.</span></td></tr>
+   <tr><td><b>3. LittleZOO's managed → unmanaged converter</b></td><td>Actions authored as managed C# objects, converted to Burst-friendly structs.</td><td><span class="bad">It solved a Unity problem, managed C# versus Burst. Rust has no managed side, so there is nothing to convert. The nearest Rust version (<code>Box&lt;dyn Action&gt;</code>) allocates per creature and is slow to iterate.</span></td></tr>
+   <tr><td><b>4. Option 2 with an enum of sub-actions</b> <span class="tag">recommended</span></td><td>Each sub-action is an enum variant carrying its own data. One <code>run</code> matches on it and calls that action's pure function. The shared Input covers only what every creature has.</td><td><span class="good">Your Input → Output interface unchanged. Per-action data with no shared blob. No heap allocation, chains are fixed arrays. Pure functions tested one by one. Attack can push Eat. Adding an action means one variant and one function.</span> <span class="bad">One large <code>match</code>; actions live in one crate.</span></td></tr>
+  </tbody></table></div>
+<pre>// actions/src/lib.rs (sketch)
+pub enum Sub {                                  // each variant carries only its own data
+    PathTo   { goal: Vec2 },
+    MoveTo   { goal: Vec2, gait: Gait },
+    Bite     { cell: CellId, layer: Layer, mask: ColorMask, power: f32, bites_left: u8 },
+    Sleep    { until_energy: f32 },
+    Hold     { until_social: f32 },
+    DropPoop,
+    PickAway { from: Vec2 },
+}
+
+#[derive(Component)]
+pub struct ActionChain { action: ActionId, steps: ArrayVec&lt;Sub, 8&gt;, cursor: u8, cancel: bool }
+
+pub struct ActionInput&lt;'a&gt; {                     // shared by every creature, as in your doc
+    pub pos: Vec2, pub stats: &amp;'a Stats, pub bio: &amp;'a Bio,
+    pub time: SimTime, pub in_step: f32, pub cancel: bool,
+    pub world: &amp;'a WorldView&lt;'a&gt;,               // read-only maps, vision result, path
+}
+
+pub struct ActionOutput {
+    pub state: State,                            // Running, Success, Fail(FailCode), Canceled
+    pub move_to: Option&lt;(Vec2, f32)&gt;,
+    pub stat_delta: StatDelta,                   // per sim second, scaled by dt by the pipeline
+    pub interaction: Option&lt;Interaction&gt;,       // Bite signal, never a direct write
+    pub push: Option&lt;ArrayVec&lt;Sub, 4&gt;&gt;,        // chaining: e.g. Attack success pushes Eat
+}
+
+pub fn run(sub: &amp;mut Sub, i: &amp;ActionInput) -&gt; ActionOutput {
+    match sub {
+        Sub::Bite { .. }  =&gt; bite::run(sub, i),   // one file per sub-action, pure, unit-tested
+        Sub::MoveTo { .. } =&gt; move_to::run(sub, i),
+        // ...
+    }
+}</pre>
+ <p>The “same data for all creatures” problem goes away because Input holds only what every living creature has: position, stats, bio and time. Anything specific to an action sits in its variant. Anything specific to a species comes from DNA-built components that the pipeline places into <code>WorldView</code>. Actions as templates (Eat = PathTo → MoveTo → Bite) are data from <code>ActionId</code>, so species could later override them from DNA.</p>
+ <div class="dec"><p><b>Decide:</b> option 4? If you prefer option 1, the 8 steps and the interaction signals stay the same; only steps 3 and 4 become one system per action.</p></div>
+</div></section>
+
+<section class="band" id="order"><div class="wrap">
+ <h2>Build order: something visible from the third step</h2>
+ <div class="road">
+  <div><b>1</b><span>testbed + core + maps</span><span>Scenario harness and web page first, then clock, RNG, grids, tiles, position hash, map view in the testbed</span></div>
+  <div><b>2</b><span>physics</span><span>Bodies spread, rocks hold, all headless</span></div>
+  <div><b>3</b><span>game, view only</span><span>Pond visible in the browser with drifting objects; pan, zoom, speed buttons</span></div>
+  <div><b>4</b><span>pathfinding</span><span>Debug overlay draws routes around rocks</span></div>
+  <div><b>5</b><span>vision + stats</span><span>Hiding under weed works; stats tick per sim second</span></div>
+  <div><b>6</b><span>needs + actions</span><span>Wander, Eat, Flee, Rest, Socialize, Attack, Toilet as chains</span></div>
+  <div><b>7</b><span>dna + sim</span><span>Species from RON DNA, full pond scenario, headless runner</span></div>
+  <div><b>8</b><span>Acceptance</span><span>10-minute run at every speed with matching outcomes, 60 fps with 2,000 entities</span></div>
+ </div>
+</div></section>
+
+<section class="band" id="common"><div class="wrap">
+ <h2>Common to every crate</h2>
+ <div class="scroll"><table>
+  <thead><tr><th>Item</th><th>Rule</th></tr></thead>
+  <tbody>
+   <tr><td>Layout</td><td><code>src/</code>, <code>tests/</code>, <code>benches/</code>, <code>scenarios/</code>, <code>examples/run.rs</code>, <code>README.md</code> with its contract</td></tr>
+   <tr><td>Time</td><td>Only <code>SimTime</code>; rates and chances per sim second; intervals in ticks</td></tr>
+   <tr><td>Threads later</td><td>Flat map data, one writer per cell (tile phases or gather), RNG per thread, explicit set order</td></tr>
+   <tr><td>Interactions</td><td>Signals only, never direct writes to another entity</td></tr>
+   <tr><td>Finished</td><td>Headless crate + web testbed (scenarios, map view, logs) + all approved tests passing natively and in the browser</td></tr>
+   <tr><td>Tests</td><td>Only the approved list; unit and scenario tests; outcomes at x0.5 and x4 match within a tolerance; criterion bench at 1k, 10k and 100k</td></tr>
+   <tr><td>Naming</td><td>Component and System suffixes, pending your approval of the LittleZOO naming rules</td></tr>
+  </tbody></table></div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Companion to the Little Needs 2D design document, v0.0.0. Crate contents are a plan; numbers are starting values.</div></footer>
+</body>
+</html>

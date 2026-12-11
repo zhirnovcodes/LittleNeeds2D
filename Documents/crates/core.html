@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>core crate</title>
+<meta name="claude:search" content="Technical design document for the core crate of Little Needs 2D, the foundation every other Rust crate builds on. It specifies units, layers, colour buckets and masks, shared ids, need curves, the integer sim clock and tick schedule, the fast RNG, per-second chances, the plugin, the web testbed page, the native example and tests C1 to C8. It is written so an implementing agent can build the crate from it after approval.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an exact build spec for one crate, read by the developer and then by an implementing agent
+   IDEA the part drawing for the bottom stratum: every type, signature and number needed to machine it
+   PICTURE the tick pipeline: a real frame poured into the clock, metered out as fixed sim ticks
+   COLOUR deep pond teal header, white paper, weed green for done checks, koi orange for decisions
+   TYPE Outfit 700 display + Inter text, JetBrains Mono for code, types and numbers
+   LAYOUT title band with conclusion and pipeline; sticky section nav; one section per concern; decisions and done at the end */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--pond:#0f3b3d;--weed:light-dark(#2f7a3a,#6cc277);--koi:light-dark(#d4580b,#ff8a3d);--panel:light-dark(#eef5f3,#132524);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,48px)}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:19px;margin:22px 0 8px}
+p,ul,ol{margin:0 0 12px;max-width:72ch}
+li{margin-bottom:4px}
+a{color:inherit}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1080px;margin:0 auto}
+.top{background:var(--pond);color:#eaf6f3}
+.top p{color:#bcd6d1;font-size:17px}
+.top code{color:#fff}
+.status{display:inline-block;font-size:13px;padding:1px 10px;border-radius:10px;border:1px solid #ff8a3d;color:#ffb27a;margin-bottom:14px}
+.pipe{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:22px}
+.pipe>div{flex:1 1 150px;background:#164a4c;border:1px solid #2c6466;border-radius:6px;padding:9px 11px;font-size:13.5px;line-height:1.4;color:#d5ebe7}
+.pipe>div b{display:block;font:400 14.5px "JetBrains Mono",monospace;color:#ffb27a;margin-bottom:3px}
+.pipe>i{flex:none;align-self:center;font-style:normal;color:#a9cbc5;font-size:18px}
+.pipe .sets{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.pipe .sets span{background:#215f5d;border-radius:4px;padding:1px 6px;font:12.5px "JetBrains Mono",monospace;color:#eaf6f3}
+.pipe .cap{border-color:#ff8a3d}
+@media(max-width:700px){.pipe{flex-direction:column}.pipe>i{transform:rotate(90deg);align-self:flex-start;margin-left:14px}}
+nav.scroll{display:flex;gap:4px 18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);font-size:14px;white-space:nowrap;background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--mute)}
+nav.scroll a:hover{color:var(--koi)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+section{border-bottom:1px solid var(--rule)}
+.lead{font-size:17px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.panel{background:var(--panel);border-radius:8px;padding:14px 16px}
+.panel h3{margin-top:0}
+code{font:13.5px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.code{position:relative}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:14px;font:13.5px/1.5 "JetBrains Mono",ui-monospace,monospace;margin:8px 0 14px;overflow-x:auto}
+.copy{position:absolute;top:6px;right:6px;font:12px Inter,sans-serif;background:var(--bg);color:var(--mute);border:1px solid var(--rule);border-radius:4px;padding:2px 8px;cursor:pointer}
+.copy:hover{color:var(--koi);border-color:var(--koi)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:6px 0 14px}
+th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);padding:8px 10px 6px 0;font-size:14px;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;border:1px solid var(--koi);color:var(--koi);white-space:nowrap}
+.dec{border-left:3px solid var(--koi);padding:4px 0 4px 14px;margin:16px 0}
+.dec h3{margin:0 0 6px;font-size:17px;color:var(--koi)}
+.dec p{margin-bottom:6px}
+.good{color:var(--weed)}
+.done li::marker{color:var(--weed)}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px;border:1px solid var(--rule)}
+.tl{display:grid;grid-template-columns:3.2em repeat(12,minmax(0,1fr));gap:3px;font:12.5px "JetBrains Mono",monospace;margin:10px 0 16px;max-width:640px}
+.tl div{background:var(--panel);border-radius:3px;text-align:center;padding:3px 0;color:var(--mute)}
+.tl div.t{background:var(--weed);color:var(--bg)}
+.tl div.t2{background:var(--koi);color:var(--bg)}
+.tl div.l{background:none;text-align:left;color:var(--ink)}
+.wire{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px;font-size:13px;margin:10px 0 18px}
+.wire>div{border:1.5px dashed var(--rule);border-radius:6px;padding:8px 10px;color:var(--mute);line-height:1.35}
+.wire>div b{display:block;color:var(--ink);font-weight:600;margin-bottom:2px}
+.wire .bar{grid-column:1/-1;border-style:solid;border-color:var(--koi)}
+.wire .tall{grid-row:span 2}
+.wire .wide{grid-column:span 2}
+.wire .log{grid-column:1/-1}
+.wire .mini{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;margin-top:6px}
+.wire .mini span{height:10px;border-radius:2px}
+.tests td.id{font:13.5px "JetBrains Mono",monospace;color:var(--koi);white-space:nowrap}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}.wire{grid-template-columns:minmax(0,1fr)}.wire .tall{grid-row:auto}.wire .wide{grid-column:auto}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}pre{font-size:12.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none;max-width:40%}.tl{grid-template-columns:2.6em repeat(12,minmax(0,1fr));font-size:11px}}
+</style>
+<script>{new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})}</script>
+</head>
+<body>
+
+<header class="band top"><div class="wrap">
+ <span class="status">Awaiting approval</span>
+ <h1>core: the clock, colours and shared types every crate stands on</h1>
+ <p style="margin-top:12px"><code>core</code> (package <code>ln_core</code>) is the bottom tier of the workspace. It defines the world units, the four layers, colour buckets and masks, the ids that same-tier crates share (<code>ActionId</code>, <code>Decision</code>, <code>VisionResult</code>), need curves and the two base components. For time it uses Bevy's own clock: <code>Time&lt;Virtual&gt;</code> scaled by the chosen speed, and the <code>FixedUpdate</code> schedule at 30 Hz, which Bevy runs as many times per frame as the speed needs (none, one or several). core only adds speed presets, the 8-tick cap, a tick counter, single step and “every n ticks” helpers. It also provides a fast random generator and per-second chances that give the same rate at every speed. No renderer.</p>
+ <div class="pipe" aria-label="How a real frame becomes simulation ticks with Bevy's clock">
+  <div><b>real frame</b><code>Time&lt;Real&gt;</code>: Bevy measures the frame, e.g. 16.7 ms</div><i>→</i>
+  <div><b>Time&lt;Virtual&gt;</b>real time × speed (0.5–4); paused = 0</div><i>→</i>
+  <div class="cap"><b>max_delta</b>core sets it to 8 ticks' worth, so a slow frame runs at most 8 ticks</div><i>→</i>
+  <div><b>Bevy's fixed loop</b>runs <code>FixedUpdate</code> once per whole 1/30 s: 0, 1 or several times this frame</div><i>→</i>
+  <div><b>FixedUpdate</b>Chained sets, once per tick<div class="sets"><span>Physics</span><span>Behaviour</span><span>Post</span></div></div>
+ </div>
+</div></header>
+
+<nav class="scroll" aria-label="Sections"><a href="#scope">Scope</a><a href="#files">Files</a><a href="#units">Units</a><a href="#types">Types</a><a href="#time">Time</a><a href="#rng">RNG</a><a href="#plugin">Plugin</a><a href="#rules">Rules</a><a href="#host">Host page</a><a href="#example">Example</a><a href="#tests">Tests</a><a href="#decisions">Decisions</a><a href="#done">Done</a></nav>
+
+<main>
+<section class="band" id="scope"><div class="wrap">
+ <h2>core holds only what two or more crates must agree on, plus the clock</h2>
+ <div class="two">
+  <div class="panel"><h3>In</h3><ul>
+   <li>Units: texels per metre, position → texel, size → footprint side</li>
+   <li><code>Layer</code>, <code>LayerGroup</code></li>
+   <li><code>Rgba8</code>, colour buckets, <code>ColorMask</code>, <code>ColorRange</code></li>
+   <li><code>ActionId</code>, <code>Decision</code>, <code>VisionResult</code></li>
+   <li><code>Curve</code> (need attenuation)</li>
+   <li>Components <code>Transform2</code>, <code>Render</code></li>
+   <li>Thin layer over Bevy's clock: <code>SimSpeed</code>, <code>SimControl</code>, <code>SimTick</code>, <code>SimStats</code>, <code>TickSet</code>, interval helpers</li>
+   <li><code>SimRng</code>, <code>RngSeeder</code>, <code>ChancePerSec</code></li>
+   <li><code>CorePlugin</code>, web testbed page, <code>examples/run.rs</code>, tests C1–C8</li></ul></div>
+  <div class="panel"><h3>Not in</h3><ul>
+   <li>Grids, maps, footprint placement on maps (<code>maps</code>)</li>
+   <li>Textures, drawing, interpolation between ticks (<code>game</code>)</li>
+   <li>A clock of its own: Bevy's <code>bevy_time</code> measures real time and runs the fixed loop</li>
+   <li>Logging setup and the scenario harness (<code>testbed</code>)</li>
+   <li>Scenario files, spawning creatures (<code>sim</code>, <code>dna</code>)</li>
+   <li>Threads. v0 runs the tick schedule on one thread.</li>
+   <li>Reproducible runs. The simulation is not deterministic and two runs never need to match.</li></ul></div>
+ </div>
+ <h3>Dependencies: Bevy's headless crates plus two small ones</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Crate</th><th>Version, features</th><th>Why</th></tr></thead>
+  <tbody>
+   <tr><td><code>bevy_ecs</code></td><td>0.20, default-features off, <code>std</code></td><td>World, components, resources, schedules, system sets</td></tr>
+   <tr><td><code>bevy_app</code></td><td>0.20, default-features off, <code>std</code></td><td>Only for the <code>Plugin</code> trait every crate exposes. <span class="tag">decide D2</span></td></tr>
+   <tr><td><code>bevy_time</code></td><td>0.20, default-features off, <code>std</code></td><td><code>Time&lt;Real&gt;</code>, <code>Time&lt;Virtual&gt;</code>, <code>Time&lt;Fixed&gt;</code> and the fixed loop that runs <code>FixedUpdate</code>. Headless, no window</td></tr>
+   <tr><td><code>bevy_math</code></td><td>0.20, feature <code>serialize</code></td><td><code>Vec2</code>, <code>IVec2</code> (Bevy's glam), so every crate and the game share one <code>Vec2</code> type</td></tr>
+   <tr><td><code>serde</code></td><td>1, <code>derive</code></td><td>Scenario and DNA data in RON for <code>Layer</code>, <code>Rgba8</code>, <code>ColorRange</code>, <code>Curve</code>, <code>ActionId</code></td></tr>
+   <tr><td><code>arrayvec</code></td><td>0.7, <code>serde</code></td><td>Fixed-capacity lists in <code>Curve</code> and <code>VisionResult</code>, no heap per entity</td></tr>
+  </tbody></table></div>
+ <p><code>libm</code> from the brief is dropped: it was there to make <code>pow</code> identical on every platform, which no longer matters. glam comes through <code>bevy_math</code>, so there is no version to pin (D8). Dev-dependencies: <code>testbed</code> (path), <code>criterion</code>, <code>serde_json</code>. The feature names on bevy crates must be checked against the 0.20 <code>Cargo.toml</code> files before writing the manifest.</p>
+<pre>[package]
+name = "ln_core"            # directory stays crates/core; see D1
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+bevy_app = { version = "0.20", default-features = false, features = ["std"] }
+bevy_time = { version = "0.20", default-features = false, features = ["std"] }
+bevy_math = { version = "0.20", features = ["serialize"] }
+serde    = { version = "1", features = ["derive"] }
+arrayvec = { version = "0.7", features = ["serde"] }
+
+[dev-dependencies]
+testbed    = { path = "../testbed" }
+criterion  = "0.5"           # newest release at implementation time
+serde_json = "1"
+
+[[bench]]
+name = "core"
+harness = false</pre>
+</div></section>
+
+<section class="band" id="files"><div class="wrap">
+ <h2>One file per concern, and one module per type family</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+  <tbody>
+   <tr><td><code>src/lib.rs</code></td><td>Module declarations, <code>pub use</code> of every public item, <code>pub mod prelude</code></td></tr>
+   <tr><td><code>src/math.rs</code></td><td><code>TEXELS_PER_METRE</code>, <code>to_texel</code>, <code>texel_centre</code>, <code>footprint_side</code>; re-exports <code>Vec2</code>, <code>IVec2</code></td></tr>
+   <tr><td><code>src/layer.rs</code></td><td><code>Layer</code>, <code>LayerGroup</code></td></tr>
+   <tr><td><code>src/color.rs</code></td><td><code>Rgba8</code>, <code>hue_of</code>, <code>bucket_of</code>, <code>bucket_parts</code>, <code>ColorMask</code>, <code>HueSpan</code>, <code>ColorRange</code>, errors</td></tr>
+   <tr><td><code>src/ids.rs</code></td><td><code>ActionId</code>, <code>Decision</code>, <code>VisionHit</code>, <code>VisionResult</code></td></tr>
+   <tr><td><code>src/curve.rs</code></td><td><code>Curve</code>, <code>CurveError</code>, presets</td></tr>
+   <tr><td><code>src/time.rs</code></td><td><code>SimSpeed</code>, <code>SimControl</code>, <code>SimTick</code>, <code>SimStats</code>, <code>TickSet</code>, <code>apply_controls</code>, <code>count_tick</code>, <code>measure_speed</code>, <code>every_ticks</code>, <code>in_slice</code>, <code>secs_to_ticks</code></td></tr>
+   <tr><td><code>src/rng.rs</code></td><td><code>SimRng</code>, <code>RngSeeder</code>, <code>ChancePerSec</code></td></tr>
+   <tr><td><code>src/components.rs</code></td><td><code>Transform2</code>, <code>Render</code></td></tr>
+   <tr><td><code>src/plugin.rs</code></td><td><code>CorePlugin</code></td></tr>
+   <tr><td><code>tests/</code></td><td><code>clock.rs</code> (C1–C3), <code>rng.rs</code> (C4–C5), <code>color.rs</code> (C6–C7), <code>curve.rs</code> (C8), <code>scenarios.rs</code> (runs all of <code>scenarios/mod.rs</code> through <code>testbed::run_headless</code>), <code>scenarios/mod.rs</code> (C1–C8 as testbed scenarios, shared with the web page through <code>#[path]</code>)</td></tr>
+   <tr><td><code>benches/core.rs</code></td><td>Criterion: <code>bucket_of</code> over 1M colours, <code>SimRng::next_u32</code> ×1M, <code>ChancePerSec::roll</code> ×1M, <code>Curve::sample</code> ×1M, 100 <code>app.update()</code> frames at x4 with an empty <code>FixedUpdate</code>. Logged, no thresholds.</td></tr>
+   <tr><td><code>examples/run.rs</code></td><td>Headless run of N random entities at every speed, prints JSON</td></tr>
+   <tr><td><code>web/</code></td><td>Package <code>ln_core_web</code> (<code>publish = false</code>): <code>Cargo.toml</code>, <code>index.html</code>, <code>Trunk.toml</code>, <code>src/main.rs</code>, <code>src/host.rs</code>. <code>trunk serve</code> from <code>crates/core/web</code></td></tr>
+   <tr><td><code>README.md</code></td><td>Contract: resources inserted, schedule and sets created, components defined, the time rules</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="units"><div class="wrap">
+ <h2>Positions are metres, sizes are texels, and 10 texels make a metre</h2>
+ <p>Every <code>Vec2</code> position and distance is in metres. Every size is in texels. A texel is the smallest cell of every map. An object always covers at least one texel, and its footprint is a square whose side is its size rounded up: size 1.7 covers 2×2 texels, size 0.25 covers 1. Where that square sits on a map is decided in <code>maps</code> (test M7).</p>
+<pre>pub use glam::{IVec2, Vec2};
+
+pub const TEXELS_PER_METRE: f32 = 10.0;
+pub const TEXELS_PER_METRE_I: i32 = 10;
+
+/// Texel containing a position: floor(pos * 10). x grows right, y grows DOWN (row 0 is the top, like canvas and textures).
+/// Negative positions floor downward (-0.05 m -> -1).
+pub fn to_texel(pos: Vec2) -> IVec2 { (pos * TEXELS_PER_METRE).floor().as_ivec2() }
+
+/// Centre of a texel, in metres.
+pub fn texel_centre(t: IVec2) -> Vec2 { (t.as_vec2() + Vec2::splat(0.5)) / TEXELS_PER_METRE }
+
+/// Side of the square footprint in texels: ceil(size), at least 1. 1.7 -> 2, 0.25 -> 1, 2.0 -> 2, 4.5 -> 5, NaN -> 1.
+pub fn footprint_side(size: f32) -> u32 { (size.ceil() as u32).max(1) }</pre>
+</div></section>
+
+<section class="band" id="types"><div class="wrap">
+ <h2>Shared types: small, Copy, serialisable, and fixed in size</h2>
+
+ <h3>Layer: four pseudo-heights in two groups</h3>
+ <p>Ground and Crowd are the collision layers. Each group has one grass layer that hides the base layer under it from vision.</p>
+<pre>#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Layer { Ground = 0, LowerGrass = 1, Crowd = 2, HigherGrass = 3 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LayerGroup { Lower, Higher }
+
+impl Layer {
+    pub const ALL: [Layer; 4] = [Layer::Ground, Layer::LowerGrass, Layer::Crowd, Layer::HigherGrass];
+    pub const COLLISION: [Layer; 2] = [Layer::Ground, Layer::Crowd];
+    pub const fn index(self) -&gt; usize { self as usize }
+    pub const fn from_index(i: u8) -&gt; Option&lt;Layer&gt; { /* 0..=3 -&gt; Some, else None */ }
+    pub const fn group(self) -&gt; LayerGroup { match self { Layer::Ground | Layer::LowerGrass =&gt; LayerGroup::Lower, _ =&gt; LayerGroup::Higher } }
+    pub const fn is_grass(self) -&gt; bool { matches!(self, Layer::LowerGrass | Layer::HigherGrass) }
+    pub const fn is_collision(self) -&gt; bool { matches!(self, Layer::Ground | Layer::Crowd) }
+}
+impl LayerGroup {
+    pub const fn base(self) -&gt; Layer  { match self { LayerGroup::Lower =&gt; Layer::Ground,     LayerGroup::Higher =&gt; Layer::Crowd } }
+    pub const fn grass(self) -&gt; Layer { match self { LayerGroup::Lower =&gt; Layer::LowerGrass, LayerGroup::Higher =&gt; Layer::HigherGrass } }
+}</pre>
+
+ <h3>Colour buckets: 7 hue columns plus 1 grey column, times 4 brightness rows</h3>
+ <p>Every colour falls into one of 32 buckets, and a <code>ColorMask</code> is one bit per bucket. The crates page said 8 hues × 4 brightness. That cannot place greys, black and white (rocks, the bank, silver minnows), which have no hue. So column 7 is grey and the other 7 columns split the hue circle <span class="tag">decide D4</span>. The math is integer-only because it is the simplest form with exact, testable boundaries: no float rounding at a bucket edge.</p>
+ <ul>
+  <li><b>V</b> = max(r, g, b), <b>C</b> = V − min(r, g, b). Alpha is ignored.</li>
+  <li><b>Row</b> = V / 64 (0–3).</li>
+  <li><b>Grey</b> when V &lt; 32 or 4·C &lt; V (saturation under 25 %). Grey goes to column 7.</li>
+  <li>Otherwise <b>hue</b> h on 0..1535 (6 sextants × 256), <b>column</b> = h·7 / 1536.</li>
+  <li><b>bucket</b> = row·8 + column; bit = 1 &lt;&lt; bucket.</li>
+ </ul>
+<pre>#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(C)]
+pub struct Rgba8 { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+impl Rgba8 {
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -&gt; Self { Self { r, g, b, a } }
+    pub const fn rgb(r: u8, g: u8, b: u8) -&gt; Self { Self { r, g, b, a: 255 } }
+    pub const fn to_u32(self) -&gt; u32 { /* 0xRRGGBBAA */ }
+    pub const fn from_u32(v: u32) -&gt; Self { /* inverse */ }
+}
+
+pub const HUE_STEPS: u32 = 1536;
+pub const GREY_COLUMN: u8 = 7;
+pub const MIN_COLOUR_VALUE: u8 = 32;
+
+pub const fn value_of(c: Rgba8) -&gt; u8 { max3(c.r, c.g, c.b) }
+
+/// Integer hue 0..=1535, None when the colour has no chroma.
+/// Red 0, yellow 256, green 512, cyan 768, blue 1024, magenta 1280. Ties check r, then g, then b.
+pub const fn hue_of(c: Rgba8) -&gt; Option&lt;u16&gt; {
+    let (r, g, b) = (c.r as u32, c.g as u32, c.b as u32);
+    let v = max3(r, g, b);
+    let ch = v - min3(r, g, b);
+    if ch == 0 { return None; }
+    let h = if r == v {
+        if g &gt;= b { (g - b) * 256 / ch } else { 1536 - (b - g) * 256 / ch }   // 0..=256 or 1281..=1535
+    } else if g == v {
+        if b &gt;= r { 512 + (b - r) * 256 / ch } else { 512 - (r - b) * 256 / ch }
+    } else if r &gt;= g { 1024 + (r - g) * 256 / ch } else { 1024 - (g - r) * 256 / ch };
+    Some(h as u16)                         // always &lt; 1536: when b &gt; g, (b - g) * 256 / ch &gt;= 1
+}
+
+/// Bucket from a hue (None = grey) and a value. The single place that defines bucket geometry.
+pub const fn bucket_parts(hue: Option&lt;u16&gt;, v: u8) -&gt; u8 {
+    let row = v &gt;&gt; 6;
+    match hue {
+        Some(h) if v &gt;= MIN_COLOUR_VALUE =&gt; row * 8 + (h as u32 * 7 / HUE_STEPS) as u8,
+        _ =&gt; row * 8 + GREY_COLUMN,
+    }
+}
+
+pub const fn bucket_of(c: Rgba8) -&gt; u8 {
+    let v = value_of(c);
+    let ch = v - min3(c.r, c.g, c.b);
+    let grey = v &lt; MIN_COLOUR_VALUE || (ch as u16) * 4 &lt; v as u16;
+    bucket_parts(if grey { None } else { hue_of(c) }, v)
+}
+
+/// Inclusive hue interval of hue column 0..=6: ((c*1536+6)/7, ((c+1)*1536+6)/7 - 1).
+pub const fn column_hues(col: u8) -&gt; (u16, u16)</pre>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Column</th><th>Hue range (of 1536)</th><th>Roughly</th></tr></thead>
+  <tbody>
+   <tr><td>0</td><td><code>0–219</code></td><td>red to orange (0°–51°)</td></tr>
+   <tr><td>1</td><td><code>220–438</code></td><td>yellow (52°–103°)</td></tr>
+   <tr><td>2</td><td><code>439–658</code></td><td>green (103°–154°)</td></tr>
+   <tr><td>3</td><td><code>659–877</code></td><td>cyan (154°–206°)</td></tr>
+   <tr><td>4</td><td><code>878–1097</code></td><td>blue (206°–257°)</td></tr>
+   <tr><td>5</td><td><code>1098–1316</code></td><td>violet to magenta (257°–309°)</td></tr>
+   <tr><td>6</td><td><code>1317–1535</code></td><td>rose to red (309°–360°)</td></tr>
+   <tr><td>7</td><td>none</td><td>grey, black, white, pale colours</td></tr>
+  </tbody></table></div>
+ <p>All six primary and secondary colours fall well inside a column. Pure red sits on the seam: (255,10,0) is column 0 and (255,0,10) is column 6. A “red” range therefore wraps, for example hue 1450..120, which covers columns 6 and 0. I kept the seam rather than rotating the hue, because any rotation puts cyan or magenta near a column edge instead.</p>
+
+ <h3>Reference colours for test C6</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Colour</th><th>RGB</th><th class="n">V / C</th><th class="n">Hue</th><th class="n">Row, col</th><th class="n">Bucket</th></tr></thead>
+  <tbody>
+   <tr><td><span class="sw" style="background:#ff0000"></span>Pure red</td><td><code>255,0,0</code></td><td class="n">255 / 255</td><td class="n">0</td><td class="n">3, 0</td><td class="n">24</td></tr>
+   <tr><td><span class="sw" style="background:#ff0a00"></span>Red, a little yellow</td><td><code>255,10,0</code></td><td class="n">255 / 255</td><td class="n">10</td><td class="n">3, 0</td><td class="n">24</td></tr>
+   <tr><td><span class="sw" style="background:#ff000a"></span>Red, a little blue (seam)</td><td><code>255,0,10</code></td><td class="n">255 / 255</td><td class="n">1526</td><td class="n">3, 6</td><td class="n">30</td></tr>
+   <tr><td><span class="sw" style="background:#ffa500"></span>Orange</td><td><code>255,165,0</code></td><td class="n">255 / 255</td><td class="n">165</td><td class="n">3, 0</td><td class="n">24</td></tr>
+   <tr><td><span class="sw" style="background:#ffdb00"></span>Column 0 edge</td><td><code>255,219,0</code></td><td class="n">255 / 255</td><td class="n">219</td><td class="n">3, 0</td><td class="n">24</td></tr>
+   <tr><td><span class="sw" style="background:#ffdc00"></span>Column 1 edge</td><td><code>255,220,0</code></td><td class="n">255 / 255</td><td class="n">220</td><td class="n">3, 1</td><td class="n">25</td></tr>
+   <tr><td><span class="sw" style="background:#ffff00"></span>Yellow</td><td><code>255,255,0</code></td><td class="n">255 / 255</td><td class="n">256</td><td class="n">3, 1</td><td class="n">25</td></tr>
+   <tr><td><span class="sw" style="background:#00ff00"></span>Green</td><td><code>0,255,0</code></td><td class="n">255 / 255</td><td class="n">512</td><td class="n">3, 2</td><td class="n">26</td></tr>
+   <tr><td><span class="sw" style="background:#00ff92"></span>Column 2 edge</td><td><code>0,255,146</code></td><td class="n">255 / 255</td><td class="n">658</td><td class="n">3, 2</td><td class="n">26</td></tr>
+   <tr><td><span class="sw" style="background:#00ff93"></span>Column 3 edge</td><td><code>0,255,147</code></td><td class="n">255 / 255</td><td class="n">659</td><td class="n">3, 3</td><td class="n">27</td></tr>
+   <tr><td><span class="sw" style="background:#00ffff"></span>Cyan</td><td><code>0,255,255</code></td><td class="n">255 / 255</td><td class="n">768</td><td class="n">3, 3</td><td class="n">27</td></tr>
+   <tr><td><span class="sw" style="background:#0000ff"></span>Blue</td><td><code>0,0,255</code></td><td class="n">255 / 255</td><td class="n">1024</td><td class="n">3, 4</td><td class="n">28</td></tr>
+   <tr><td><span class="sw" style="background:#ff00ff"></span>Magenta</td><td><code>255,0,255</code></td><td class="n">255 / 255</td><td class="n">1280</td><td class="n">3, 5</td><td class="n">29</td></tr>
+   <tr><td><span class="sw" style="background:#ff0080"></span>Rose</td><td><code>255,0,128</code></td><td class="n">255 / 255</td><td class="n">1408</td><td class="n">3, 6</td><td class="n">30</td></tr>
+   <tr><td><span class="sw" style="background:#000"></span>Black</td><td><code>0,0,0</code></td><td class="n">0 / 0</td><td class="n">none</td><td class="n">0, 7</td><td class="n">7</td></tr>
+   <tr><td><span class="sw" style="background:#1f0000"></span>Too dark for hue</td><td><code>31,0,0</code></td><td class="n">31 / 31</td><td class="n">grey</td><td class="n">0, 7</td><td class="n">7</td></tr>
+   <tr><td><span class="sw" style="background:#200000"></span>Darkest red</td><td><code>32,0,0</code></td><td class="n">32 / 32</td><td class="n">0</td><td class="n">0, 0</td><td class="n">0</td></tr>
+   <tr><td><span class="sw" style="background:#3f0000"></span>Row 0 top</td><td><code>63,0,0</code></td><td class="n">63 / 63</td><td class="n">0</td><td class="n">0, 0</td><td class="n">0</td></tr>
+   <tr><td><span class="sw" style="background:#400000"></span>Row 1 bottom</td><td><code>64,0,0</code></td><td class="n">64 / 64</td><td class="n">0</td><td class="n">1, 0</td><td class="n">8</td></tr>
+   <tr><td><span class="sw" style="background:#7f7f7f"></span>Grey, row 1 top</td><td><code>127,127,127</code></td><td class="n">127 / 0</td><td class="n">none</td><td class="n">1, 7</td><td class="n">15</td></tr>
+   <tr><td><span class="sw" style="background:#808080"></span>Mid grey</td><td><code>128,128,128</code></td><td class="n">128 / 0</td><td class="n">none</td><td class="n">2, 7</td><td class="n">23</td></tr>
+   <tr><td><span class="sw" style="background:#fff"></span>White</td><td><code>255,255,255</code></td><td class="n">255 / 0</td><td class="n">none</td><td class="n">3, 7</td><td class="n">31</td></tr>
+   <tr><td><span class="sw" style="background:#c89696"></span>Saturation edge, colour</td><td><code>200,150,150</code></td><td class="n">200 / 50</td><td class="n">0</td><td class="n">3, 0</td><td class="n">24</td></tr>
+   <tr><td><span class="sw" style="background:#c89797"></span>Saturation edge, grey</td><td><code>200,151,151</code></td><td class="n">200 / 49</td><td class="n">grey</td><td class="n">3, 7</td><td class="n">31</td></tr>
+   <tr><td><span class="sw" style="background:#b4bec8"></span>Minnow silver</td><td><code>180,190,200</code></td><td class="n">200 / 20</td><td class="n">grey</td><td class="n">3, 7</td><td class="n">31</td></tr>
+   <tr><td><span class="sw" style="background:#78481e"></span>Bank brown</td><td><code>120,72,30</code></td><td class="n">120 / 90</td><td class="n">119</td><td class="n">1, 0</td><td class="n">8</td></tr>
+   <tr><td><span class="sw" style="background:#286e3c"></span>Weed green</td><td><code>40,110,60</code></td><td class="n">110 / 70</td><td class="n">585</td><td class="n">1, 2</td><td class="n">10</td></tr>
+  </tbody></table></div>
+ <p>Second C6 check, the whole RGB cube: counting <code>bucket_of</code> over all 16,777,216 colours (alpha 255) must give exactly this histogram, bucket 0 first. It was computed from the formulas above with a reference script.</p>
+<pre>31461, 30599, 31012, 30608, 31012, 30599, 30301, 46552,
+248987, 244538, 247818, 244514, 247818, 244538, 244363, 112432,
+673111, 663355, 672371, 663254, 672371, 663355, 665415, 307504,
+1308467, 1291441, 1309055, 1291290, 1309055, 1291441, 1297699, 600880</pre>
+
+ <h3>ColorMask: one bit per bucket</h3>
+<pre>#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ColorMask(pub u32);
+impl ColorMask {
+    pub const EMPTY: Self = Self(0);
+    pub const ALL: Self = Self(u32::MAX);
+    pub const fn from_bucket(b: u8) -&gt; Self { Self(1 &lt;&lt; (b &amp; 31)) }      // debug_assert!(b &lt; 32)
+    pub const fn of(c: Rgba8) -&gt; Self { Self::from_bucket(bucket_of(c)) }
+    pub const fn with(self, b: u8) -&gt; Self { Self(self.0 | 1 &lt;&lt; (b &amp; 31)) }
+    pub const fn contains(self, b: u8) -&gt; bool { self.0 &gt;&gt; (b &amp; 31) &amp; 1 == 1 }
+    pub const fn contains_any(self, other: Self) -&gt; bool { self.0 &amp; other.0 != 0 }
+    pub const fn union(self, o: Self) -&gt; Self { Self(self.0 | o.0) }
+    pub const fn intersect(self, o: Self) -&gt; Self { Self(self.0 &amp; o.0) }
+    pub const fn count(self) -&gt; u32 { self.0.count_ones() }
+    pub const fn is_empty(self) -&gt; bool { self.0 == 0 }
+    /// Set buckets in ascending order: take trailing_zeros, then clear the lowest bit (m &amp;= m - 1).
+    pub fn iter(self) -&gt; impl Iterator&lt;Item = u8&gt;
+}
+// plus BitOr, BitOrAssign, BitAnd</pre>
+
+ <h3>ColorRange: an advertiser's colours, turned into a mask once at load</h3>
+ <p>The brief had <code>hue_min</code>/<code>hue_max</code> always present. Rocks and minnows need grey-only ranges, so the hue span is optional <span class="tag">decide D5</span>.</p>
+<pre>/// Inclusive hue span on 0..=1535. min &gt; max wraps through 0 (red ranges: 1450..120).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HueSpan { pub min: u16, pub max: u16 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColorRange {
+    pub hue: Option&lt;HueSpan&gt;,   // None: no coloured buckets
+    pub val_min: u8,             // V = max(r,g,b), inclusive
+    pub val_max: u8,
+    pub include_grey: bool,      // also cover grey column 7 in the rows the values touch
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorRangeError { HueOutOfRange, ValuesReversed, Empty }
+
+impl ColorRange {
+    pub fn validate(&amp;self) -&gt; Result&lt;(), ColorRangeError&gt;;   // hue &lt;= 1535; val_min &lt;= val_max; hue.is_some() || include_grey
+    pub fn to_mask(&amp;self) -&gt; ColorMask;                        // C7
+    pub fn contains(&amp;self, c: Rgba8) -&gt; bool;                 // exact per-colour test (host, tests)
+}</pre>
+ <p><code>to_mask</code> sets a bucket's bit when the range overlaps the bucket's region in (hue, V) space. A colour bucket in row r covers V in [max(64r, 32), 64r+63] and its column's hue interval. A grey bucket in row r covers V in [64r, 64r+63].</p>
+<pre>fn to_mask(&amp;self) -&gt; ColorMask {
+    let mut m = ColorMask::EMPTY;
+    for row in 0..4u8 {
+        let lo = row as u16 * 64;
+        let hi = lo + 63;
+        if self.include_grey &amp;&amp; overlaps(self.val_min, self.val_max, lo, hi) {
+            m = m.with(row * 8 + GREY_COLUMN);
+        }
+        let Some(span) = self.hue else { continue };
+        if !overlaps(self.val_min, self.val_max, lo.max(32), hi) { continue; }
+        for col in 0..7u8 {
+            let (h0, h1) = column_hues(col);
+            let hit = if span.min &lt;= span.max { overlaps(span.min, span.max, h0, h1) }
+                      else { overlaps(span.min, 1535, h0, h1) || overlaps(0, span.max, h0, h1) };
+            if hit { m = m.with(row * 8 + col); }
+        }
+    }
+    m
+}
+// overlaps(a0, a1, b0, b1) = a0 &lt;= b1 &amp;&amp; b0 &lt;= a1   (all inclusive, compared as u16)
+
+fn contains(&amp;self, c: Rgba8) -&gt; bool {
+    let v = value_of(c);
+    if v &lt; self.val_min || v &gt; self.val_max { return false; }
+    let b = bucket_of(c);
+    if b % 8 == GREY_COLUMN { return self.include_grey; }
+    match self.hue { None =&gt; false, Some(s) =&gt; in_span(s, hue_of(c).unwrap()) }
+}</pre>
+ <p>Invariant: <code>r.contains(c)</code> implies <code>r.to_mask().contains(bucket_of(c))</code>. The mask is coarse. Two colours in one bucket cannot be told apart by the mask.</p>
+
+ <h3>Shared ids: types that same-tier crates exchange</h3>
+ <p><code>VisionResult</code> lives in core because <code>vision</code> writes it and <code>stats</code> (Safety) and <code>needs</code> read it, and those crates must not import each other. <code>Decision</code> is written by <code>needs</code> and read by <code>actions</code>. I added <code>scanned</code> (needed for the needs formula colorW = matched / scanned) and <code>tick</code>, and widened <code>count</code> to <code>u32</code> so no vision range can overflow it.</p>
+<pre>#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub struct ActionId(pub u16);
+impl ActionId { pub const WANDER: ActionId = ActionId(0); }   // 0 is reserved for Wander
+
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Decision {
+    pub action: ActionId,          // WANDER when nothing scored above the idle threshold
+    pub target: Vec2,              // metres
+    pub target_layer: Layer,
+    pub target_mask: ColorMask,
+    pub score: f32,                // 0..=1
+}
+// Default: WANDER, Vec2::ZERO, Layer::Ground, ColorMask::EMPTY, 0.0
+
+pub const MAX_VISION_TARGETS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisionHit {
+    pub count: u32,                // matching texels in view
+    pub nearest: Option&lt;IVec2&gt;,    // texel of the nearest match
+    pub dist: f32,                 // metres to that texel's centre; f32::INFINITY when nearest is None
+}
+
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct VisionResult {
+    pub hits: ArrayVec&lt;VisionHit, MAX_VISION_TARGETS&gt;,   // hits[i] answers the vision crate's target i
+    pub scanned: u32,              // texels examined in the last scan
+    pub tick: u64,                 // SimTick of the last scan
+}</pre>
+
+ <h3>Curve: stat value to urgency, piecewise linear, at most 8 points</h3>
+<pre>pub const MAX_CURVE_POINTS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec&lt;(f32, f32)&gt;", into = "Vec&lt;(f32, f32)&gt;")]  // RON: [(0, 1), (100, 0)]
+pub struct Curve { points: ArrayVec&lt;(f32, f32), MAX_CURVE_POINTS&gt; }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurveError { TooFewPoints, TooManyPoints, NotFinite(usize), XOutOfRange(usize), YOutOfRange(usize), XNotIncreasing(usize) }
+
+impl Curve {
+    /// 2..=8 points; every value finite; x in 0..=100 strictly increasing; y in 0..=1.
+    /// The usize is the index of the first bad point.
+    pub fn new(points: &amp;[(f32, f32)]) -&gt; Result&lt;Curve, CurveError&gt;;
+    pub fn linear() -&gt; Curve;   // [(0,1), (100,0)]
+    pub fn square() -&gt; Curve;   // (1 - x/100)^2 at x = 0,20,35,50,65,80,90,100:
+                                // [(0,1),(20,0.64),(35,0.4225),(50,0.25),(65,0.1225),(80,0.04),(90,0.01),(100,0)]
+    pub fn points(&amp;self) -&gt; &amp;[(f32, f32)];
+    pub fn sample(&amp;self, x: f32) -&gt; f32;
+}
+
+fn sample(&amp;self, x: f32) -&gt; f32 {
+    let p = &amp;self.points;
+    if !(x &gt; p[0].0) { return p[0].1; }                // also catches NaN
+    if x &gt;= p[p.len() - 1].0 { return p[p.len() - 1].1; }
+    for i in 0..p.len() - 1 {
+        let (x0, y0) = p[i];
+        let (x1, y1) = p[i + 1];
+        if x &lt; x1 {
+            if x == x0 { return y0; }                    // exact at every point
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+    }
+    unreachable!()
+}</pre>
+ <p>Urgency is high when the stat is low, so 90 → 80 barely changes the score and 20 → 10 changes it a lot. <code>square()</code> differs from the true (1 − x/100)² by at most 0.01, on the 0–20 segment.</p>
+
+ <h3>Components: Transform2 and Render</h3>
+ <p>The layer lives only in <code>Transform2</code>. The crates page also had a render layer on <code>Render</code>, which would let the two disagree <span class="tag">decide D6</span>. <code>Render</code> computes its bucket in its constructor, so the cached bucket is never stale and no system is needed.</p>
+<pre>#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transform2 {
+    pub pos: Vec2,       // metres
+    pub size: f32,       // texels; footprint side = footprint_side(size)
+    pub layer: Layer,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Render { color: Rgba8, bucket: u8 }      // private: bucket always matches color
+impl Render {
+    pub const fn new(color: Rgba8) -&gt; Self { Self { color, bucket: bucket_of(color) } }
+    pub const fn color(&amp;self) -&gt; Rgba8 { self.color }
+    pub const fn bucket(&amp;self) -&gt; u8 { self.bucket }
+    pub const fn mask(&amp;self) -&gt; ColorMask { ColorMask::from_bucket(self.bucket) }
+    pub fn set_color(&amp;mut self, c: Rgba8) { *self = Self::new(c); }
+}</pre>
+</div></section>
+
+<section class="band" id="time"><div class="wrap">
+ <h2>Time: Bevy's fixed loop runs the simulation as many times per frame as the speed needs</h2>
+ <p class="lead">core does not write a clock. Bevy's <code>bevy_time</code> already has one, and it runs headless: Bevy measures each real frame, scales it by the speed into virtual time, and runs <code>FixedUpdate</code> once for every whole 1/30 s of virtual time. At x4 that is about 2 runs per 60 fps frame, at x0.5 one run every 4th frame. Every simulation system lives in <code>FixedUpdate</code>, so a tick is always 1/30 sim s and only the number of runs per frame changes.</p>
+ <h3>What Bevy already does, and the little core adds</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Need</th><th>Bevy 0.20 (bevy_time, bevy_app)</th><th>core adds</th></tr></thead>
+  <tbody>
+   <tr><td>Fixed 1/30 s tick</td><td><code>Time::&lt;Fixed&gt;::from_hz(30.0)</code>; the main schedule runs <code>FixedUpdate</code> 0..n times per frame</td><td>Inserts it in <code>CorePlugin</code></td></tr>
+   <tr><td>Speed 0.5–4</td><td><code>Time&lt;Virtual&gt;::set_relative_speed</code></td><td><code>SimSpeed</code> presets, applied when changed</td></tr>
+   <tr><td>Pause</td><td><code>Time&lt;Virtual&gt;::pause</code> / <code>unpause</code></td><td><code>SimControl.paused</code></td></tr>
+   <tr><td>At most 8 ticks per frame</td><td><code>Time&lt;Virtual&gt;::set_max_delta</code>: a long frame counts as at most this much real time; the rest is dropped, not banked</td><td>Sets max_delta to 8 ticks at the current speed: 8/30 s ÷ speed</td></tr>
+   <tr><td>Single step while paused</td><td>Not built in. The fixed loop runs while paused if its accumulator holds a whole step</td><td>Adds one timestep to <code>Time&lt;Fixed&gt;</code>'s accumulator (<code>accumulate_overstep</code>; check the 0.20 name)</td></tr>
+   <tr><td>Tick number for “every n”</td><td>Not built in (<code>on_timer</code> exists, but has no offset to spread load)</td><td><code>SimTick</code> counter, <code>every_ticks(n, offset)</code>, <code>in_slice</code></td></tr>
+   <tr><td>Achieved speed</td><td><code>Time&lt;Real&gt;</code> gives real time</td><td><code>SimStats</code>: ticks per real second ÷ 30, cap hit</td></tr>
+   <tr><td>Smooth drawing at x0.5</td><td><code>Time&lt;Fixed&gt;::overstep_fraction()</code></td><td>Nothing; the game uses it to interpolate</td></tr>
+   <tr><td>Exact frames in tests</td><td><code>TimeUpdateStrategy::ManualDuration(d)</code>: every <code>app.update()</code> counts as d of real time</td><td>Nothing</td></tr>
+  </tbody></table></div>
+ <p>Inside <code>FixedUpdate</code>, <code>Res&lt;Time&gt;</code> is the fixed clock: <code>delta_secs()</code> is always 1/30 and <code>elapsed_secs()</code> is sim time. Systems use that, never <code>Time&lt;Real&gt;</code>.</p>
+ <h3>The whole of core's time code</h3>
+<pre>pub const TICK_HZ: f64 = 30.0;
+pub const DT: f32 = 1.0 / 30.0;
+pub const MAX_TICKS_PER_FRAME: u32 = 8;
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SimSpeed { X0_5, #[default] X1, X2, X3, X4 }
+impl SimSpeed {
+    pub const ALL: [SimSpeed; 5] = [SimSpeed::X0_5, SimSpeed::X1, SimSpeed::X2, SimSpeed::X3, SimSpeed::X4];
+    pub fn factor(self) -&gt; f64 { match self { Self::X0_5 =&gt; 0.5, Self::X1 =&gt; 1.0, Self::X2 =&gt; 2.0, Self::X3 =&gt; 3.0, Self::X4 =&gt; 4.0 } }
+    pub fn label(self) -&gt; &amp;'static str { /* "x0.5", "x1", ... */ }
+}
+
+/// Written by hosts and UI. Step pauses first, then queues one tick (D11).
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SimControl { pub paused: bool, pub steps: u32 }
+impl SimControl { pub fn step(&amp;mut self) { self.paused = true; self.steps = self.steps.saturating_add(1); } }
+
+/// Ticks completed. Incremented in FixedFirst, so during tick k systems read k.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SimTick(pub u64);
+impl SimTick { pub fn seconds(&amp;self) -&gt; f64 { self.0 as f64 / TICK_HZ } }
+
+/// Display data for hosts and UI only. No simulation system reads it.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SimStats { pub ticks_last_frame: u32, pub achieved_speed: f32, pub cap_hit: bool }
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TickSet { Physics, Behaviour, Post }          // chained inside FixedUpdate
+
+/// PreUpdate: push SimSpeed and SimControl into Bevy's clocks.
+pub fn apply_controls(speed: Res&lt;SimSpeed&gt;, mut ctl: ResMut&lt;SimControl&gt;,
+                      mut virt: ResMut&lt;Time&lt;Virtual&gt;&gt;, mut fixed: ResMut&lt;Time&lt;Fixed&gt;&gt;) {
+    if speed.is_changed() {
+        let f = speed.factor();
+        virt.set_relative_speed_f64(f);
+        virt.set_max_delta(Duration::from_secs_f64(MAX_TICKS_PER_FRAME as f64 / TICK_HZ / f));
+    }
+    if ctl.paused != virt.is_paused() { if ctl.paused { virt.pause() } else { virt.unpause() } }
+    if ctl.paused &amp;&amp; ctl.steps &gt; 0 {
+        let step = fixed.timestep();
+        fixed.accumulate_overstep(step);                 // the fixed loop runs exactly once this frame
+        ctl.steps -= 1;
+    }
+}
+
+/// FixedFirst: count the tick.
+pub fn count_tick(mut t: ResMut&lt;SimTick&gt;, mut frame_ticks: ResMut&lt;FrameTicks&gt;) { t.0 += 1; frame_ticks.0 += 1; }
+
+/// Last: ticks this frame, cap hit, achieved speed over the last real second.
+pub fn measure_speed(real: Res&lt;Time&lt;Real&gt;&gt;, virt: Res&lt;Time&lt;Virtual&gt;&gt;, mut frame_ticks: ResMut&lt;FrameTicks&gt;,
+                     mut stats: ResMut&lt;SimStats&gt;, mut window: Local&lt;(f64, u64)&gt;) {
+    stats.ticks_last_frame = std::mem::take(&amp;mut frame_ticks.0);
+    stats.cap_hit = real.delta() &gt; virt.max_delta();
+    window.0 += real.delta_secs_f64(); window.1 += stats.ticks_last_frame as u64;
+    if window.0 &gt;= 1.0 { stats.achieved_speed = (window.1 as f64 / TICK_HZ / window.0) as f32; *window = (0.0, 0); }
+}
+
+/// Run condition: true on ticks where tick % n == offset % n. A system gated this way uses n × DT as its dt.
+pub fn every_ticks(n: u64, offset: u64) -&gt; impl FnMut(Res&lt;SimTick&gt;) -&gt; bool + Clone {
+    assert!(n &gt; 0);
+    move |t: Res&lt;SimTick&gt;| t.0 % n == offset % n
+}
+/// Time-slicing: an entity does its work on 1 tick in k.
+pub const fn in_slice(entity_index: u32, k: u32, tick: u64) -&gt; bool { (entity_index % k) as u64 == tick % k as u64 }
+pub fn secs_to_ticks(s: f32) -&gt; u32 { ((s * 30.0).round() as u32).max(1) }   // 0.5 s -&gt; 15</pre>
+ <p><code>FrameTicks(u32)</code> is a private resource. Method names on <code>Time&lt;Virtual&gt;</code> and <code>Time&lt;Fixed&gt;</code> are from recent Bevy; the implementer checks them against 0.20 docs first.</p>
+
+ <h3>Ticks per frame at 60 fps</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Speed</th><th class="n">Ticks / frame</th><th>Typical frames</th><th class="n">max_delta (8 ticks)</th></tr></thead>
+  <tbody>
+   <tr><td>x0.5</td><td class="n">0.25</td><td><code>0 0 0 1</code></td><td class="n">533 ms</td></tr>
+   <tr><td>x1</td><td class="n">0.5</td><td><code>0 1 0 1</code></td><td class="n">267 ms</td></tr>
+   <tr><td>x2</td><td class="n">1</td><td><code>1 1 1 1</code></td><td class="n">133 ms</td></tr>
+   <tr><td>x3</td><td class="n">1.5</td><td><code>1 2 1 2</code></td><td class="n">89 ms</td></tr>
+   <tr><td>x4</td><td class="n">2</td><td><code>2 2 2 2</code></td><td class="n">67 ms</td></tr>
+  </tbody></table></div>
+ <p>A frame longer than max_delta is counted as max_delta, so it runs 8 ticks and the rest of that frame is dropped. A slow device runs slower than asked, never hundreds of ticks in one frame, and <code>SimStats.achieved_speed</code> shows the truth.</p>
+</div></section>
+
+<section class="band" id="rng"><div class="wrap">
+ <h2>RNG: a fast generator per system, with a cheap per-entity split for threads later</h2>
+ <p class="lead">Runs are not reproducible and don't need to be. What matters is speed, good statistical quality and no sharing: each system owns its generator, so no generator sits behind a lock or forces systems to run one after another. A seed exists only so a failing test can be rerun. It is a debugging convenience, not a guarantee that a run repeats.</p>
+<pre>/// SplitMix64: one u64 of state, one add and two multiplies per value. Fast on wasm32 (64-bit ops, no u128).
+#[derive(Clone, Debug)]
+pub struct SimRng { state: u64 }
+
+const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
+const fn mix64(mut z: u64) -&gt; u64 {
+    z = (z ^ (z &gt;&gt; 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z &gt;&gt; 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z &gt;&gt; 31)
+}
+
+impl SimRng {
+    pub const fn from_seed(seed: u64) -&gt; Self { Self { state: mix64(seed ^ GOLDEN) } }
+    /// Cheap independent generator for one entity (or one thread chunk) from a per-run base value.
+    pub const fn derive(base: u64, index: u32) -&gt; Self { Self { state: mix64(base ^ mix64(index as u64 ^ GOLDEN)) } }
+    /// A new generator split off this one (one per thread, later).
+    pub fn split(&amp;mut self) -&gt; Self { Self { state: mix64(self.next_u64()) } }
+    pub fn next_u64(&amp;mut self) -&gt; u64 { self.state = self.state.wrapping_add(GOLDEN); mix64(self.state) }
+    pub fn next_u32(&amp;mut self) -&gt; u32 { (self.next_u64() &gt;&gt; 32) as u32 }
+    /// [0, 1): top 24 bits.
+    pub fn next_f32(&amp;mut self) -&gt; f32 { (self.next_u32() &gt;&gt; 8) as f32 * (1.0 / 16_777_216.0) }
+    /// [lo, hi), hi &gt; lo. Multiply-shift; bias below 2^-32 per value is acceptable.
+    pub fn range_u32(&amp;mut self, lo: u32, hi: u32) -&gt; u32 { lo + ((self.next_u32() as u64 * (hi - lo) as u64) &gt;&gt; 32) as u32 }
+    /// [lo, hi]; hi can appear through float rounding.
+    pub fn range_f32(&amp;mut self, lo: f32, hi: f32) -&gt; f32 { lo + (hi - lo) * self.next_f32() }
+    pub fn chance(&amp;mut self, c: ChancePerSec) -&gt; bool { c.roll(self) }
+}
+
+/// Hands out seeds to generators. Inserted by CorePlugin from its seed.
+#[derive(Resource, Clone, Debug)]
+pub struct RngSeeder { next: SimRng }
+impl RngSeeder { pub fn new(seed: u64) -&gt; Self; pub fn make(&amp;mut self) -&gt; SimRng { self.next.split() } }
+
+/// So a system can own one: fn my_system(mut rng: Local&lt;SimRng&gt;, ...)
+impl FromWorld for SimRng {
+    fn from_world(world: &amp;mut World) -&gt; Self { world.resource_mut::&lt;RngSeeder&gt;().make() }
+}</pre>
+ <p>How to use it:</p>
+ <ul>
+  <li><b>Now, one thread:</b> every system that needs randomness takes <code>mut rng: Local&lt;SimRng&gt;</code>. Its first run seeds it from <code>RngSeeder</code>. There is no shared <code>SimRng</code> resource <span class="tag">decide D7</span>.</li>
+  <li><b>Later, threads:</b> before a <code>par_iter</code>, draw <code>let base = rng.next_u64();</code>, then inside the loop <code>let mut r = SimRng::derive(base, entity.index());</code>. That is one mix per entity, with no shared state. Test C5 checks that neighbouring indices give uncorrelated streams.</li>
+  <li>Entity index: use whichever <code>Entity</code> method returns the raw <code>u32</code> row index in Bevy 0.20 (<code>index()</code> or <code>row().index()</code>). Check before implementing.</li>
+ </ul>
+
+ <h3>ChancePerSec: the same rate per sim second at every speed and every n</h3>
+ <p>A chance P per sim second, rolled every n ticks, becomes p_roll = 1 − (1 − P)^(n/30) per roll. It is computed once, when the owning data loads, and stored as an integer threshold out of 2³². A roll is one integer compare, and P = 1 is exact.</p>
+<pre>#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChancePerSec { threshold: u64 }     // P(roll succeeds) = threshold / 2^32, 0..=2^32
+
+impl ChancePerSec {
+    pub const NEVER: Self = Self { threshold: 0 };
+    pub fn new(p_per_sec: f32, every_n: u32) -&gt; Self {
+        assert!(every_n &gt; 0);
+        let p = p_per_sec as f64;
+        if !(p &gt; 0.0) { return Self::NEVER; }                         // also NaN
+        if p &gt;= 1.0 { return Self { threshold: 1 &lt;&lt; 32 }; }
+        let p_roll = 1.0 - (1.0 - p).powf(every_n as f64 / 30.0);
+        Self { threshold: ((p_roll * 4_294_967_296.0).round() as u64).min(1 &lt;&lt; 32) }
+    }
+    pub fn per_roll(&amp;self) -&gt; f64 { self.threshold as f64 / 4_294_967_296.0 }
+    pub fn roll(&amp;self, rng: &amp;mut SimRng) -&gt; bool { (rng.next_u32() as u64) &lt; self.threshold }
+}</pre>
+ <p>Reference values (P given as <code>f32</code>): <code>new(0.1, 1)</code> → threshold 15,057,543 (p_roll 0.0035059); <code>new(0.1, 3)</code> → 45,014,444 (0.0104807); <code>new(0.5, 1)</code> → 98,097,189. A different libm may move a threshold by ±1, which is why tests allow ±1.</p>
+</div></section>
+
+<section class="band" id="plugin"><div class="wrap">
+ <h2>CorePlugin configures Bevy's clock and the FixedUpdate sets</h2>
+<pre>pub struct CorePlugin { pub seed: u64 }     // the game passes a time-based seed; tests pass a fixed one
+
+impl Plugin for CorePlugin {
+    fn build(&amp;self, app: &amp;mut App) {
+        // Needs Bevy's TimePlugin: hosts and tests add MinimalPlugins (headless), the game DefaultPlugins.
+        app.insert_resource(Time::&lt;Fixed&gt;::from_hz(TICK_HZ))
+           .init_resource::&lt;SimSpeed&gt;()
+           .init_resource::&lt;SimControl&gt;()
+           .init_resource::&lt;SimTick&gt;()
+           .init_resource::&lt;SimStats&gt;()
+           .init_resource::&lt;FrameTicks&gt;()
+           .insert_resource(RngSeeder::new(self.seed))
+           .configure_sets(FixedUpdate, (TickSet::Physics, TickSet::Behaviour, TickSet::Post).chain())
+           .add_systems(PreUpdate, apply_controls)
+           .add_systems(FixedFirst, count_tick)
+           .add_systems(Last, measure_speed);
+    }
+}
+
+// Other crates:
+app.add_systems(FixedUpdate, (position_hash, density_fill, push_out).chain().in_set(TickSet::Physics));
+app.add_systems(FixedUpdate, stat_decay.in_set(TickSet::Behaviour).run_if(every_ticks(6, 0)));</pre>
+ <p>Each crate orders its own systems inside a <code>TickSet</code> (for example the 8 ActionStep sets go inside <code>Behaviour</code>). v0 runs single-threaded: the web build is single-threaded anyway, and natively hosts may set the <code>FixedUpdate</code> executor to single-threaded. In debug builds, schedule ambiguity detection may be set to warn.</p>
+</div></section>
+
+<section class="band" id="rules"><div class="wrap">
+ <h2>Rules core puts in place for the other crates</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Rule (GDD)</th><th>What core provides or enforces</th></tr></thead>
+  <tbody>
+   <tr><td>Only sim time</td><td>Simulation systems run in <code>FixedUpdate</code> and read <code>Res&lt;Time&gt;</code> (the fixed clock) and <code>SimTick</code>. None reads <code>Time&lt;Real&gt;</code>.</td></tr>
+   <tr><td>Rates and chances per sim second</td><td><code>DT</code>, <code>n × DT</code> for every-n systems, <code>ChancePerSec</code></td></tr>
+   <tr><td>Intervals in ticks</td><td><code>every_ticks</code>, <code>in_slice</code>, <code>secs_to_ticks</code>. Never frames.</td></tr>
+   <tr><td>No speed checks in logic</td><td><code>SimSpeed</code>, <code>SimControl</code> and <code>SimStats</code> are read by hosts and UI only.</td></tr>
+   <tr><td>Random numbers without sharing</td><td><code>Local&lt;SimRng&gt;</code> per system; <code>SimRng::derive</code> and <code>split</code> for threads later</td></tr>
+   <tr><td>Explicit order</td><td><code>TickSet</code> chain in <code>FixedUpdate</code>; single thread in v0</td></tr>
+   <tr><td>No locks</td><td>core has no <code>Mutex</code>, atomics or interior mutability</td></tr>
+   <tr><td>Simulation never touches rendering</td><td><code>Render</code> is plain data. core has no renderer dependency.</td></tr>
+   <tr><td>Flat data, signals only, one writer per cell</td><td>Owned by <code>maps</code> and <code>actions</code>. core's types are <code>Copy</code> and fixed-size so they fit flat arrays and signal lists.</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="host"><div class="wrap">
+ <h2>The host page shows buckets, the clock, chances, RNG and curves live, with C1–C8 one click away</h2>
+ <p class="lead">A lightweight web page, built with <code>trunk serve</code> from <code>crates/core/web</code>. It uses Canvas2D and HTML controls, with no Bevy renderer. It runs a headless <code>App</code> (<code>MinimalPlugins</code> + <code>CorePlugin</code>) and calls <code>app.update()</code> once per <code>requestAnimationFrame</code>; Bevy's clock does the rest.</p>
+ <figure style="margin:0">
+  <div class="wire" aria-label="Wireframe of the core host page">
+   <div class="bar"><b>Top bar</b>N slider 10–10,000 (1,000) · seed · Randomize · speed x0.5 x1 x2 x3 x4 · Pause · Step · frame lag 0–200 ms</div>
+   <div class="tall"><b>Scenarios</b>C1 … C8, each with Run and a pass/fail badge · Run all · metrics of the selected scenario</div>
+   <div class="wide"><b>Bucket grid 8 × 4</b>swatch + count per bucket; click lists sample colours; range editor highlights its mask
+    <div class="mini"><span style="background:#a33"></span><span style="background:#aa3"></span><span style="background:#3a3"></span><span style="background:#3aa"></span><span style="background:#33a"></span><span style="background:#a3a"></span><span style="background:#a35"></span><span style="background:#777"></span></div></div>
+   <div><b>Clock</b>tick · sim s · ticks this frame · achieved speed · dropped · ticks/frame sparkline</div>
+   <div><b>Chance</b>observed vs expected per sim s, by p bin; roll every n: 1 / 3 / 10</div>
+   <div><b>RNG strip</b>32 entity streams × last 120 ticks; pair scatter</div>
+   <div class="wide"><b>Curve preview</b>linear, square, editable points; hover shows sample(x)</div>
+   <div class="log"><b>Log</b>tracing output · level filter · Copy</div>
+  </div>
+  <figcaption style="font-size:14px;color:var(--mute)">Wireframe. Above 820 px it is a three-column grid; narrower, the panels stack in this order.</figcaption>
+ </figure>
+ <h3>Test entities</h3>
+ <p>On load and on N, seed or Randomize, the host despawns everything and spawns N entities. It draws from <code>SimRng::from_seed(seed)</code> in this order: r, g, b = <code>range_u32(0, 256)</code> each; layer = <code>Layer::ALL[range_u32(0, 4)]</code>; size = <code>range_f32(0.25, 4.5)</code>; pos = (<code>range_f32(0, 25.6)</code>, <code>range_f32(0, 16.0)</code>) m (a 256 × 160 texel world); p = <code>range_f32(0, 0.5)</code>. Components: <code>Transform2</code>, <code>Render::new(rgb)</code>, and a host-only <code>HostChance { p: f32, chance: ChancePerSec, hit_this_second: bool, seconds: u32, seconds_with_hit: u32, rolls: u64, hits: u64 }</code>.</p>
+ <h3>Panels</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Panel</th><th>Shows</th><th>How</th></tr></thead>
+  <tbody>
+   <tr><td>Bucket grid</td><td>8 columns × 4 rows. Swatch = column's middle hue at full saturation and V = 64·row + 48 (grey: V = 64·row + 32), with the entity count per bucket</td><td>Counts from <code>Render::bucket()</code>. Clicking a bucket lists up to 32 member colours: swatch, hex, hue, V, layer. A hex input shows the bucket of any colour (a manual C6 check). The range editor (hue min/max sliders 0–1535, V min/max, grey checkbox) outlines the buckets of <code>to_mask()</code> and shows “entities in mask” next to “entities where contains()”.</td></tr>
+   <tr><td>Clock</td><td>Speed buttons, Pause, Step; tick, sim seconds, ticks this frame, achieved speed, dropped ticks, a cap-hit marker, a sparkline of ticks per frame for the last 120 frames</td><td>Frame lag slider 0–200 ms: after drawing, the host busy-waits that long, so the next real <code>dt</code> really is longer. At x4, 100 ms of lag hits the cap and achieved speed falls below 4.</td></tr>
+   <tr><td>Chance</td><td>Five p bins (0–0.1 … 0.4–0.5): entities, mean p, observed fraction of sim seconds with at least one hit, rolls, hits</td><td>A system in <code>TickSet::Behaviour</code> gated by <code>every_ticks(n, 0)</code> rolls each entity's <code>ChancePerSec::new(p, n)</code>. On ticks with <code>tick % 30 == 0</code> it closes each entity's sim second. Changing n rebuilds the chances. Observed should match mean p for every n.</td></tr>
+   <tr><td>RNG strip</td><td>32 rows (entities 0–31) × 120 columns (last ticks); cell shade = value. Beside it, a scatter of (value of entity i, value of entity i+1)</td><td>Each tick: <code>base = rng.next_u64()</code>, then <code>SimRng::derive(base, i).next_f32()</code>. Visible stripes or a diagonal in the scatter would mean correlation.</td></tr>
+   <tr><td>Curve preview</td><td>0–100 by 0–1 plot of <code>linear()</code>, <code>square()</code> and a custom curve</td><td>Text input <code>0,1 20,0.64 …</code> goes through <code>Curve::new</code>; errors are shown under the input.</td></tr>
+   <tr><td>Scenarios</td><td>C1–C8 with Run, Run all, pass/fail and metrics</td><td>The same <code>tests/scenarios/mod.rs</code> as <code>cargo test</code>. C4 and C6 run reduced sizes in the browser (see Tests).</td></tr>
+   <tr><td>Log</td><td><code>tracing</code> events, level filter, Copy</td><td>From testbed. The host logs spawns, speed changes, cap hits (at most once per second) and scenario results.</td></tr>
+  </tbody></table></div>
+ <h3>What core's page needs from <code>testbed</code></h3>
+ <p>testbed gets its own document. core's page relies on these parts only:</p>
+ <ul>
+  <li><code>Scenario</code> (name, run, checks with pass/fail and message, metrics as key/value) and <code>run_headless</code> for <code>cargo test</code></li>
+  <li><code>web::launch</code>: page shell with the scenario list, Run / Run all, the metrics panel and the log panel (a tracing layer into the panel, level filter, Copy)</li>
+  <li>A frame loop that calls <code>app.update()</code> once per animation frame</li>
+  <li>Controls (slider, number, button, toggle, text input, checkbox) whose values the host reads each frame</li>
+  <li>Custom panels: a titled box holding a Canvas2D context the host draws into, plus click and hover positions in canvas coordinates</li>
+ </ul>
+</div></section>
+
+<section class="band" id="example"><div class="wrap">
+ <h2>The native example runs 60 sim s at every speed and prints JSON only</h2>
+ <p><code>cargo run -p ln_core --release --example run -- --n 1000 --seed 1 --lag-ms 0</code>. Arguments are parsed by hand with <code>std::env::args</code>. It spawns the same random entities as the host. For each speed it builds a fresh <code>App</code> with <code>TimeUpdateStrategy::ManualDuration</code> set to 16,666,667 ns plus <code>lag-ms</code>, and calls <code>app.update()</code> for 60 real seconds ÷ speed. It then prints one JSON object, built with <code>serde_json</code>. No other output goes to stdout.</p>
+<pre>// sample output, illustrative values
+{
+  "crate": "ln_core", "entities": 1000, "seed": 1, "frame_ns": 16666667, "lag_ms": 0,
+  "runs": [
+    { "speed": 0.5, "frames": 7200, "ticks": 1800, "sim_seconds": 60.0, "max_ticks_per_frame": 1, "dropped_ticks": 0, "achieved_speed": 0.5 },
+    { "speed": 1.0, "frames": 3600, "ticks": 1800, "sim_seconds": 60.0, "max_ticks_per_frame": 1, "dropped_ticks": 0, "achieved_speed": 1.0 },
+    { "speed": 2.0, "frames": 1800, "ticks": 1800, "sim_seconds": 60.0, "max_ticks_per_frame": 1, "dropped_ticks": 0, "achieved_speed": 2.0 },
+    { "speed": 3.0, "frames": 1200, "ticks": 1800, "sim_seconds": 60.0, "max_ticks_per_frame": 2, "dropped_ticks": 0, "achieved_speed": 3.0 },
+    { "speed": 4.0, "frames": 900,  "ticks": 1800, "sim_seconds": 60.0, "max_ticks_per_frame": 2, "dropped_ticks": 0, "achieved_speed": 4.0 }
+  ],
+  "buckets": [1,0,2,1,0,2,4,1, 15,13,11,12,19,12,9,10, 45,43,39,48,37,45,35,23, 63,77,80,77,80,72,78,46],
+  "grey_share": 0.08,
+  "chance": { "rolls": 9000000, "mean_p": 0.2497, "observed_p": 0.2491 },
+  "rng": { "chi_square_256": 249.3, "neighbour_r": 0.0007 },
+  "elapsed_ms": 412
+}</pre>
+ <p>With <code>--lag-ms 100</code> the x4 run shows <code>max_ticks_per_frame</code> 8, dropped ticks above 0 and achieved speed below 4.</p>
+</div></section>
+
+<section class="band" id="tests"><div class="wrap">
+ <h2>Tests C1–C8, as approved for review on the crates page, and how each is built</h2>
+ <p class="lead">Every test is written once in <code>tests/scenarios/mod.rs</code>, then run natively through <code>run_headless</code> and in the browser. Pure-function tests also sit in plain <code>#[test]</code> files. Statistical tests use a fixed seed so a failure can be rerun, and their margins are wide enough (at least 4σ) that any seed passes.</p>
+ <div class="scroll"><table class="tests stack">
+  <thead><tr><th>Id</th><th>Test</th><th>Passes when</th><th>How it is implemented</th></tr></thead>
+  <tbody>
+   <tr><td class="id">C1</td><td>Clock at every speed</td><td>60 sim s at x0.5, 1, 2, 3, 4 gives exactly 1,800 ticks</td><td>Scenario. For each speed: <code>TimePlugin</code> + <code>CorePlugin</code>, <code>TimeUpdateStrategy::ManualDuration(20 ms)</code>, and probe systems in Physics, Behaviour and Post that log (tick, set). One warm-up update (Bevy's first frame has zero delta), then 6,000 / 3,000 / 1,500 / 1,000 / 750 updates. Assert <code>SimTick == 1800</code> and that each tick ran its sets in order P, B, Post. 20 ms frames divide exactly at every speed. A 16,666,667 ns frame does not: at x0.5 Bevy drops half a nanosecond per frame and the run ends 1 tick short.</td></tr>
+   <tr><td class="id">C2</td><td>Pause and step</td><td>Paused: 0 ticks over 10 s; step: exactly 1 tick</td><td>Scenario. <code>SimControl.paused = true</code>, then 600 updates of 16,666,667 ns: <code>SimTick</code> does not change. <code>step()</code>: the next update adds exactly 1, the one after adds 0. Step while running pauses and adds 1. Three steps over three updates add 3.</td></tr>
+   <tr><td class="id">C3</td><td>Tick cap</td><td>A simulated 1 s frame runs at most 8 ticks and reports the achieved speed</td><td>Scenario. x1 and x4: one update with <code>ManualDuration(1 s)</code> runs exactly 8 ticks and sets <code>SimStats.cap_hit</code>. The next 16.7 ms update runs at most 1 tick at x1 and at most 2 at x4 (nothing banked). After a full real second of 1 s frames, achieved speed is 8/30 ± 1%.</td></tr>
+   <tr><td class="id">C4</td><td>Chance per sim second</td><td>P = 0.1/s rolled every tick and every 3rd tick: rate within 1% of 0.1/s over 60M rolls (every tick) and 20M (every 3rd tick)</td><td>Unit, pure loop. Rolls <code>ChancePerSec::new(0.1, n)</code> with a seeded <code>SimRng</code>. Implied rate per sim s = 1 − (1 − hits/rolls)^(30/n); assert within 1% of 0.1. Also: thresholds equal the reference values ± 1, and 1 − (1 − per_roll)^(30/n) is within 1e-7 of P. Sample size (D9, decided): 60M rolls at n = 1 and 20M at n = 3 (σ ≈ 0.22%); 1M would fail about half the time. Browser: 6M / 2M with a 3% margin.</td></tr>
+   <tr><td class="id">C5</td><td>RNG quality</td><td>Values are uniform (chi-square) and neighbouring entities' streams are uncorrelated</td><td>Unit. Uniform: 1M <code>next_u32</code> from one stream, top 8 bits into 256 bins, χ² must be between 179 and 348 (both tails at p ≈ 10⁻⁴, df 255). The same check runs on the first value of 1M <code>derive(base, i)</code> generators. Neighbours: for i in 0..1M, Pearson r between <code>derive(base, i)</code> and <code>derive(base, i+1)</code> first <code>next_f32</code>: |r| &lt; 0.005 (σ = 0.001). Bits: each of the 32 bits of <code>next_u32</code> is set 50% ± 0.5% over 1M values.</td></tr>
+   <tr><td class="id">C6</td><td>Colour buckets</td><td>Reference colours land in their expected bucket, including hue and brightness boundaries</td><td>Unit. Every row of the reference table above. Whole-cube histogram equals the listed 32 counts (native; the browser checks a 1-in-17 stride for the properties only). Properties over the cube: bucket &lt; 32, hue &lt; 1536, grey exactly when V &lt; 32 or 4C &lt; V.</td></tr>
+   <tr><td class="id">C7</td><td>Colour range to mask</td><td>A range covers exactly the buckets it overlaps</td><td>Unit. Reference mask by brute force: for h in 0..1536 and V in 0..256 inside the range, set <code>bucket_parts(Some(h), V)</code>; if grey is included, set <code>bucket_parts(None, V)</code> for V in range. Compare with <code>to_mask()</code> for 200 seeded random ranges (wrapping included) plus fixed cases: hue 1450..120, V 64..255, no grey → <code>0x41414100</code>; hue 500..520, V 0..40, grey → <code>0x84</code>; hue 500..520, V 0..31, no grey → <code>0</code>; full hue, full V, grey → <code>0xFFFFFFFF</code>; grey only, full V → <code>0x80808080</code>. Plus 1M random colours: <code>contains(c)</code> implies the mask has <code>bucket_of(c)</code>.</td></tr>
+   <tr><td class="id">C8</td><td>Need curve</td><td>Endpoints exact, monotonic, matches sample points</td><td>Unit. <code>linear()</code>: sample(0) == 1.0, sample(100) == 0.0, sample(50) == 0.5. <code>square()</code>: equals y exactly at each of its 8 points; non-increasing over x = 0..=100 in steps of 0.01; within 0.0101 of (1 − x/100)². Clamps: sample(−5) == 1, sample(150) == 0, sample(NaN) == 1. <code>new</code> returns the right <code>CurveError</code> for 1 point, 9 points, equal x, x = 101, y = 1.5 and NaN.</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="decisions"><div class="wrap">
+ <h2>Twelve decisions await approval, each with a recommendation</h2>
+ <div class="dec"><h3>D1. The package cannot be named <code>core</code></h3><p>Cargo refuses <code>core</code> as a package name because it clashes with Rust's built-in <code>core</code> library, and <code>use core::…</code> would be ambiguous. <b>Recommend:</b> package <code>ln_core</code> in directory <code>crates/core</code>, so other crates write <code>use ln_core::prelude::*</code>. The other crate names don't clash.</p></div>
+ <div class="dec"><h3>D2. bevy_app just for the Plugin trait</h3><p>Every crate exposes a Plugin, which needs <code>bevy_app</code> (headless, default features off). The alternative is a plain <code>pub fn install(world: &amp;mut World, schedules: &amp;mut Schedules)</code> per crate, with no <code>bevy_app</code>. <b>Recommend:</b> bevy_app. It is small, it matches the GDD's “one Plugin per crate”, and the game uses the plugins directly.</p></div>
+ <div class="dec"><h3>D3. Bevy's clock, not our own</h3><p>An earlier draft wrote its own integer clock and tick schedule. Bevy already does this headless: <code>Time&lt;Virtual&gt;</code> for speed and pause, <code>max_delta</code> for the cap, <code>Time&lt;Fixed&gt;</code> and <code>FixedUpdate</code> to run the simulation as many times per frame as needed, and <code>ManualDuration</code> for tests. <b>Recommend:</b> use Bevy's clock; core adds only <code>SimSpeed</code>, <code>SimControl</code>, <code>SimTick</code>, <code>SimStats</code> and the interval helpers (about 60 lines). Single step is the one piece Bevy lacks; core adds it through the fixed accumulator.</p></div>
+ <div class="dec"><h3>D4. Buckets are 7 hues + grey × 4 rows, not 8 hues × 4 <span class="tag">decided</span></h3><p>8 pure hue columns leave nowhere for grey, black and white, so rocks, the bank and silver minnows would land in arbitrary hue buckets. <b>Recommend:</b> 7 + grey as specified, with red on the hue seam (red ranges wrap). If 7 hues turn out too coarse, the mask grows to 64 bits later.</p></div>
+ <div class="dec"><h3>D5. ColorRange hue is optional</h3><p>The brief's <code>hue_min</code>/<code>hue_max</code> can't express “grey only”. <b>Recommend:</b> <code>hue: Option&lt;HueSpan&gt;</code>; a range must have a hue or include grey.</p></div>
+ <div class="dec"><h3>D6. Render has no layer, and its bucket is set in its constructor</h3><p>The crates page gave <code>Render</code> its own render layer. That duplicates <code>Transform2.layer</code> and can disagree with it. The brief had a system fill <code>Render.bucket</code> on <code>Changed&lt;Render&gt;</code>, which leaves the bucket stale until that system runs. <b>Recommend:</b> layer only in <code>Transform2</code>; <code>Render</code> with private fields, built by <code>Render::new</code>, so there is no system.</p></div>
+ <div class="dec"><h3>D7. A generator per system, no shared SimRng resource</h3><p>A <code>ResMut&lt;SimRng&gt;</code> resource would make every system that rolls conflict with every other one, which is the “shared generator” the GDD rules out. <b>Recommend:</b> <code>Local&lt;SimRng&gt;</code> seeded from <code>RngSeeder</code>, plus <code>derive(base, index)</code> for per-entity streams when threads come. The seed is for rerunning tests only.</p></div>
+ <div class="dec"><h3>D8. Drop libm; take Vec2 from bevy_math</h3><p><code>libm</code> was there to make <code>pow</code> bit-identical across platforms. Runs no longer need to match, so std <code>powf</code> is enough. <code>Vec2</code> and <code>IVec2</code> come from <code>bevy_math</code>, which re-exports Bevy's own glam, so the game never sees two <code>Vec2</code> types and nothing needs pinning. <b>Recommend:</b> adopt.</p></div>
+ <div class="dec"><h3>D9. C4 needs more rolls than 1M <span class="tag">decided: 60M / 20M rolls</span></h3><p>At P = 0.1/s rolled every tick, p_roll ≈ 0.0035, so 1M rolls give about 3,500 hits and σ ≈ 1.7%. A 1% check would fail about half the time. <b>Recommend:</b> keep the 1% bound and use 60M rolls (n = 1) and 20M (n = 3), under a second natively. The alternative is keeping 1M rolls with a 7% bound.</p></div>
+ <div class="dec"><h3>D10. VisionResult gains scanned and tick; count is u32</h3><p>The needs formula divides matched texels by scanned texels, and stats needs to know how fresh a result is. <b>Recommend:</b> add both fields. <code>u32</code> counts avoid a cap on vision range.</p></div>
+ <div class="dec"><h3>D12. What else Bevy already has, and what core keeps</h3><p>Checked against Bevy before keeping anything custom. <b>Uses Bevy:</b> <code>Plugin</code> (bevy_app), the clock (bevy_time), <code>Vec2</code> (bevy_math), messages and resources (bevy_ecs), logging through <code>tracing</code> (bevy_log in the game), and later <code>Query::par_iter</code> for threads. <b>Keeps its own:</b> <code>Transform2</code>, because Bevy's <code>Transform</code> is 3D (Vec3 + Quat + scale, 40 bytes) with hierarchy propagation that a flat 2D sim doesn't need; the game copies <code>Transform2</code> into <code>Transform</code> when drawing. <code>Rgba8</code>, because <code>bevy_color::Srgba</code> is four <code>f32</code> and the maps store bytes; <code>Rgba8</code> converts to and from <code>Srgba</code>. <code>SimRng</code> (20 lines), because Bevy has no built-in RNG; the third-party <code>bevy_rand</code> is an alternative. <b>Recommend:</b> adopt this split.</p></div>
+ <div class="dec"><h3>D11. Step while running pauses first</h3><p><b>Recommend:</b> <code>SimControl::step()</code> always leaves the clock paused with one more queued tick, matching the game's Step button. Unpausing clears queued steps.</p></div>
+</div></section>
+
+<section class="band" id="done"><div class="wrap">
+ <h2>core is done when its tests pass in both places and the host page shows everything above</h2>
+ <ul class="done">
+  <li>Every type, function and constant on this page exists with the stated signature, and <code>ln_core::prelude</code> re-exports them.</li>
+  <li><code>cargo test -p ln_core</code> passes C1–C8 natively in under 10 s in release and under 60 s in debug.</li>
+  <li>The web host builds with <code>trunk serve</code> from <code>crates/core/web</code>, passes Run all for C1–C8 in a desktop browser, and has every panel in the wireframe working at 400 px and desktop widths.</li>
+  <li>At x4 with 100 ms frame lag, the host shows the cap hit and an achieved speed below 4.</li>
+  <li><code>examples/run.rs</code> prints valid JSON only, with 1,800 ticks for every speed at zero lag.</li>
+  <li>Criterion benches run and their numbers are logged in the README.</li>
+  <li><code>cargo clippy -p ln_core -- -D warnings</code> is clean; <code>cargo tree -d</code> shows one glam; the crate builds for <code>wasm32-unknown-unknown</code>.</li>
+  <li>The README states the contract: resources inserted, schedule and sets, components defined, the time rules, and the RNG usage pattern.</li>
+  <li>Decisions D1–D11 are answered, and this page is updated to match the answers before implementation starts.</li>
+ </ul>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Tech document for the core crate of Little Needs 2D v0.0.0. Companion to the v0 crates plan and the design document. Numbers are starting values. Nothing is implemented until approved.</div></footer>
+
+<script>{
+ for (const pre of document.querySelectorAll('pre')) {
+  const box = document.createElement('div');
+  box.className = 'code';
+  pre.before(box);
+  box.append(pre);
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'copy';
+  b.textContent = 'Copy';
+  b.addEventListener('click', () => {
+   navigator.clipboard.writeText(pre.innerText).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed'; }).catch(() => { b.textContent = 'Copy failed'; });
+   setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+  });
+  box.append(b);
+ }
+}</script>
+</body>
+</html>

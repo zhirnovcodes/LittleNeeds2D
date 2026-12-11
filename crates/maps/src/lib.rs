@@ -1,0 +1,33 @@
+//! maps: the world's per-texel buffers (colour, presence mask, comfort, density, push-out) and the
+//! position hash, filled by tile-phase passes. See README.md for the contract.
+
+pub mod color_map;
+pub mod comfort;
+pub mod density;
+pub mod grid;
+pub mod plugin;
+pub mod position_hash;
+pub mod statics;
+pub mod tiles;
+#[cfg(feature = "testkit")]
+pub mod testkit;
+
+pub use color_map::{color_map_fill_system, ColorLayer, ColorMap};
+pub use comfort::{comfort_map_fill_system, ComfortMap, ComfortSource};
+pub use density::{collision_of, CollisionLayer, DensityMap, PushOutMap};
+pub use grid::{footprint, footprint_raw, side, LayerGrid, TexRect, WorldSize, MARGIN, TILE};
+pub use plugin::{MapsMetrics, MapsPlugin, MapsSet};
+pub use position_hash::{position_hash_system, HashEntry, LayerHash, PositionHash};
+pub use statics::{base_version_changed, static_bake_system, statics_changed, MapStatic, StaticBase};
+pub use tiles::{run_fill, FillMode, TileBins, TileId, TileWriter};
+
+pub mod prelude {
+    pub use crate::color_map::*;
+    pub use crate::comfort::*;
+    pub use crate::density::*;
+    pub use crate::grid::*;
+    pub use crate::plugin::*;
+    pub use crate::position_hash::*;
+    pub use crate::statics::*;
+    pub use crate::tiles::*;
+}

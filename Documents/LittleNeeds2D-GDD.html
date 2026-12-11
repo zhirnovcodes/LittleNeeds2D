@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Needs 2D</title>
+<meta name="claude:search" content="Main game design document for Little Needs 2D, a top-down pond simulation where fish and other creatures act on need-based AI and action chaining. It defines the scope of version 0.0.0, a Rust and Bevy workspace of headless-testable crates released in the browser, a lock-free plan for later multithreading, the world maps, stats, actions and roadmap. A live texel-grid pond animation heads the page, followed by tables and diagrams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design document for one developer and their LLM helpers; calm, dense, exact
+   IDEA a pond field-survey sheet, read through the texel grid the game simulates
+   PICTURE a live Canvas2D pond in texels, with its 4 layers, fish hiding in weed and a pike hunting
+   COLOUR deep pond teal ground, white paper, weed green as support, koi orange for decisions
+   TYPE Outfit 700 display + Inter text, JetBrains Mono for code
+   LAYOUT title band over a full-width pond; under it, layer key and v0 figures; then sections on one 1080px column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--pond:#0f3b3d;--pond2:#0a2a2c;--weed:light-dark(#2f7a3a,#6cc277);--koi:light-dark(#d4580b,#ff8a3d);--panel:light-dark(#eef5f3,#132524);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:19px;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:inherit}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1080px;margin:0 auto}
+.top{background:var(--pond);color:#eaf6f3;padding-bottom:0}
+.top p{color:#bcd6d1;font-size:17px}
+.lede{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px 48px;align-items:end;margin-bottom:24px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:10px}
+.figs div{border-top:1px solid #3d6d6c;padding-top:6px}
+.figs b{display:block;font:700 28px/1.1 Outfit,sans-serif;color:#fff}
+.figs span{font-size:13px;color:#bcd6d1}
+.pondbox{position:relative;height:clamp(260px,38vw,400px);background:var(--pond2);border-radius:6px 6px 0 0;overflow:hidden}
+#pond{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;padding:12px 0 16px;font-size:14px;color:#cfe3df}
+.key i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border-radius:2px}
+nav.scroll{display:flex;gap:4px 18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);font-size:14px;white-space:nowrap;background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--mute)}
+nav.scroll a:hover{color:var(--koi)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+section{border-bottom:1px solid var(--rule)}
+.lead{font-size:17px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px 40px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px 18px}
+.panel h3{margin-top:0}
+ul{margin:0 0 12px;padding-left:20px}
+li{margin:3px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:6px 0 14px}
+th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);padding:8px 10px 6px 0;font-size:14px}
+td{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;vertical-align:top}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sw{display:inline-block;width:14px;height:14px;border-radius:2px;vertical-align:-2px;margin-right:8px;border:1px solid rgba(0,0,0,.25)}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;background:var(--panel);border:1px solid var(--rule);white-space:nowrap}
+.tag.go{border-color:var(--weed);color:var(--weed)}
+.tag.ask{border-color:var(--koi);color:var(--koi)}
+.dec{border-left:3px solid var(--koi);padding:4px 0 4px 14px;margin:14px 0}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:14px;font:13.5px/1.5 "JetBrains Mono",ui-monospace,monospace;margin:8px 0 14px}
+code{font:14px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.stackdia{display:grid;gap:8px;margin:10px 0 18px}
+.tier{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.tier>div{flex:1 1 140px;border:1.5px solid var(--rule);border-radius:6px;padding:8px 10px;background:var(--bg);font-size:14px}
+.tier>div b{display:block;font-family:"JetBrains Mono",monospace;font-weight:400;font-size:14px;color:var(--koi)}
+.tier .lbl{flex:0 0 7.5em;border:0;background:none;color:var(--mute);padding:8px 0;font-size:13px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;counter-reset:s;margin:10px 0 18px}
+.steps div{background:var(--panel);border-radius:6px;padding:10px 12px;font-size:14px;counter-increment:s}
+.steps div::before{content:counter(s);display:block;font:700 22px Outfit,sans-serif;color:var(--koi)}
+.chain{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+.chain span{background:var(--panel);border:1px solid var(--rule);border-radius:4px;padding:2px 8px;white-space:nowrap}
+.chain em{font-style:normal;color:var(--mute)}
+.road{display:grid;gap:0}
+.road>div{display:grid;grid-template-columns:8em minmax(0,1fr);gap:16px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.road b{font-family:Outfit,sans-serif;font-size:20px}
+.road .now b{color:var(--koi)}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:760px){.lede,.two{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none;max-width:45%}.road>div{grid-template-columns:minmax(0,1fr);gap:4px}.tier .lbl{flex-basis:100%;padding:0}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+ <div class="wrap">
+  <div class="lede">
+   <div>
+    <h1>Little Needs 2D</h1>
+    <p style="margin-top:14px">A top-down pond where every creature decides for itself. Each creature reads the colours around it, weighs its needs and chains actions together. Version 0.0.0 is a browser build that runs with no player input. It proves the core loop: physics, vision, needs, action chains and pathfinding.</p>
+   </div>
+   <div class="figs">
+    <div><b>5</b><span>creature species</span></div>
+    <div><b>5 + 3</b><span>dynamic + static objects</span></div>
+    <div><b>7 / 7</b><span>stats / actions</span></div>
+    <div><b>0.5–4×</b><span>time speeds</span></div>
+   </div>
+  </div>
+  <div class="pondbox"><canvas id="pond" aria-label="Animated texel pond: minnows school, a pike hunts them, fish hide under weed"></canvas></div>
+  <div class="key">
+   <span><i style="background:#2c5450"></i>Ground</span>
+   <span><i style="background:#6d7a2e"></i>Lower grass: algae</span>
+   <span><i style="background:#cfe3ea"></i>Crowd: minnows</span>
+   <span><i style="background:#e7a235"></i>Carp</span>
+   <span><i style="background:#9fbf5a"></i>Pike</span>
+   <span><i style="background:#c8402a"></i>Crayfish</span>
+   <span><i style="background:#3f9a4c"></i>Higher grass: weed (hides fish)</span>
+  </div>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#summary">Summary</a><a href="#scope">v0.0.0 scope</a><a href="#platform">Platform</a><a href="#world">World and maps</a><a href="#sizes">Map sizes</a><a href="#roster">Roster</a><a href="#stats">Stats</a><a href="#needs">Needs</a><a href="#actions">Actions</a><a href="#threading">Threading</a><a href="#physics">Physics and paths</a><a href="#vision">Vision</a><a href="#order">Time and order</a><a href="#testing">Testing</a><a href="#roadmap">Roadmap</a><a href="#zoo">From LittleZOO</a><a href="#open">Open questions</a>
+</nav>
+
+<main>
+<section class="band" id="summary"><div class="wrap">
+ <h2>v0.0.0 is a headless Rust simulation on Bevy, released in the browser, single-threaded first</h2>
+ <p class="lead">The game logic is a set of small Rust crates. Each crate depends only on <code>bevy_ecs</code> and runs and is tested with <code>cargo test</code>, with no window. A thin Bevy app draws the colour maps and is built to WebAssembly for the browser. The code is single-threaded for now but follows rules that keep a later move to threads small and free of locks. Every rule here comes from your “Little Needs” description. Where I had to fill a gap I mark it <span class="tag ask">proposal</span>. Nothing from LittleZOO is used until you approve it.</p>
+ <div class="two">
+  <div class="panel"><h3>Decided with you</h3><ul>
+   <li>Rust + Bevy, always on the newest release (0.20 now); ECS is <code>bevy_ecs</code></li>
+   <li>Cargo workspace monorepo, one crate per component, each runs headless</li>
+   <li>Browser only (WASM) for now; desktop and mobile are not scheduled</li>
+   <li>One repo (Cargo workspace) to start</li>
+   <li>Toilet stat with poop from DNA prefab data</li>
+   <li>DNA as data-only chain components (in v0, without reproduction)</li>
+   <li>Needs score multiplies colour, stat and distance weights</li>
+   <li>Time speed 0.5–4 is in v0; every system works in simulated time</li>
+   <li>Single thread first; threads later as an optimisation, with no locks</li>
+   <li>No gameplay input</li>
+   <li>The simulation is not deterministic: two runs never need to match. Tests check correctness and rates, not identical results</li></ul></div>
+  <div class="panel"><h3>Proposed here, needs your OK</h3><ul>
+   <li>Tile-phase map building and the 7 threading rules (see Threading)</li>
+   <li>Pond roster, 7 actions, colour presence mask with automatic colour buckets</li>
+   <li>Reproduction moved to v0.1</li>
+   </ul></div>
+ </div>
+</div></section>
+
+<section class="band" id="scope"><div class="wrap">
+ <h2>Scope: one pond, five species, one loop working end to end</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Area</th><th>In v0.0.0</th><th>Not yet</th></tr></thead>
+  <tbody>
+   <tr><td>Physics</td><td>Density maps per collision layer, push-out field, RigidBody density, dynamics with inertia, velocity and friction, MoveSystem</td><td>Circles, impulses (never)</td></tr>
+   <tr><td>Graphics</td><td>Plain colour texels, 1 texel = 4×4 px. The 4 layers' colour maps are uploaded as Bevy image textures and scaled with nearest filtering</td><td>LOD textures, fog on LOD change, sprites</td></tr>
+   <tr><td>Creatures</td><td>5 species over both layers, each built from its DNA (data-only chain components) with bio characteristics</td><td>Reproduction, DNA mixing, ageing curves</td></tr>
+   <tr><td>Objects</td><td>5 dynamic, 3 static, 2 grass kinds</td><td>Grass growth (optional stretch)</td></tr>
+   <tr><td>AI</td><td>Colour vision (near-sighted), need-based scoring, action chains, Bite interaction, pathfinding</td><td>Far-sighted vision, Inseminate, communication</td></tr>
+   <tr><td>Stats</td><td>Satiety, Energy, Safety, Health, Comfort, Social, Toilet</td><td></td></tr>
+   <tr><td>Input</td><td>Initial scenario data (JSON), camera pan, zoom (texel px), time speed control (0.5–4), pause, single step</td><td>Any action on creatures, editing the world</td></tr>
+   <tr><td>Time</td><td>Speeds 0.5, 1, 2, 3, 4 on a virtual sim clock; physics and behaviour ticks in sim time (see Time)</td><td>Speed-dependent LOD (v1.0)</td></tr>
+   <tr><td>Platform</td><td>Browser (WASM). Native desktop runs are for development only</td><td>Desktop and mobile releases (unscheduled)</td></tr>
+   <tr><td>Size</td><td>About 256×160 texels (25.6 × 16 m), 1–2 thousand entities at 60 fps in a laptop browser, single thread</td><td>Millions of entities, multithreading</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="platform"><div class="wrap">
+ <h2>Platform: Rust and Bevy, with the simulation kept headless and separate from rendering</h2>
+ <div class="dec"><p><b>Decision: Rust and the newest Bevy release (0.20 today), in one Cargo workspace repo.</b> The simulation crates use only <code>bevy_ecs</code>. The game app uses all of Bevy. All planned releases are browser only (WebAssembly). Bevy keeps desktop, mobile and a later 3D world possible from the same code, but none is scheduled yet.</p></div>
+ <div class="two">
+  <div><h3>Why not the alternatives</h3><ul>
+   <li><b>TypeScript</b>: fine for 2,000 entities, but it can't reach millions. There's no SIMD under your control, threads are awkward and garbage collection pauses can't be controlled. It also has no path to native 3D.</li>
+   <li><b>Godot</b>: a strong 3D editor, but GDScript is slow in hot loops and Godot 4 has no C# web export. It has no ECS, and in headless mode it boots the whole engine for every test.</li>
+   <li><b>C++</b>: same speed as Rust, but heavier tooling: CMake, vcpkg and a separate toolchain per platform. Memory and threading bugs written by an LLM compile and only fail at runtime. Rust rejects most of them at compile time, which matters most for LLM-heavy, later multi-threaded code.</li></ul></div>
+  <div><h3>Why Bevy</h3><ul>
+   <li>Built around ECS. <code>FixedUpdate</code> and <code>Update</code> match your Fixed and Variable groups, and virtual time with a relative speed is the TimeScale group.</li>
+   <li>A <code>World</code> and its schedules run in plain <code>cargo test</code>, so each crate is tested on its own.</li>
+   <li>One codebase builds for the browser, desktop, mobile and later 3D.</li>
+   <li>Risks: a breaking release every 4–5 months, and LLMs often write code for older versions. Policy: always move to the newest release. Each upgrade is its own task: follow the official migration guide, update the API notes in <code>CLAUDE.md</code>, and pass every test before other work continues. The exact version stays locked between upgrades so builds are repeatable.</li></ul></div>
+ </div>
+ <h3>Development loop</h3>
+ <ul>
+  <li><b>Day to day</b>: run as a native desktop window with <code>cargo run --features bevy/dynamic_linking</code>. Bevy is prebuilt once as a shared library and only your code is relinked, so a change rebuilds in 1–3 s instead of 10–30 s. This is for development only: it is never shipped and doesn't work for WASM.</li>
+  <li><b>Tests</b>: native <code>cargo test -p physics</code> and friends, headless, in seconds.</li>
+  <li><b>Browser check</b>: build <code>wasm32</code> with <code>trunk</code> regularly and for every release. Browser builds link the whole engine statically, so they rebuild more slowly.</li>
+ </ul>
+ <h3>Crates and their allowed dependencies</h3>
+ <p>Full list with each crate's components, systems, tests and done criteria, plus the build order: <a href="https://claude.ai/artifact/H6Cm8qBgmHWAP7R7SMM6gU">Little Needs v0 crates</a>.</p>
+ <div class="stackdia">
+  <div class="tier"><div class="lbl">App</div><div><b>game</b>Full Bevy: textures, camera, speed UI, debug overlays; WASM build</div></div>
+  <div class="tier"><div class="lbl">Composition</div><div><b>sim</b>Plugins, set order, scenarios, spawn requests, headless runner</div></div>
+  <div class="tier"><div class="lbl">Creation</div><div><b>dna</b>DNA chain components, creature builder</div></div>
+  <div class="tier"><div class="lbl">Decisions</div><div><b>needs</b>Advertisers, scoring</div><div><b>actions</b>Chains, sub-actions, interactions</div></div>
+  <div class="tier"><div class="lbl">Simulation</div><div><b>physics</b>Density, push-out, motion</div><div><b>pathfinding</b>Routes over density</div><div><b>vision</b>Colour scans</div><div><b>stats</b>Stats and stat systems</div></div>
+  <div class="tier"><div class="lbl">World data</div><div><b>maps</b>Layered grids, 16×16 tiles, position hash</div></div>
+  <div class="tier"><div class="lbl">Foundation</div><div><b>core</b>Math, colour buckets, RNG, sim clock, shared types</div></div>
+ </div>
+ <p>A crate can depend only on tiers below it. Crates in the same tier never import each other: <code>sim</code> connects them through components and system sets. Only <code>apps/game</code> depends on full Bevy. Each crate exposes one Bevy <code>Plugin</code>.</p>
+<pre>little-needs/                Cargo workspace
+  crates/
+    core/  maps/  physics/  pathfinding/
+    vision/  stats/  needs/  actions/  dna/  sim/
+      src/lib.rs        components, resources, systems, Plugin
+      tests/            cargo test: unit and scenario
+      benches/          criterion: ms per tick at 1k / 10k / 100k
+      scenarios/        *.ron or *.json start states
+      examples/run.rs   cargo run -p physics --example run -- pile-up  (JSON metrics)
+      README.md         contract: components read, components written, set it runs in
+  apps/game/
+  CLAUDE.md             current Bevy version + API notes, naming, tiers, test before done</pre>
+ <h3>System order with .chain() and system sets</h3>
+ <p>Bevy doesn't guarantee any order between systems unless you declare one. Every step is ordered explicitly, so each tick follows the designed sequence, and turning on threads later can't silently reorder it. Your 8-step action order is a chained set, and each crate places its systems into a step:</p>
+<pre>#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+enum ActionStep { NeedsResult, AddToChain, CollectInput, RunAction,
+                  ApplyStats, WriteMove, EmitInteractions, UpdateChain }
+
+app.configure_sets(Update, (
+    ActionStep::NeedsResult, ActionStep::AddToChain, ActionStep::CollectInput,
+    ActionStep::RunAction, ActionStep::ApplyStats, ActionStep::WriteMove,
+    ActionStep::EmitInteractions, ActionStep::UpdateChain).chain());
+
+app.add_systems(FixedUpdate,
+    (position_hash, density_fill, push_out, move_bodies, dynamics).chain());
+app.add_systems(Update, eat_action.in_set(ActionStep::RunAction));</pre>
+ <h3>ECS conventions on bevy_ecs</h3>
+ <ul>
+  <li><b>Components</b> stay small and plain, such as <code>Transform2</code>, <code>RigidBody</code>, <code>Stats</code> and <code>Bio</code>. Hot per-texel data never lives in components.</li>
+  <li><b>Maps</b> are resources holding flat <code>Vec&lt;f32&gt;</code> / <code>Vec&lt;u32&gt;</code> per layer, split into tiles.</li>
+  <li><b>Buffers</b> such as DangerFlags and the ActionChain are fixed-capacity arrays inside a component, with no heap allocation per tick.</li>
+  <li><b>Create and destroy</b> go through <code>Commands</code>, which apply at the end of a set.</li>
+  <li><b>Throttling</b>: <code>run_if</code> conditions give “every n ticks” of sim time, never frames. Time-slicing uses <code>entity.index() % k == tick % k</code>.</li>
+  <li>Naming follows the Component / System suffix style from your Unity work. That counts as one of the LittleZOO conventions waiting for approval.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="threading"><div class="wrap">
+ <h2>Threading: one thread now, written so threads can be added later with no locks</h2>
+ <p class="lead">v0 runs on a single thread. In the browser, Bevy is single-threaded anyway. The code still follows seven rules from day one, so moving to threads later means adding dependencies and build flags and swapping <code>for</code> loops for <code>par_iter</code>. Systems don't need to be rewritten.</p>
+ <div class="two">
+  <div class="panel"><h3>Rules from day one</h3><ul>
+   <li><b>Flat data</b>: maps are flat arrays held as resources, which split cleanly into chunks.</li>
+   <li><b>Signals only</b>: an action never writes to another entity. Interactions are resolved later.</li>
+   <li><b>No locks</b>: every map cell has exactly one writer per pass, through tile phases or gather passes (table below). No mutexes or atomics in the simulation.</li>
+   <li><b>Random numbers without sharing</b>: a fast generator owned by each system (one per thread later), never a shared one behind a lock. Runs are not reproducible and don't need to be.</li>
+   <li><b>Explicit order</b>: every system is in a chained set.</li>
+   <li><b>No lost writes</b>: each cell has one writer at a time, so no value is lost or torn when threads arrive. Sums are plain <code>f32</code>; their order may vary between runs.</li>
+   <li><b>Simulation never touches rendering</b>: it only fills the colour map buffers that the app reads.</li></ul></div>
+  <div class="panel"><h3>Tile phases (scatter without locks)</h3>
+   <p>The map is split into 16×16-texel tiles, each larger than the biggest footprint (pike 4 texels, plus 1 for the comfort spread). Position hashing sorts entities by tile. A fill runs in 4 phases by tile parity: even/even, odd/even, even/odd, odd/odd. Tiles in the same phase never touch, so an object can spill into a neighbour tile without any other writer clashing with it.</p>
+   <p>On one thread this costs the same as a plain loop, because the work is identical and the sort is the position hash you already need. Expect about 1 ms per map fill at 256×160 texels with 2,000 entities.</p></div>
+ </div>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Pass</th><th>Kind</th><th>Lock-free strategy</th></tr></thead>
+  <tbody>
+   <tr><td>Position hash (cell→entity)</td><td>Bucket</td><td>Counting sort per tile into a sorted list (start offset per cell + sorted entity indices); each tile writes only its own range; nothing is dropped</td></tr>
+   <tr><td>Density fill</td><td>Scatter</td><td>4 tile phases, f32 sums</td></tr>
+   <tr><td>Colour map + presence mask</td><td>Scatter</td><td>4 tile phases; the top layer's colour wins, within a layer the last writer</td></tr>
+   <tr><td>Comfort map (spread /2)</td><td>Scatter</td><td>4 tile phases (the spread fits inside the tile margin)</td></tr>
+   <tr><td>Push-out</td><td>Gather</td><td>Each cell reads nearby density cells and writes only itself</td></tr>
+   <tr><td>Vision, needs, actions, stats</td><td>Per entity</td><td>Read shared maps, write only the entity's own components</td></tr>
+   <tr><td>Interactions (Bite)</td><td>Signals</td><td>Lists per thread, sorted by target cell, resolved per cell</td></tr>
+   <tr><td>Pathfinding</td><td>Per request</td><td>Read-only density; each request writes its own path</td></tr>
+  </tbody></table></div>
+ <h3>Later: threads in the browser</h3>
+ <p>Bevy doesn't run its systems on multiple threads in WASM, and the browser forbids the main thread from waiting on other threads. So the simulation moves into a Web Worker, which is possible because the simulation crates are already headless:</p>
+<pre>Main thread : Bevy app → rendering, camera, input
+                 ↑ reads colour maps from shared memory (SharedArrayBuffer)
+Web Worker  : headless sim (bevy_ecs World + schedules, no renderer)
+                 → hot passes use rayon par_iter / par_chunks_mut across more workers</pre>
+ <ul>
+  <li><b>Added at that point</b>: <code>rayon</code> and <code>wasm-bindgen-rayon</code>; nightly Rust with <code>build-std</code> and the <code>atomics</code> and <code>bulk-memory</code> target features; COOP/COEP headers on the host (Netlify or Cloudflare, not plain GitHub Pages); and small JS startup code for the worker and thread pool.</li>
+  <li><b>Code changes</b>: in hot passes only, change the loop over tiles of one phase, over cells, or over entities to a <code>par_</code> version.</li>
+  <li><b>Desktop and mobile (if ever added)</b>: turn on Bevy's <code>multi_threaded</code> feature. Same code, no worker needed.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="world"><div class="wrap">
+ <h2>World: a texel grid with four pseudo-height layers and two collision layers</h2>
+ <p>10 texels = 1 m and float distance 1 = 1 m. A texel is the smallest unit of space, drawn as 4×4 px. An object smaller than one texel still takes a whole texel on the colour map. Objects are squares in v0, and an object of size 1.7 covers 2×2 texels.</p>
+ <div class="two">
+  <div class="scroll"><table>
+   <thead><tr><th>Layer</th><th>Group</th><th>Maps</th></tr></thead>
+   <tbody>
+    <tr><td><span class="sw" style="background:#2c5450"></span>Ground</td><td>Lower</td><td>Colour, Density, PushOut, Comfort, Cell→Entity</td></tr>
+    <tr><td><span class="sw" style="background:#6d7a2e"></span>Lower grass</td><td>Lower</td><td>Colour</td></tr>
+    <tr><td><span class="sw" style="background:#cfe3ea"></span>Crowd</td><td>Higher</td><td>Colour, Density, PushOut, Comfort, Cell→Entity</td></tr>
+    <tr><td><span class="sw" style="background:#3f9a4c"></span>Higher grass</td><td>Higher</td><td>Colour</td></tr>
+   </tbody></table></div>
+  <div class="scroll"><table>
+   <thead><tr><th>Map</th><th>Type</th><th>Filled in</th></tr></thead>
+   <tbody>
+    <tr><td>Colour</td><td>RGBA u8 + presence mask u32</td><td>Variable</td></tr>
+    <tr><td>Density</td><td>f32, summed</td><td>Fixed</td></tr>
+    <tr><td>PushOut</td><td>vec2 + magnitude</td><td>Fixed</td></tr>
+    <tr><td>Comfort</td><td>f32, −1…1, spread /2 to neighbours</td><td>Variable, every n</td></tr>
+    <tr><td>Cell→Entity</td><td>Sorted list: u32 start offset per cell + u32 entity indices sorted by cell, no cap</td><td>Fixed</td></tr>
+    <tr><td>DNA</td><td>3 slots per cell (for insemination)</td><td>v0.1</td></tr>
+   </tbody></table></div>
+ </div>
+ <div class="dec"><p><span class="tag ask">proposal</span> <b>Several colours in one cell.</b> A cell can hold several entities, and a creature exploring it must see that a colour from its range is there, even if it isn't the top one. Each cell stores two things:</p><ul><li><b>Display colour</b> (RGBA): what gets drawn: the top layer's entity; within a layer, the last one written.</li><li><b>Presence mask</b> (32 bits): one bit per <i>colour bucket</i>. Each entity sets the bit of its own bucket. The bucket is computed automatically from its RGB (for example 8 hue steps × 4 brightness steps). A pike and a minnow in one cell set two different bits.</li></ul><p>An advertiser's colour range is turned into the set of buckets it covers once, at load. Checking a cell is then one AND: “is any bit of my range set here?” Grass sets its own bits in its layer, and the grass layer's mask replaces the layer under it where grass is present. That is how hiding works. The trade-off: colours that fall in the same bucket can't be told apart. If that turns out too coarse, the mask grows to 64 bits.</p></div>
+</div></section>
+
+<section class="band" id="sizes"><div class="wrap">
+ <h2>Map sizes: v0 is one small world at full resolution; LOD comes in v0.x</h2>
+ <p>v0.0.0 uses a single full-resolution world of <b>256×160 texels</b> (25.6 × 16 m, 1,024×640 px). Both sides are whole 16-texel tiles, which gives 16 × 10 = 160 tiles for the lock-free phases. All maps for all 4 layers, plus the position hash, fit in about 2.8 MB, so every pass can simply clear and refill each tick.</p>
+ <div class="two">
+  <div class="scroll"><table>
+   <thead><tr><th>Per cell</th><th class="n">Bytes</th></tr></thead>
+   <tbody>
+    <tr><td>Ground or Crowd: colour 4, presence mask 4, density 4, push-out 8, comfort 4</td><td class="n">24 each</td></tr>
+    <tr><td>Lower or Higher grass: colour 4, presence mask 4</td><td class="n">8 each</td></tr>
+    <tr><td>All 4 layers</td><td class="n">64</td></tr>
+    <tr><td>Position hash: start offset per cell (Ground + Crowd)</td><td class="n">2 × 4</td></tr>
+   </tbody></table></div>
+  <div class="scroll"><table>
+   <thead><tr><th>v0.0.0 world</th><th class="n">Value</th></tr></thead>
+   <tbody>
+    <tr><td>Cells</td><td class="n">40,960</td></tr>
+    <tr><td>Maps, 4 layers</td><td class="n">2.5 MB</td></tr>
+    <tr><td>Position hash, 2 layers, 2,000 entities</td><td class="n">0.32 MB</td></tr>
+    <tr><td>Tiles of 16×16 texels</td><td class="n">160</td></tr>
+   </tbody></table></div>
+ </div>
+ <p><b>Position hash as a sorted list.</b> One <code>u32</code> start offset per cell, plus one array of entity indices sorted by cell, built by a counting sort per tile. There is no per-cell cap, so nothing is dropped when a school packs into one cell, and memory is cells × 4 B + entities × 4 B. The hash is rebuilt every tick, so a 32-bit index is enough and the entity generation isn't needed.</p>
+ <h3>Later (v0.x): LOD areas around the camera</h3>
+ <p>Your sizing for the LOD version: a 1024×1024-texel world (4096×4096 px, 102.4 m), with areas centred on the camera. The figures below are for a 393×852 phone viewport. Hash memory is per layer with the sorted list; add 4 B per entity.</p>
+ <div class="scroll"><table>
+  <thead><tr><th>LOD</th><th>Area</th><th class="n">Cell size (texels)</th><th class="n">Cells</th><th class="n">Maps, 4 layers</th><th class="n">Hash offsets</th></tr></thead>
+  <tbody>
+   <tr><td>1</td><td>1.25 × viewport</td><td class="n">1</td><td class="n">123 × 266</td><td class="n">2.0 MB</td><td class="n">0.12 MB</td></tr>
+   <tr><td>2</td><td>2 × viewport</td><td class="n">2</td><td class="n">98 × 213</td><td class="n">1.3 MB</td><td class="n">0.08 MB</td></tr>
+   <tr><td>3</td><td>2.5 × viewport</td><td class="n">4</td><td class="n">61 × 133</td><td class="n">0.5 MB</td><td class="n">0.03 MB</td></tr>
+   <tr><td>4</td><td>Whole world</td><td class="n">8</td><td class="n">128 × 128</td><td class="n">1.0 MB</td><td class="n">0.06 MB</td></tr>
+   <tr><td><b>Total</b></td><td></td><td></td><td class="n">78,089</td><td class="n">4.8 MB</td><td class="n">0.30 MB</td></tr>
+  </tbody></table></div>
+ <ul>
+  <li><b>Sizes in texels, not pixels.</b> An area is viewport-in-texels × its multiplier, so zooming out doesn't shrink it in world terms. Round it up to whole 16-texel tiles and clamp it to the world.</li>
+  <li><b>Round up, never down.</b> 393 / 4 = 98.25 needs 99 cells, or the edge texels have no cell.</li>
+  <li><b>Desktop viewports cost more.</b> 1920×1080 gives about 392k cells: about 25 MB of maps, still fine in a browser. LOD 3 there, at 2.5 × 1920 = 4800 px, is wider than the 4096 px world and has to be clamped.</li>
+  <li><b>For comparison</b>, the 1024×1024 world at full resolution with no LOD would need 64 MB of maps and about 1M cells refilled per map each tick.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="roster"><div class="wrap">
+ <h2>Roster: a small food web that makes every action necessary</h2>
+ <p><span class="tag ask">proposal</span> The names and numbers are starting values that live in scenario JSON. Size is in texels and speed is the maximum in m/s.</p>
+ <h3>Living creatures (5)</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Species</th><th>Layer</th><th>Size</th><th>Speed</th><th>Eats</th><th>Fears</th><th>Social</th></tr></thead>
+  <tbody>
+   <tr><td><span class="sw" style="background:#cfe3ea"></span>Minnow</td><td>Higher</td><td class="n">1</td><td class="n">0.6</td><td>Algae</td><td>Pike</td><td>Schools</td></tr>
+   <tr><td><span class="sw" style="background:#e7a235"></span>Carp</td><td>Higher</td><td class="n">3</td><td class="n">0.4</td><td>Algae, weed tips</td><td>None</td><td>Loose groups</td></tr>
+   <tr><td><span class="sw" style="background:#9fbf5a"></span>Pike</td><td>Higher</td><td class="n">4</td><td class="n">0.9</td><td>Minnow (attack), corpse</td><td>None</td><td>Solitary</td></tr>
+   <tr><td><span class="sw" style="background:#c98d5c"></span>Snail</td><td>Lower</td><td class="n">1</td><td class="n">0.05</td><td>Algae, corpse, poop</td><td>Crayfish</td><td>None</td></tr>
+   <tr><td><span class="sw" style="background:#c8402a"></span>Crayfish</td><td>Lower</td><td class="n">2</td><td class="n">0.3</td><td>Snail (attack), corpse, poop</td><td>Pike</td><td>Solitary</td></tr>
+  </tbody></table></div>
+ <div class="two">
+  <div><h3>Dynamic objects (5)</h3><div class="scroll"><table>
+   <thead><tr><th>Object</th><th>Layer</th><th>Role</th></tr></thead><tbody>
+   <tr><td><span class="sw" style="background:#8a8f8c"></span>Pebble</td><td>Lower</td><td>Heavy, pushed by crayfish, blocks paths</td></tr>
+   <tr><td><span class="sw" style="background:#7a5a3a"></span>Twig</td><td>Higher</td><td>Light, drifts, temporary cover</td></tr>
+   <tr><td><span class="sw" style="background:#5f9e3f"></span>Lily leaf</td><td>Higher</td><td>Drifts, shade (+comfort)</td></tr>
+   <tr><td><span class="sw" style="background:#b7b29a"></span>Corpse</td><td>Lower</td><td>Spawned on death, food, decays</td></tr>
+   <tr><td><span class="sw" style="background:#9b7f55"></span>Poop</td><td>Lower (Ground)</td><td>Dropped by Toilet; prefab data from DNA; negative comfort; food for snail and crayfish; decays</td></tr>
+  </tbody></table></div></div>
+  <div><h3>Static objects (3) and grass (2)</h3><div class="scroll"><table>
+   <thead><tr><th>Object</th><th>Layer</th><th>Role</th></tr></thead><tbody>
+   <tr><td><span class="sw" style="background:#4a4f52"></span>Bank</td><td>Both</td><td>Pond border, infinite density</td></tr>
+   <tr><td><span class="sw" style="background:#5b6064"></span>Rock</td><td>Both</td><td>Obstacle, shelter behind it</td></tr>
+   <tr><td><span class="sw" style="background:#5a4632"></span>Sunken log</td><td>Lower</td><td>High comfort, safe rest spot</td></tr>
+   <tr><td><span class="sw" style="background:#6d7a2e"></span>Algae</td><td>Lower grass</td><td>Food, regrows</td></tr>
+   <tr><td><span class="sw" style="background:#3f9a4c"></span>Weed</td><td>Higher grass</td><td>Hides fish beneath, comfort</td></tr>
+  </tbody></table></div></div>
+ </div>
+ <h3>DNA in v0: data-only chain components</h3>
+ <p>Every creature is built from its DNA, even before reproduction exists. A DNA is its own entity, a child of the creature, carrying <b>data-only chain components</b> that mirror the creature's components, for example <code>DnaBioChain</code>, <code>DnaStatsChain</code>, <code>DnaVisionChain</code>, <code>DnaAdvertisersChain</code> and <code>DnaPoopPrefabChain</code>. They are read only when building a creature or passing DNA on. Creature components can change freely without touching DNA.</p>
+ <ul>
+  <li><b>Creature builder</b>: <code>build(dna)</code> spawns the creature and sets its components from the chains. Poop is spawned from the prefab data in <code>DnaPoopPrefabChain</code>.</li>
+  <li><b>DNA builder</b>: <code>build(mother, father)</code>, interpolation plus anomaly, comes with reproduction in v0.1.</li>
+  <li>In v0 each species' starting DNA is loaded from scenario data.</li>
+ </ul>
+</div></section>
+
+<section class="band" id="stats"><div class="wrap">
+ <h2>Stats: seven values from 0 to 100, each with a need curve and a distance falloff</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Stat</th><th>Falls when</th><th>Restored by</th><th>At low values</th></tr></thead>
+  <tbody>
+   <tr><td><b>Satiety</b></td><td>Time; faster when swimming fast</td><td>Eat</td><td>Below a threshold: chance of death, higher the lower Satiety is (Nutrition system)</td></tr>
+   <tr><td><b>Energy</b></td><td>Movement, scaled by speed</td><td>Rest; faster where Comfort is high</td><td>Below a minimum: chance to fall asleep on the spot (Energy system)</td></tr>
+   <tr><td><b>Safety</b></td><td>Set from danger colours in view (Safety system)</td><td>Danger out of view or far away; cover under weed</td><td>Drives Flee</td></tr>
+   <tr><td><b>Health</b></td><td>Bites, starvation</td><td>Slow regen while Satiety and Energy above 50</td><td>0: dies and leaves a Corpse (Health system)</td></tr>
+   <tr><td><b>Comfort</b></td><td>Set to the average of the comfort map around the creature (Comfort system)</td><td>Moving to positive cells (log, weed, leaf shade)</td><td>Slower Energy recovery</td></tr>
+   <tr><td><b>Social</b></td><td>Time spent away from its own species</td><td>Its own species' colour nearby</td><td>Drives Socialize (minnow, carp). Males slowly lose Health (Communication system)</td></tr>
+   <tr><td><b>Toilet</b></td><td>Rises (fills) over time and with each bite eaten</td><td>Toilet action drops Poop</td><td>High with Safety high: Toilet action. At 100: forced drop on the spot</td></tr>
+  </tbody></table></div>
+ <p>Need attenuation turns a stat value into urgency with a curve, so 90→80 barely matters but 20→10 matters a lot. Distance attenuation is one float per stat: the distance at which the distance weight reaches 0. On the nearest texel the weight is 1. Every stat system runs on the behaviour tick, most of them every n ticks (spread over entities), with rates per sim second.</p>
+
+ <h3>Stat systems</h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>System</th><th>What it does</th><th>Runs</th></tr></thead>
+  <tbody>
+   <tr><td><b>Safety</b></td><td><code>SafetyComponent</code> holds a buffer of DangerFlags, each with a colour range, a value, a distance attenuation (the distance at which the weight reaches 0) and a danger factor. The system reads the creature's vision result for those colours and sets Safety from them: the nearer and more dangerous, the lower Safety.</td><td>Every n ticks, after Vision</td></tr>
+   <tr><td><b>Nutrition</b></td><td>When Satiety is below a threshold, rolls a chance of death that grows as Satiety falls.</td><td>Every n ticks</td></tr>
+   <tr><td><b>Energy</b></td><td>When Energy is below the minimum, rolls a chance to fall asleep on the spot. This cancels the current chain and starts Rest without moving.</td><td>Every n ticks</td></tr>
+   <tr><td><b>Communication</b></td><td>The most complex system, to be detailed. v0 part: when Social is low, a male slowly loses Health.</td><td>Every n ticks</td></tr>
+   <tr><td><b>Health</b></td><td>At Health 0 the creature dies. Death spawns a Corpse object and then despawns the creature (and its DNA child).</td><td>Every behaviour tick</td></tr>
+   <tr><td><b>Comfort</b></td><td>Reads a small square of the comfort map around the creature, averages it and sets the creature's Comfort to that value.</td><td>Every n ticks</td></tr>
+   <tr><td><b>Toilet</b></td><td>Fills Toilet over time and per bite. At 100, forces a Poop drop on the spot.</td><td>Every n ticks</td></tr>
+   <tr><td><b>Aging</b> (v0.1)</td><td>Ticks age and changes the dynamic bio characteristics (speeds, recovery and nutrition factors) using the static ones from DNA. Old age never kills directly, but worse settings drain stats faster, so an old creature may die of hunger or exhaustion.</td><td>Every n ticks</td></tr>
+  </tbody></table></div>
+ <p>Chance rolls use a fast random number generator. Runs aren't reproducible; what is guaranteed is the rate per sim second. Every creature has a <code>Sex</code> component (male or female) from v0, set from its DNA when it is built.</p>
+</div></section>
+
+<section class="band" id="needs"><div class="wrap">
+ <h2>Needs: the best-scoring advertiser in view wins, otherwise idle</h2>
+ <p>Every living creature has a list of advertisers. Each advertiser is a colour range plus a vision layer, mapped to an action, the stats it affects and a distance attenuation. When a creature re-decides, its vision scan returns the matching texels for each advertiser.</p>
+<pre>for each advertiser a in view:
+  colorW = matchedTexels(a) / scannedTexels           // how much of it there is
+  statW  = Σ over a.stats  needCurve_s( a.delta_s , stat_s )
+  distW  = max(0, 1 − nearestDist(a) / a.distAtten)
+  W(a)   = colorW × statW × distW                     // multiplied: any part near 0 drops the score
+best = argmax W(a); if best.W &lt; IdleThreshold → Wander</pre>
+ <div class="dec"><p><b>Decision: the three weights are multiplied, not added.</b> Something only scores well when it is visible, needed and reachable all at once. A large far-away patch can no longer beat a small nearby one that the creature badly needs, and anything outside its distance attenuation scores 0.</p></div>
+ <p>Re-deciding is time-sliced: each creature re-scores about every 0.5 s, staggered by entity index. A Safety drop past a threshold forces an immediate re-score, so Flee can interrupt the current chain.</p>
+</div></section>
+
+<section class="band" id="actions"><div class="wrap">
+ <h2>Actions: one signature, chained from small sub-actions</h2>
+ <p><code>Output = Action(Input)</code>. Every action and sub-action is a pure function with the same shape, so each can be unit-tested with a hand-built Input.</p>
+ <div class="two">
+  <div class="panel"><h3>Input</h3><ul><li>Action data: actor, action id, target colour range, target position, target layer</li><li>Cancel token</li><li>Actor position</li><li>Actor stats</li><li>Time data (time in action)</li><li>Bio characteristics</li></ul></div>
+  <div class="panel"><h3>Output</h3><ul><li>State: running, success, fail, canceled</li><li>Move target and move speed</li><li>Stat change</li><li>Interaction signal (Bite)</li></ul></div>
+ </div>
+ <h3>The seven v0 actions <span class="tag ask">proposal</span></h3>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Action</th><th>Advertised by</th><th>Chain</th></tr></thead>
+  <tbody>
+   <tr><td><b>Wander</b> (idle)</td><td>No winner</td><td><div class="chain"><span>PickNearbyPoint</span><em>→</em><span>MoveTo walk</span></div></td></tr>
+   <tr><td><b>Eat</b></td><td>Food classes</td><td><div class="chain"><span>PathTo</span><em>→</em><span>MoveTo</span><em>→</em><span>Bite ×n</span><em>until full or gone</em></div></td></tr>
+   <tr><td><b>Attack</b></td><td>Prey classes</td><td><div class="chain"><span>Chase run</span><em>→</em><span>Bite power</span><em>→ on kill, push</em><span>Eat corpse</span></div></td></tr>
+   <tr><td><b>Flee</b></td><td>Danger classes</td><td><div class="chain"><span>PickAwayOrCover</span><em>→</em><span>MoveTo run</span><em>re-scored each step</em></div></td></tr>
+   <tr><td><b>Rest</b></td><td>Comfort map, log, weed</td><td><div class="chain"><span>PathTo comfy cell</span><em>→</em><span>Sleep</span><em>until Energy ≥ 90 or canceled</em></div></td></tr>
+   <tr><td><b>Socialize</b></td><td>Own species class</td><td><div class="chain"><span>MoveTo group centre</span><em>→</em><span>Hold</span><em>until Social ≥ 90</em></div></td></tr>
+   <tr><td><b>Toilet</b></td><td>No colour: own Toilet stat high and Safety high (or Toilet at 100)</td><td><div class="chain"><span>Stop</span><em>→</em><span>Drop Poop on Ground under self</span><em>Toilet → 0</em></div></td></tr>
+  </tbody></table></div>
+ <p>Attack → Eat shows chaining clearly. A pike bites a minnow. The Bite resolves on the next behaviour tick, the minnow's Health reaches 0 and a Corpse spawns. The Attack chain then pushes Eat on the corpse without a new needs decision.</p>
+ <h3>Action system order, each behaviour tick</h3>
+ <div class="steps">
+  <div>Get the needs result</div><div>Add it to the chain (replace or push)</div><div>Collect Input for the current action</div><div>Run the action</div>
+  <div>Apply stat changes to the actor</div><div>Write move data</div><div>Emit interactions</div><div>Update the chain from the result</div>
+ </div>
+ <p><b>Interactions are signals only.</b> An action never writes to another entity. Bite carries a target cell, a power, a colour range and a layer. The Interaction system resolves it by reading Cell→Entity for that cell. It skips the actor, finds entities whose colour class matches, lowers their Health and Satiety value, and raises the actor's Satiety. Inseminate comes in v0.1.</p>
+</div></section>
+
+<section class="band" id="physics"><div class="wrap">
+ <h2>Physics and paths both read the same density maps</h2>
+ <div class="two">
+  <div><h3>Physics (own crate, can split into its own repo)</h3><ul>
+   <li>Each fixed step, every RigidBody adds its density to its layer's map. Densities add up.</li>
+   <li>The push-out field is the negative gradient of density. It is added to position together with the inertia shift. There are no collisions and no impulses.</li>
+   <li>DynamicPhysicsObject holds Inertia and Velocity, and Friction reduces both.</li>
+   <li>MoveSystem accelerates a body toward its move target at the move speed from the action Output.</li>
+   <li>Static objects write density once and are flagged so they never move.</li></ul></div>
+  <div><h3>Pathfinding</h3><ul>
+   <li>A* on a coarse grid (4×4 texels per node). The cost is 1 plus density, and cells at or above the block threshold are walls.</li>
+   <li>It returns a short list of path nodes, or a single node when the line is clear.</li>
+   <li>Routes are cached per creature and recomputed when blocked or after the target moves more than 1 m.</li>
+   <li>Each behaviour tick has a path budget (for example 50 requests). Callers queue and keep moving straight in the meantime.</li></ul></div>
+ </div>
+</div></section>
+
+<section class="band" id="vision"><div class="wrap">
+ <h2>Vision reads colour maps, and grass sits on top</h2>
+ <p>A creature scans the Lower layer, the Higher layer or both, within its vision range. When it reads a texel, grass overlays what is beneath it: Lower grass covers Ground and Higher grass covers Crowd. A minnow under weed reads as weed, which makes hiding a behaviour that emerges on its own. In v0 the <b>NearSightedVisionComponent</b> scans a square of radius <i>r</i> on the single full-resolution map and records, for each advertiser, the texel count and the nearest hit. Far-sighted vision (with near and far ranges, scanning low LOD first and then focusing) arrives with LOD in a later version. Vision is the heaviest system, so it runs time-sliced together with needs scoring.</p>
+</div></section>
+
+<section class="band" id="order"><div class="wrap">
+ <h2>Time and execution order: every system counts simulated time, never frames</h2>
+ <p class="lead">Time speed (0.5, 1, 2, 3, 4) is in v0.0.0. Changing speed only changes how many simulation ticks run per real second. Each tick is always the same size, so rates, chances and behaviour come out statistically the same at any speed. The simulation is not deterministic: two runs, at the same or different speeds, never need to match exactly.</p>
+ <div class="two">
+  <div class="panel"><h3>Clocks</h3><ul>
+   <li><b>Sim clock</b>: Bevy <code>Time&lt;Virtual&gt;</code> with <code>relative_speed</code> = the chosen speed. Pause sets it to 0, and step runs one tick.</li>
+   <li><b>Physics tick</b>: <code>FixedUpdate</code> at 30 Hz of sim time, dt = 1/30 s, constant.</li>
+   <li><b>Variable group</b>: holds the render work, which runs every real frame, and a nested <b>Behaviour group</b>. Each behaviour (vision, needs, actions, each stat system) runs on its own interval, but that interval is counted in sim ticks of the shared clock, never in frames. Behaviours don't depend on each other's timing. What matters is that each one advances in fixed sim-time steps: then frame rate and speed can't change the outcome, and the order against physics ticks is the same on every device.</li>
+   <li><b>Render</b>: <code>Update</code>, every real frame. It uploads textures and interpolates positions between the last two ticks, so x0.5 still looks smooth.</li></ul></div>
+  <div class="panel"><h3>Ticks per real frame at 60 fps</h3><div class="scroll"><table>
+   <thead><tr><th>Speed</th><th class="n">Physics ticks / frame</th><th class="n">Sim cost vs x1</th></tr></thead>
+   <tbody>
+    <tr><td>x0.5</td><td class="n">0.25</td><td class="n">0.5×</td></tr>
+    <tr><td>x1</td><td class="n">0.5</td><td class="n">1×</td></tr>
+    <tr><td>x2</td><td class="n">1</td><td class="n">2×</td></tr>
+    <tr><td>x3</td><td class="n">1.5</td><td class="n">3×</td></tr>
+    <tr><td>x4</td><td class="n">2</td><td class="n">4×</td></tr>
+   </tbody></table></div>
+   <p>A cap of 8 ticks per frame stops a slow device from spiralling. If the cap is hit, the sim runs slower than asked, and the UI shows the speed actually achieved. From v1.0, faster speeds also switch to coarser LOD textures.</p></div>
+ </div>
+ <h3>Time rules every crate follows</h3>
+ <ul>
+  <li><b>Only sim time.</b> Systems read a <code>SimTime</code> resource (tick number, fixed dt, sim seconds). They never read real time or frame delta.</li>
+  <li><b>Rates per sim second.</b> Stat decay per second, speeds in m/s, action durations in seconds. Each tick applies <code>rate × dt</code>.</li>
+  <li><b>Chances per sim second.</b> A chance P per second becomes <code>1 − (1 − P)^dt</code> per roll, so death and sleep chances don't depend on the speed or on how often the system runs.</li>
+  <li><b>Intervals in ticks.</b> “Every n” means every n sim ticks, never n frames. A system running every n ticks uses <code>dt × n</code>.</li>
+  <li><b>No speed checks in logic.</b> No crate looks at the speed setting. Only the clock and, from v1.0, the LOD choice do.</li>
+  <li><b>Test at every speed.</b> A scenario runs at x0.5 and at x4 and checks that its outcomes (death rates, distances, populations) match within a tolerance.</li>
+ </ul>
+ <div class="two">
+  <div class="panel"><h3>Physics tick, every tick</h3><ul>
+   <li>PositionHashSystem: Cell→Entity</li><li>DensityFillSystem</li><li>PushOutSystem</li><li>MoveSystem: move target to velocity</li><li>DynamicsSystem: inertia, friction, integration</li></ul></div>
+  <div class="panel"><h3>Behaviour group (inside Variable), intervals in sim ticks</h3><ul>
+   <li>ColorMapFillSystem</li><li>ComfortMapSystem (every n ticks)</li><li>VisionSystem + NeedsSystem (sliced)</li><li>Action systems in the 8 chained ActionStep sets</li><li>InteractionResolveSystem</li><li>StatDecaySystem, then SafetySystem, ComfortSystem, NutritionSystem, EnergySystem, CommunicationSystem, ToiletSystem (each every n ticks)</li><li>HealthSystem: death spawns a Corpse, then despawns via Commands</li></ul></div>
+ </div>
+</div></section>
+
+<section class="band" id="testing"><div class="wrap">
+ <h2>Testing: every crate proves itself headless before the app sees it</h2>
+ <div class="dec"><p><b>Rule: a crate is finished only when it has</b> (1) a headless version passing <code>cargo test</code>, (2) a lightweight web testbed page that runs its scenarios, shows its maps and streams its logs, and (3) every test on the approved list, passing natively and in the browser. Tests are added or removed only with your approval. Testbed details and the proposed test list are on the <a href="https://claude.ai/artifact/H6Cm8qBgmHWAP7R7SMM6gU#done">crates page</a>.</p></div>
+ <div class="two">
+  <div><h3>Per crate</h3><ul>
+   <li><b>Unit</b> (<code>cargo test</code>): pure functions with hand-built inputs, for example Bite on an empty cell returns fail.</li>
+   <li><b>Scenario</b>: a headless <code>World</code> with the crate's Plugin, a start state from a file, then N ticks, with assertions on output metrics. For example, 20 bodies dropped in one cell spread out within 2 s.</li>
+   <li><b>Bench</b> (criterion): ms per tick at 1k, 10k and 100k entities, tracked per commit.</li></ul></div>
+  <div><h3>v0.0.0 is done when</h3><ul>
+   <li>A 10-minute headless run of the default pond ends with no NaNs and no leaked entities.</li>
+   <li>Minnows flee when a pike enters their range. Some survive by hiding under weed.</li>
+   <li>A pike kill creates a corpse, and snails and crayfish later eat it.</li>
+   <li>Tired creatures path around rocks to the log and rest there.</li>
+   <li>The WASM build runs in the browser at 60 fps with 2,000 entities on a single thread, with pan, zoom, pause and step.</li>
+   <li>No locks or atomics anywhere in the simulation crates.</li></ul></div>
+ </div>
+</div></section>
+
+<section class="band" id="roadmap"><div class="wrap">
+ <h2>Roadmap</h2>
+ <div class="road">
+  <div class="now"><b>v0.0.0</b><span>This document. Headless Rust crates, Bevy browser build, 5 species, time speeds 0.5–4, single thread.</span></div>
+  <div><b>v0.1</b><span>Reproduction (Inseminate, WorldDNA, DNA map, DNA mixing with anomaly, pregnancy, labor), ageing bio characteristics. Browser.</span></div>
+  <div><b>v0.x</b><span>Steps toward v1.0, one at a time: LOD textures and far-sighted vision; the simulation moves into a Web Worker with lock-free threads and scales toward millions of entities; mini-game layer; phone browser. Browser only.</span></div>
+  <div><b>v1.0</b><span>Browser release: the full pond with LOD, threads, the mini-game, and LOD chosen by time speed (faster speeds use coarser textures).</span></div>
+  <div><b>Later</b><span>Unscheduled: desktop and mobile builds and a full 3D world, all possible on the same Bevy engine and simulation crates.</span></div>
+ </div>
+</div></section>
+
+<section class="band" id="zoo"><div class="wrap">
+ <h2>From LittleZOO: candidates waiting for your approval</h2>
+ <p>None of these are in the plan yet. Each is something I could reuse from the old project.</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Item</th><th>What it is</th><th>Status</th></tr></thead>
+  <tbody>
+   <tr><td>Hermite attenuation curves</td><td>Need curves as Hermite splines with Linear and Square presets</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>Weight formula</td><td><code>Atten((stat + adv·distAtten)/100) − Atten(stat/100)</code>, summed over stats</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>Add / Cancel thresholds</td><td>Minimum weight to add an action; margin to cancel the current one</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>Sub-action fail codes</td><td>Typed reasons for fail so a chain can react</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>Walk / crawl speeds</td><td>0.5 and 0.25 of max speed</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>ConditionFlags</td><td>Bit flags (sleeping, fleeing…) used to gate actions</td><td><span class="tag ask">ask</span></td></tr>
+   <tr><td>Naming rules</td><td>Component, System and Job suffixes; PascalCase members</td><td><span class="tag ask">ask</span></td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band" id="open"><div class="wrap">
+ <h2>Open questions</h2>
+ <ul>
+  <li><b>Action chaining.</b> System per action with tags, generic functions, or an enum of sub-actions (recommended)? See the <a href="https://claude.ai/artifact/H6Cm8qBgmHWAP7R7SMM6gU#chaining">crates page</a>.</li>
+ </ul>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Little Needs 2D game design document, v0.0.0 draft. Source: “Little Needs” description. Roster numbers are starting values. The pond at the top is a simplified illustration, not the engine.</div></footer>
+
+<script>
+{
+const cv=document.getElementById('pond'),ctx=cv.getContext('2d');
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let gw=0,gh=0,img=null,ground=null,algae=null,weed=null,rock=null,fish=[],seed=7;
+const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const hex=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+const C={min:hex('#cfe3ea'),carp:hex('#e7a235'),pike:hex('#9fbf5a'),snail:hex('#c98d5c'),cray:hex('#c8402a'),alg:hex('#6d7a2e'),weed:hex('#3f9a4c'),rock:hex('#5b6064')};
+const blobs=(arr,n,rmin,rmax)=>{for(let k=0;k<n;k++){const cx=rnd()*gw,cy=rnd()*gh,r=rmin+rnd()*(rmax-rmin);for(let y=Math.max(0,cy-r|0);y<Math.min(gh,cy+r+1);y++)for(let x=Math.max(0,cx-r|0);x<Math.min(gw,cx+r+1);x++){const d=Math.hypot(x-cx,y-cy)/r;if(d<1&&rnd()>d*0.7)arr[y*gw+x]=1}}};
+const spawn=(kind,n,size,speed,layer)=>{for(let i=0;i<n;i++)fish.push({kind,size,speed,layer,x:rnd()*gw,y:rnd()*gh,vx:0,vy:0,tx:rnd()*gw,ty:rnd()*gh})};
+function build(){
+ const W=cv.clientWidth,H=cv.clientHeight;gw=Math.max(40,Math.floor(W/4));gh=Math.max(30,Math.floor(H/4));
+ cv.width=gw;cv.height=gh;img=ctx.createImageData(gw,gh);seed=7;
+ ground=new Float32Array(gw*gh);algae=new Uint8Array(gw*gh);weed=new Uint8Array(gw*gh);rock=new Uint8Array(gw*gh);
+ for(let i=0;i<gw*gh;i++)ground[i]=rnd();
+ const a=gw*gh/4000;blobs(algae,Math.ceil(10*a),4,10);blobs(weed,Math.ceil(7*a),5,12);blobs(rock,Math.ceil(3*a),2,4);
+ fish=[];spawn('min',Math.ceil(60*a),1,.55,1);spawn('carp',Math.ceil(5*a),3,.3,1);spawn('pike',Math.max(1,Math.round(1.5*a)),4,.75,1);spawn('snail',Math.ceil(12*a),1,.04,0);spawn('cray',Math.ceil(3*a),2,.22,0);
+}
+function step(){
+ const pikes=fish.filter(f=>f.kind==='pike'),mins=fish.filter(f=>f.kind==='min');
+ let mx=0,my=0;for(const m of mins){mx+=m.x;my+=m.y}mx/=mins.length||1;my/=mins.length||1;
+ for(const f of fish){
+  let ax=f.tx-f.x,ay=f.ty-f.y,sp=f.speed;
+  if(Math.hypot(ax,ay)<2||rnd()<.004){f.tx=rnd()*gw;f.ty=rnd()*gh}
+  if(f.kind==='min'){
+   ax+=(mx-f.x)*.15;ay+=(my-f.y)*.15;
+   for(const p of pikes){const dx=f.x-p.x,dy=f.y-p.y,d=Math.hypot(dx,dy);if(d<14){const hid=weed[(f.y|0)*gw+(f.x|0)];if(!hid||d<5){ax+=dx/d*40;ay+=dy/d*40;sp=.9}}}
+  } else if(f.kind==='pike'){
+   let best=null,bd=40;for(const m of mins){if(weed[(m.y|0)*gw+(m.x|0)])continue;const d=Math.hypot(m.x-f.x,m.y-f.y);if(d<bd){bd=d;best=m}}
+   if(best){ax=best.x-f.x;ay=best.y-f.y;sp=.85;if(bd<1.8){best.x=rnd()*gw;best.y=rnd()*gh}}
+  }
+  const l=Math.hypot(ax,ay)||1;f.vx=f.vx*.9+ax/l*sp*.1;f.vy=f.vy*.9+ay/l*sp*.1;
+  let nx=f.x+f.vx,ny=f.y+f.vy;
+  if(nx<0||nx>=gw||rock[(f.y|0)*gw+(nx|0)]){f.vx=-f.vx;nx=f.x;f.tx=rnd()*gw}
+  if(ny<0||ny>=gh||rock[(ny|0)*gw+(f.x|0)]){f.vy=-f.vy;ny=f.y;f.ty=rnd()*gh}
+  f.x=Math.min(gw-.01,Math.max(0,nx));f.y=Math.min(gh-.01,Math.max(0,ny));
+ }
+}
+function put(x,y,c,a){if(x<0||y<0||x>=gw||y>=gh)return;const o=(y*gw+x)*4,d=img.data;d[o]=d[o]*(1-a)+c[0]*a;d[o+1]=d[o+1]*(1-a)+c[1]*a;d[o+2]=d[o+2]*(1-a)+c[2]*a;d[o+3]=255}
+function draw(){
+ const d=img.data;
+ for(let i=0;i<gw*gh;i++){const g=ground[i];d[i*4]=34+g*14;d[i*4+1]=72+g*16;d[i*4+2]=68+g*14;d[i*4+3]=255;if(rock[i]){d[i*4]=C.rock[0];d[i*4+1]=C.rock[1];d[i*4+2]=C.rock[2]}}
+ const body=(f)=>{const s=f.size,x0=Math.round(f.x-s/2),y0=Math.round(f.y-s/2);for(let y=0;y<s;y++)for(let x=0;x<s;x++)put(x0+x,y0+y,C[f.kind],1)};
+ for(const f of fish)if(f.layer===0)body(f);
+ for(let i=0;i<gw*gh;i++)if(algae[i])put(i%gw,i/gw|0,C.alg,.75);
+ for(const f of fish)if(f.layer===1)body(f);
+ for(let i=0;i<gw*gh;i++)if(weed[i])put(i%gw,i/gw|0,C.weed,.88);
+ ctx.putImageData(img,0,0);
+}
+let raf=0;
+function loop(){step();draw();raf=requestAnimationFrame(loop)}
+function start(){cancelAnimationFrame(raf);build();if(still){for(let i=0;i<120;i++)step();draw()}else loop()}
+let rt=0;const pondObs=new ResizeObserver(()=>{clearTimeout(rt);rt=setTimeout(start,120)});pondObs.observe(cv);
+}
+</script>
+</body>
+</html>

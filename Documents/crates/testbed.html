@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>testbed crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved to build, 2026-12-10</span>
+<h1>testbed: one localhost page with a tab per crate</h1>
+<p class="lead">A dev-only crate that builds to WASM and is served by <code>trunk serve</code> at <code>http://127.0.0.1:8080</code>. It runs core and maps headless in the browser and draws them with plain Canvas2D. Every build runs <code>cargo test</code> first; if a test fails, the build fails.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> one page with tabs <b>Core</b> and <b>Maps</b>; a build hook that runs the workspace tests and fails the build on a failure; a small log panel; a one-command start script.</li>
+<li><b>Out:</b> test results in the page; running tests inside the browser; Bevy's renderer; any UI framework. Later crates add one tab each.</li>
+<li><b>Changes to the crates plan:</b> one shared page instead of <code>web/</code> per crate, and no <code>Scenario</code> type: tests stay plain <code>cargo test</code> functions.</li>
+</ul>
+
+<h2>2. How it fits together</h2>
+<pre>scripts/serve.ps1 ─► trunk serve (crates/testbed)
+                      ├─ pre_build hook: cargo test ─► any failure stops the build
+                      ├─ cargo build --target wasm32 ─► testbed.wasm + JS glue (wasm-bindgen)
+                      └─ index.html: plain JS + DOM ─► calls the exported Rust functions ─► Canvas2D</pre>
+<p>Rust owns the simulation and turns state into pixel buffers and small JSON strings. Plain JS in <code>index.html</code> owns the DOM: buttons, sliders, panels. This keeps Rust free of <code>web-sys</code> DOM code and the page free of build tooling. Trunk exposes the exported Rust functions as <code>window.wasmBindings</code> and fires <code>TrunkApplicationStarted</code> when they are ready.</p>
+
+<h2>3. Files</h2>
+<pre>crates/testbed/
+  Cargo.toml        bin crate; deps: ln_core, maps (testkit), bevy_ecs, bevy_app, bevy_time,
+                    bevy_platform (feature "web", so Instant works in the browser), wasm-bindgen,
+                    serde, serde_json, console_error_panic_hook
+  Trunk.toml        watch ../core/src ../maps/src src index.html; pre_build hook (section 6)
+  index.html        layout, CSS, all JS (tabs, controls, drawing, polling)
+  src/main.rs       wasm-bindgen exports, the two hosts, panic hook
+  src/core_host.rs  Core tab: its App, HostChance system, panel JSON
+  src/maps_host.rs  Maps tab: its App, drift, views, inspector
+  src/log.rs        ring buffer of 500 lines, read by the page
+scripts/serve.ps1   adds cargo to PATH, then runs trunk serve --open</pre>
+<p><code>testbed</code> is a workspace member but only means something on WASM: the hook runs <code>cargo test --workspace --exclude testbed</code>, and on native targets <code>main.rs</code> is an empty <code>fn main() {}</code>.</p>
+
+<h2>4. Rust exports (wasm-bindgen)</h2>
+<p>One global <code>Host</code> holds both apps in a <code>thread_local! RefCell</code>. Only the active tab's app is updated. All JSON is built with <code>serde_json</code>.</p>
+<pre>#[wasm_bindgen] pub fn start();                                  // panic hook, build both apps
+#[wasm_bindgen] pub fn set_tab(tab: &amp;str);                      // "core" | "maps"
+#[wasm_bindgen] pub fn frame(lag_ms: f64);                       // app.update() on the active tab, then busy-wait lag_ms
+#[wasm_bindgen] pub fn set_speed(x: f64);                        // 0.5..4 -> SimSpeed
+#[wasm_bindgen] pub fn set_paused(p: bool);
+#[wasm_bindgen] pub fn step();                                   // SimControl::step()
+#[wasm_bindgen] pub fn respawn(n: u32, seed: u64);               // despawn all, spawn N random entities
+#[wasm_bindgen] pub fn status() -&gt; String;                       // JSON: tick, sim_s, ticks_this_frame, achieved, cap_hit, entities, ms per fill
+#[wasm_bindgen] pub fn log_since(seq: u32) -&gt; String;            // JSON array of {seq, level, msg}
+
+// Core tab
+#[wasm_bindgen] pub fn core_panels() -&gt; String;                  // buckets, chance bins, rng strip column, curves
+#[wasm_bindgen] pub fn core_range(hmin: u16, hmax: u16, vmin: u8, vmax: u8, hue: bool, grey: bool) -&gt; String;
+#[wasm_bindgen] pub fn core_chance_every(n: u32);
+#[wasm_bindgen] pub fn core_curve(text: &amp;str) -&gt; String;          // samples or the CurveError
+
+// Maps tab
+#[wasm_bindgen] pub fn maps_view(view: &amp;str, opt: u32) -&gt; Vec&lt;u8&gt;; // RGBA 256x160, for putImageData
+#[wasm_bindgen] pub fn maps_set_range(hmin: u16, hmax: u16, vmin: u8, vmax: u8, hue: bool, grey: bool);
+#[wasm_bindgen] pub fn maps_inspect(x: u32, y: u32) -&gt; String;   // JSON for the inspector</pre>
+
+<h2>5. The tabs</h2>
+<h3>Top bar (all tabs)</h3>
+<p>Tabs · N (slider 10–20,000) · seed · Randomize · speed x0.5 x1 x2 x3 x4 · Pause · Step · frame lag 0–200 ms · tick, sim seconds, achieved speed, cap-hit marker. The page calls <code>frame(lag)</code> once per <code>requestAnimationFrame</code>; Bevy's real clock (<code>TimeUpdateStrategy::Automatic</code>) does the rest. Panels redraw every frame, JSON panels at most 10 times a second.</p>
+
+<h3>Core tab</h3>
+<p>As specified in <a href="core.html">core.html</a>, section “host page”, minus the scenario list. App: <code>TimePlugin</code> + <code>CorePlugin</code>. Entities: random colour, layer, size, position and chance <code>p</code> in 0–0.5.</p>
+<table>
+<tr><th>Panel</th><th>Shows</th></tr>
+<tr><td>Clock</td><td>Ticks per frame sparkline (last 120 frames), achieved speed, dropped ticks.</td></tr>
+<tr><td>Buckets</td><td>8 × 4 swatches with entity counts. Range editor (hue min/max 0–1535, V min/max, hue on/off, grey) outlines the buckets of <code>to_mask()</code> and shows “in mask” vs “exact <code>contains()</code>”.</td></tr>
+<tr><td>Chance</td><td>Five <code>p</code> bins: mean p vs observed fraction of sim seconds with a hit; roll every 1 / 3 / 10 ticks.</td></tr>
+<tr><td>RNG strip</td><td>32 per-entity streams × last 120 ticks as grey shades.</td></tr>
+<tr><td>Curves</td><td>linear, square and a typed curve (<code>0,1 20,0.64 …</code>) plotted 0–100.</td></tr>
+</table>
+
+<h3>Maps tab</h3>
+<p>As specified in <a href="maps.html">maps.html</a>, section 10, minus the scenario list. App: <code>TimePlugin</code> + <code>CorePlugin</code> + <code>MapsPlugin</code> + <code>testkit::spawn_random</code> + <code>testkit::drift_system</code>. Canvas 256×160 drawn at ×4 with <code>image-rendering: pixelated</code>.</p>
+<table>
+<tr><th>View (<code>maps_view</code>)</th><th>Pixels</th></tr>
+<tr><td><code>composite</code> (“entities”)</td><td>every entity drawn as a square of its own colour over its footprint, layers bottom to top, once per drawn frame (the colour map holds no RGB)</td></tr>
+<tr><td><code>mix</code> (“viewer colour”, opt = layer 0–3, or 4/5 for seen Lower/Higher)</td><td>the mask turned into a picture: each bucket's centre colour, averaged when a texel has several</td></tr>
+<tr><td><code>layer</code> (opt = layer 0–3)</td><td>only that layer's entities, empty = dark</td></tr>
+<tr><td><code>seen</code> (opt = group 0/1)</td><td>the entities picture where <code>seen_mask</code> is non-empty, dimmed elsewhere</td></tr>
+<tr><td><code>range</code> (opt = layer 0–3, or 4/5 for seen Lower/Higher)</td><td>texels where <code>cell_has</code> / <code>seen_cell_has</code> with the range editor's mask is true, white on the dimmed entities picture</td></tr>
+<tr><td><code>hash</code> (opt = Ground/Crowd)</td><td>entities per centre texel, 0 black, 1 blue, 4+ yellow</td></tr>
+<tr><td><code>comfort</code> (opt = collision layer)</td><td>red −1, white 0, green +1, clamped read</td></tr>
+</table>
+<p>A <b>Tiles</b> checkbox draws tile borders tinted by phase (done in JS from the tile size). The range editor is the same widget as on the Core tab. Clicking the canvas calls <code>maps_inspect</code>: texel, tile, phase, colour per layer, mask bits as swatches, <code>cell_has</code> result per layer for the current range, entities from <code>query_rect</code>, comfort per layer. Metrics: hash / colour / comfort ms, entities, oversize colour and comfort, statics.</p>
+
+
+<h2>6. Tests run on every build, and a failure fails the build</h2>
+<pre># Trunk.toml
+[[hooks]]
+stage = "pre_build"
+command = "cargo"
+command_arguments = ["test", "--manifest-path", "../../Cargo.toml", "--workspace", "--exclude", "testbed", "--release"]</pre>
+<p>Trunk runs the hook before every build, including each rebuild under <code>trunk serve</code>. If any test fails, cargo exits non-zero, trunk stops, and the test output is in the terminal. Nothing about tests appears in the page. After the first build a run with no code change takes a few seconds; C4 (80M rolls) is the slowest.</p>
+
+<h2>7. Start it</h2>
+<pre>powershell -ExecutionPolicy Bypass -File scripts/serve.ps1     # first run compiles Bevy for WASM: a few minutes</pre>
+<p>The script prepends <code>%USERPROFILE%\.cargo\bin</code> to PATH and runs <code>trunk serve --release --open</code> in <code>crates/testbed</code>. Release, because a debug WASM build of 20,000 entities is too slow to judge timings.</p>
+
+<h2>8. Rules for the implementing agent</h2>
+<ul>
+<li>Use the public APIs of ln_core and maps only; if something is missing, add the smallest public accessor and say so.</li>
+<li>No ASCII output. No determinism work. Logs go to <code>log.rs</code> (spawns, speed changes, cap hits at most once a second, respawns).</li>
+<li>Do not change any existing test.</li>
+</ul>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>T1</td><td>Tests run natively on every build; a failure fails the build. No results in the page.</td><td>decided by you</td></tr>
+<tr><td>T2</td><td>One page, a tab per crate.</td><td>decided by you</td></tr>
+<tr><td>T3</td><td>JS owns the DOM, Rust exports a flat function API that returns pixels and JSON. No Rust UI framework.</td><td>recommended</td></tr>
+<tr><td>T4</td><td>Only the active tab's app updates; switching back resumes it.</td><td>recommended</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li><code>scripts/serve.ps1</code> opens the page at localhost with Core and Maps tabs.</li>
+<li>Core tab: all five panels live; speed, pause, step and lag behave as in core.html.</li>
+<li>Maps tab: every view in the table, tile overlay, inspector, metrics; 2,000 entities drift smoothly at x1.</li>
+<li>A failing test makes <code>trunk build</code> and <code>trunk serve</code> fail; with all 16 passing the page builds.</li>
+<li><code>cargo test --workspace --release</code> still passes natively.</li>
+</ul>
+</body>
+</html>
