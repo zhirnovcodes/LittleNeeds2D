@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -254,6 +254,53 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
       <pre class="mono" id="nd_table"></pre>
       <canvas id="nd_strip" width="900" height="40"></canvas>
       <div class="mono">Action strip: the last 30 sim s, one colour per tick, newest on the right (legend above).</div>
+    </div>
+  </div>
+</div>
+
+<!-- Actions tab -->
+<div id="page-actions" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: species colour or the running action; nutrition or bite map under the bodies</h3>
+      <div class="range">
+        Colour <select id="ac_view"><option value="species">species</option><option value="action">running action</option></select>
+        Overlay <select id="ac_overlay"><option value="0">none</option><option value="1">nutrition map</option><option value="2">bite map</option></select>
+        N <input id="ac_n" type="number" min="20" max="2000" value="150"> seed <input id="ac_seed" type="number" value="1">
+        <button id="ac_respawn">Respawn</button>
+      </div>
+      <canvas id="acc" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Alt click: set the target for a manual order. Shift click: drop food. Right click: clear the selection and release a manual order. Legend: wander grey, idle white, eat orange, attack pink, flee red, rest brown, socialize violet, toilet yellow, sleep blue. Corpses are grey and poop is brown.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">queue below (orders)</span><input id="ac_queue" type="range" min="1" max="4" step="1" value="2"><span class="mono" id="ac_queueVal">2</span></div>
+      <div class="range"><span style="min-width:200px">interrupts per sim s</span><input id="ac_interrupt" type="range" min="0" max="5" step="0.05" value="0.05"><span class="mono" id="ac_interruptVal">0.05</span></div>
+      <div class="range"><span style="min-width:200px">bite power scale</span><input id="ac_power" type="range" min="0.1" max="5" step="0.05" value="1"><span class="mono" id="ac_powerVal">1</span></div>
+      <div class="range"><span style="min-width:200px">bite interval (s)</span><input id="ac_bite" type="range" min="0.1" max="5" step="0.1" value="0.5"><span class="mono" id="ac_biteVal">0.5</span></div>
+      <div class="range"><span style="min-width:200px">food per sim s</span><input id="ac_food" type="range" min="0" max="20" step="0.5" value="2"><span class="mono" id="ac_foodVal">2</span></div>
+      <div class="range"><span style="min-width:200px">food nutrition</span><input id="ac_nutr" type="range" min="1" max="100" step="1" value="30"><span class="mono" id="ac_nutrVal">30</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="ac_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Manual order (selected creature)</h3>
+      <div class="range">
+        Action <select id="ac_action"><option value="0">wander</option><option value="1">idle</option><option value="2">eat</option><option value="3">attack</option><option value="4">flee</option><option value="5">rest</option><option value="6">socialize</option><option value="7">toilet</option><option value="8">sleep</option></select>
+        Mode <select id="ac_mode"><option value="push">push</option><option value="force">force</option><option value="cancel">cancel</option></select>
+        <button id="ac_order">Order</button>
+        <span class="mono" id="ac_target">target: the creature's own position (Alt click to set one)</span>
+      </div>
+    </div>
+    <div class="panel wide">
+      <h3>Selected creature</h3>
+      <div class="mono" id="ac_sel">none selected</div>
+      <div id="ac_bars" style="display:grid;gap:4px;margin:6px 0"></div>
+      <pre class="mono" id="ac_chain"></pre>
+      <canvas id="ac_strip" width="900" height="40"></canvas>
+      <div class="mono">Action strip: the last 30 sim s, one colour per tick, newest on the right (legend above). Path and a dashed line to the target are drawn on the creatures canvas.</div>
     </div>
   </div>
 </div>
@@ -553,6 +600,9 @@ function frameLoop(ts) {
     if (tab === 'needs') {
       drawNeeds();
     }
+    if (tab === 'actions') {
+      drawActions();
+    }
     if (ts - lastPanelMs > 100) {
       lastPanelMs = ts;
       if (tab === 'core') {
@@ -571,6 +621,10 @@ function frameLoop(ts) {
         drawNeedsMetrics(JSON.parse(W.status()));
         ndSel = JSON.parse(W.needs_selected());
         drawNeedsSelected();
+      } else if (tab === 'actions') {
+        drawActionsMetrics(JSON.parse(W.status()));
+        acSel = JSON.parse(W.actions_selected());
+        drawActionsSelected();
       } else {
         drawMetrics(JSON.parse(W.status()));
       }
@@ -1035,6 +1089,132 @@ function drawNeedsSelected() {
   });
 }
 
+// ---- actions (the actions crate; see crates/testbed/src/actions_host.rs) ----
+const AC_KEYS = ['queue', 'interrupt', 'power', 'bite', 'food', 'nutr'];
+const AC_NAMES = ['wander', 'idle', 'eat', 'attack', 'flee', 'rest', 'socialize', 'toilet', 'sleep'];
+const AC_PX = ['#787878', '#f0f0f0', '#ff8a3d', '#ff60b4', '#ff4040', '#8c5a28', '#c77dff', '#dcc83c', '#3d8cff'];
+const acOff = document.createElement('canvas');
+acOff.width = MAP_W; acOff.height = MAP_H;
+const acOffCtx = acOff.getContext('2d');
+const acCtx = $('acc').getContext('2d');
+acCtx.imageSmoothingEnabled = false;
+let acSel = null;
+let acTarget = null;   // [x, y] metres from Alt click; null means the creature's own position
+function sendActionsCfg() {
+  AC_KEYS.forEach((k) => { $('ac_' + k + 'Val').textContent = $('ac_' + k).value; });
+  if (W) {
+    W.actions_set_config(+$('ac_queue').value, +$('ac_interrupt').value, +$('ac_power').value,
+      +$('ac_bite').value, +$('ac_food').value, +$('ac_nutr').value);
+  }
+}
+AC_KEYS.forEach((k) => $('ac_' + k).addEventListener('input', sendActionsCfg));
+$('ac_respawn').addEventListener('click', () => {
+  W.actions_respawn(+$('ac_n').value, BigInt(Math.trunc(+$('ac_seed').value) || 0));
+});
+function acPoint(ev) {
+  const r = $('acc').getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10];
+}
+$('acc').addEventListener('click', (ev) => {
+  const [mx, my] = acPoint(ev);
+  if (ev.altKey) {
+    acTarget = [mx, my];
+    $('ac_target').textContent = `target (${mx.toFixed(1)}, ${my.toFixed(1)}) m`;
+  } else if (ev.shiftKey) {
+    W.actions_drop_food(mx, my);
+  } else {
+    acTarget = null;
+    $('ac_target').textContent = "target: the creature's own position (Alt click to set one)";
+    W.actions_select(mx, my);
+  }
+});
+$('acc').addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  acTarget = null;
+  $('ac_target').textContent = "target: the creature's own position (Alt click to set one)";
+  W.actions_deselect();
+});
+$('ac_order').addEventListener('click', () => {
+  if (!acSel) return;
+  const t = acTarget || acSel.pos;
+  W.actions_manual(+$('ac_action').value, t[0], t[1], $('ac_mode').value);
+});
+function drawActions() {
+  const pic = new Uint8ClampedArray(W.actions_view($('ac_view').value, +$('ac_overlay').value));
+  acOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
+  acCtx.drawImage(acOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  if (!acSel) return;
+  const toPx = (m) => m * 10 * SCALE;
+  const x0 = toPx(acSel.pos[0]), y0 = toPx(acSel.pos[1]);
+  if (acSel.path && acSel.path.length) {
+    acCtx.setLineDash([]);
+    acCtx.strokeStyle = '#7ff7ff';
+    acCtx.lineWidth = 1.5;
+    acCtx.beginPath();
+    acCtx.moveTo(x0, y0);
+    acSel.path.forEach((p) => acCtx.lineTo(toPx(p[0]), toPx(p[1])));
+    acCtx.stroke();
+  }
+  if (acSel.target) {
+    acCtx.setLineDash([5, 4]);
+    acCtx.strokeStyle = '#ffffff';
+    acCtx.lineWidth = 1.5;
+    acCtx.beginPath();
+    acCtx.moveTo(x0, y0);
+    acCtx.lineTo(toPx(acSel.target[0]), toPx(acSel.target[1]));
+    acCtx.stroke();
+    acCtx.setLineDash([]);
+  }
+  acCtx.strokeStyle = '#ffffff';
+  acCtx.lineWidth = 2;
+  acCtx.beginPath();
+  acCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
+  acCtx.stroke();
+}
+function drawActionsMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
+  const run = AC_NAMES.map((n) => `${n} ${s.running[n]}`).join('  ');
+  $('ac_metrics').textContent =
+    `alive ${s.alive}   food in the world ${f(s.food)}\n` +
+    `running: ${run}\n` +
+    `per sim s: started ${f(s.started_s)}  forced ${f(s.forced_s)}  canceled ${f(s.canceled_s)}  success ${f(s.success_s)}\n` +
+    `fail per sim s: gone ${f(s.fail_s.gone)}  nopath ${f(s.fail_s.nopath)}  timeout ${f(s.fail_s.timeout)}  unreachable ${f(s.fail_s.unreachable)}\n` +
+    `bites ${f(s.bites_s)} per sim s   kills ${f(s.kills_s)} per sim s\n` +
+    `ms per tick: run ${f(s.ms_run)}  bite ${f(s.ms_bite)}   ${f(s.us_per_creature)} us per creature`;
+}
+function drawActionsSelected() {
+  const s = acSel;
+  const c = $('ac_strip'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (!s) {
+    $('ac_sel').textContent = 'none selected';
+    $('ac_bars').innerHTML = '';
+    $('ac_chain').textContent = '';
+    return;
+  }
+  $('ac_sel').textContent =
+    `creature ${s.index}  at (${s.pos[0].toFixed(1)}, ${s.pos[1].toFixed(1)}) m  layer ${s.layer}` +
+    (s.held ? '  held by a manual order' : '');
+  $('ac_bars').innerHTML = s.stats.map((v, i) =>
+    `<div class="sbar"><span>${ST_NAMES[i]}</span><div><i style="width:${v.toFixed(1)}%;background:${ST_COLS[i]}"></i></div><span>${v.toFixed(1)}</span></div>`
+  ).join('');
+  const steps = s.steps.map((n, i) => (i === s.cursor ? `[${n}]` : n)).join(' then ');
+  const last = s.last ? `${s.last.action} ${s.last.outcome}` : 'none yet';
+  const target = s.target ? `  target (${s.target[0].toFixed(1)}, ${s.target[1].toFixed(1)}) m` : '';
+  $('ac_chain').textContent =
+    `action ${s.action ?? 'none'}${target}\n` +
+    `steps ${steps || 'none'}   in step ${s.in_step ?? '-'}\n` +
+    `queue ${s.queue.length ? s.queue.join(', ') : 'empty'}\n` +
+    `last outcome ${last}`;
+  g.strokeStyle = 'rgba(128,128,128,0.4)';
+  g.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
+  const w = c.width / 900;
+  s.strip.forEach((code, i) => {
+    g.fillStyle = AC_PX[code] || '#888';
+    g.fillRect(i * w, 0, Math.max(1, w), c.height);
+  });
+}
+
 // ---- boot ----
 buildRange(document.querySelector('[data-range="core"]'), 'core');
 buildRange(document.querySelector('[data-range="maps"]'), 'maps');
@@ -1052,6 +1232,7 @@ addEventListener('TrunkApplicationStarted', () => {
   sendVisCfg();
   sendStatsCfg();
   sendNeedsCfg();
+  sendActionsCfg();
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });

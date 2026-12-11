@@ -3,6 +3,26 @@
 version = 4
 
 [[package]]
+name = "actions"
+version = "0.0.0"
+dependencies = [
+ "arrayvec",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_platform",
+ "bevy_time",
+ "bevy_utils",
+ "ln_core",
+ "maps",
+ "pathfinding",
+ "physics",
+ "serde",
+ "serde_json",
+ "stats",
+]
+
+[[package]]
 name = "approx"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1004,6 +1024,7 @@ dependencies = [
 name = "testbed"
 version = "0.0.0"
 dependencies = [
+ "actions",
  "bevy_app",
  "bevy_ecs",
  "bevy_platform",

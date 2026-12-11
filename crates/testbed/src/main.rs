@@ -3,6 +3,7 @@
 //! Native builds compile the same code, but `main` does nothing.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod actions_host;
 mod core_host;
 mod log;
 mod maps_host;
@@ -14,6 +15,7 @@ mod vision_host;
 
 use std::cell::RefCell;
 
+use actions_host::ActionsHost;
 use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
 use maps::CollisionLayer;
@@ -41,6 +43,7 @@ enum Tab {
     Vision,
     Stats,
     Needs,
+    Actions,
 }
 
 struct Host {
@@ -54,6 +57,7 @@ struct Host {
     vision: VisionHost,
     stats: StatsHost,
     needs: NeedsHost,
+    actions: ActionsHost,
 }
 
 thread_local! {
@@ -139,6 +143,7 @@ pub fn start() {
         vision: VisionHost::new(DEFAULT_N, DEFAULT_SEED),
         stats: StatsHost::new(200, DEFAULT_SEED),
         needs: NeedsHost::new(150, DEFAULT_SEED),
+        actions: ActionsHost::new(150, DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -155,6 +160,7 @@ pub fn set_tab(tab: &str) {
             "vision" => Tab::Vision,
             "stats" => Tab::Stats,
             "needs" => Tab::Needs,
+            "actions" => Tab::Actions,
             _ => return,
         };
         if t != h.tab {
@@ -167,6 +173,7 @@ pub fn set_tab(tab: &str) {
             h.vision.resumed = true;
             h.stats.resumed = true;
             h.needs.resumed = true;
+            h.actions.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -204,6 +211,10 @@ pub fn frame(lag_ms: f64) {
             h.needs.update();
             true
         }
+        Tab::Actions => {
+            h.actions.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -215,7 +226,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -225,7 +236,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -244,6 +255,7 @@ pub fn step() {
             Tab::Vision => &mut h.vision.app,
             Tab::Stats => &mut h.stats.app,
             Tab::Needs => &mut h.needs.app,
+            Tab::Actions => &mut h.actions.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -278,6 +290,7 @@ pub fn status() -> String {
             Tab::Vision => (h.vision.entities(), "vision"),
             Tab::Stats => (h.stats.entities(), "stats"),
             Tab::Needs => (h.needs.entities(), "needs"),
+            Tab::Actions => (h.actions.entities(), "actions"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -287,6 +300,7 @@ pub fn status() -> String {
             Tab::Vision => &h.vision.app,
             Tab::Stats => &h.stats.app,
             Tab::Needs => &h.needs.app,
+            Tab::Actions => &h.actions.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -336,6 +350,12 @@ pub fn status() -> String {
         }
         if h.tab == Tab::Needs {
             let m = h.needs.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Actions {
+            let m = h.actions.metrics();
             if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
                 base.extend(extra);
             }
@@ -612,6 +632,62 @@ pub fn needs_creatures() -> String {
 #[wasm_bindgen]
 pub fn needs_selected() -> String {
     with(|h| h.needs.selected().to_string())
+}
+
+/// Actions tab. Own count and seed; the top bar's N is for the other tabs.
+#[wasm_bindgen]
+pub fn actions_respawn(n: u32, seed: u64) {
+    with(|h| h.actions.respawn(n, seed));
+}
+
+/// Left click: the creature nearest to (x, y) metres is selected.
+#[wasm_bindgen]
+pub fn actions_select(x: f32, y: f32) {
+    with(|h| h.actions.select(x, y));
+}
+
+/// Right click: clears the selection and releases a manually ordered creature.
+#[wasm_bindgen]
+pub fn actions_deselect() {
+    with(|h| h.actions.deselect());
+}
+
+/// Manual order for the selected creature at (x, y) metres. mode: "push", "force" or "cancel".
+#[wasm_bindgen]
+pub fn actions_manual(action: u32, x: f32, y: f32, mode: &str) {
+    with(|h| h.actions.manual(action, x, y, mode));
+}
+
+/// Shift click: a food dot at (x, y) metres.
+#[wasm_bindgen]
+pub fn actions_drop_food(x: f32, y: f32) {
+    with(|h| h.actions.drop_food(x, y));
+}
+
+/// Queue threshold (1 to 4), interrupt chance per sim s, bite power scale, bite interval (s),
+/// food dots per sim s, and food nutrition.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn actions_set_config(queue_below: u32, interrupt: f32, power: f32, bite_interval: f32, food_rate: f32, food_nutrition: f32) {
+    with(|h| h.actions.set_config(queue_below, interrupt, power, bite_interval, food_rate, food_nutrition));
+}
+
+/// RGBA bytes, 256 x 160. mode: "species" or "action"; overlay: 0 none, 1 nutrition map, 2 bite map.
+#[wasm_bindgen]
+pub fn actions_view(mode: &str, overlay: u32) -> Vec<u8> {
+    with(|h| h.actions.view(mode, overlay))
+}
+
+/// JSON array of every creature: {x, y, size, c (hex), a (action id or -1), dead, sel}. Metres.
+#[wasm_bindgen]
+pub fn actions_creatures() -> String {
+    with(|h| h.actions.creatures().to_string())
+}
+
+/// JSON of the selected creature (stats, chain, path, strip), or null.
+#[wasm_bindgen]
+pub fn actions_selected() -> String {
+    with(|h| h.actions.selected().to_string())
 }
 
 fn main() {}

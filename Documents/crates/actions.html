@@ -21,7 +21,7 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 
 <h2>1. Scope</h2>
 <ul>
-<li><b>In:</b> <code>ActionChain</code> and its calls; the action table (ids and templates); sub-actions MoveTo, PathTo, Bite, Sleep, Hold, DropPoop, Idle; effort costs and gains on the actor's own stats; the bite map and bite application; the <code>SpawnRequest</code> message (Poop); <code>ActionRates</code>.</li>
+<li><b>In:</b> <code>ActionChain</code> and its calls; the action table (ids and templates); sub-actions MoveTo, PathTo, Bite, Sleep, Intercourse, DropPoop, Idle; effort costs and gains on the actor's own stats; the bite map and bite application; the <code>SpawnRequest</code> message (Poop); <code>ActionRates</code>.</li>
 <li><b>Out:</b> choosing actions and their targets (needs, the game); moving bodies (physics reads <code>MoveIntent</code>); routes (pathfinding reads <code>PathRequest</code>); death and <code>Died</code> (stats); spawning Poop and corpses (sim); <code>ActionRates</code> from DNA (dna).</li>
 <li><b>Depends:</b> ln_core (ActionId, Transform2, Layer, SimRng, SimTick, DT, TickSet, texel helpers), maps (NutritionMap, ColorMap, Edible, LayerGrid, TexRect, WorldSize, footprint helpers, collision_of), physics (MoveIntent), pathfinding (PathRequest, Path, PathStatus, PathSet), stats (Stats, StatKind, StatRates, Bio, Dead, on_bite), bevy_ecs, bevy_app, bevy_math, bevy_utils (Parallel), bevy_platform (Instant), arrayvec, serde. Not needs, not vision. Dev: bevy_time, maps with testkit.</li>
 <li><b>Maps change: the nutrition map.</b> <code>Edible { nutrition }</code> on algae, corpses and poop. <code>NutritionMap</code> holds one f32 per texel on Ground and Crowd. A fill system in a new <code>MapsSet::Nutrition</code> (after Comfort) rebuilds it every tick like the comfort map: each Edible adds <code>nutrition / footprint texels</code> to every texel of its footprint, so the map sums to the food in the world. Needs and vision can read it later.</li>
@@ -34,7 +34,7 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
   src/ids.rs          ActionId constants and the template table
   src/chain.rs        ActionChain, Order, Running, the calls, advance: pure, unit-tested
   src/sub.rs          Sub enum, Goal, Gait, enable / update / disable dispatch
-  src/subs/           move_to.rs path_to.rs bite.rs sleep.rs hold.rs drop_poop.rs idle.rs: pure
+  src/subs/           move_to.rs path_to.rs bite.rs sleep.rs intercourse.rs drop_poop.rs idle.rs: pure
   src/io.rs           ActionInput, ActionOutput, StepState, FailCode, Outcome
   src/rates.rs        ActionRates
   src/bite.rs         Bite, BiteMap, stamp_system, apply_creatures_system, apply_food_system,
@@ -87,7 +87,7 @@ pub enum Sub {                                 // each variant carries only its 
     PathTo   { point: Vec2 },
     Bite     { bites_left: u8, done: u8, next_in: f32, attack: bool },
     Sleep    { until_energy: f32 },
-    Hold     { until_social: f32 },
+    Intercourse { until_social: f32 },     // v0: Social only; the DNA step adds spraying DNA on the target
     DropPoop { left: f32 },                    // seconds standing still before the drop
     Idle     { left: Option&lt;f32&gt; },            // None: until something else is ordered
 }
@@ -121,10 +121,13 @@ pub struct ActionOutput {
 #[derive(Component, Clone, Debug, Serialize, Deserialize)]
 pub struct ActionRates {
     pub walk_frac: f32,                        // 0.4
-    pub satiety_base: f32, pub satiety_move: f32,  // per s; the move part × (speed / max_speed)²
-    pub energy_base: f32,  pub energy_move: f32,
+    pub satiety_move: f32, pub energy_move: f32,   // MoveTo, PathTo: per s at max speed × (speed / max_speed)²
+    pub idle_satiety: f32, pub idle_energy: f32,   // Idle and an empty chain: per s
+    pub sleep_satiety: f32,                        // Sleep: per s
+    pub bite_energy: f32, pub bite_toilet: f32,    // Bite: once per bite
+    pub poop_energy: f32,                          // DropPoop: once, at the drop
     pub sleep_gain: f32,                       // Energy per s × (0.5 + Comfort / 100)
-    pub hold_gain: f32,                        // Social per s
+    pub social_gain: f32,                      // Social per s during Intercourse
     pub bite_power: f32,                       // Health from a body fully inside the bite; max nutrition per bite
     pub bite_size: u8,                         // texels per side of the bite square (odd): 1 minnow, 3 pike
     pub bite_interval: f32,                    // s between bites: 0.5
@@ -166,7 +169,7 @@ pub fn taken(nutrition: f32, want: f32) -&gt; f32;  // min(nutrition, want) for 
 <tr><td>Attack</td><td>MoveTo(Target, Run) → Bite(attack)</td><td>after ≥ 1 bite, the victim's colour is gone from the cell or food appears there (a corpse): Success, and Eat on the same cell goes to the front of the queue</td></tr>
 <tr><td>Flee</td><td>MoveTo(Away 6 m, Run)</td><td>arrived</td></tr>
 <tr><td>Rest</td><td>PathTo → Sleep(90)</td><td>Energy ≥ 90</td></tr>
-<tr><td>Socialize</td><td>MoveTo(Target, Walk) → Hold(90)</td><td>Social ≥ 90</td></tr>
+<tr><td>Socialize</td><td>MoveTo(Target, Walk) → Intercourse(90)</td><td>Social ≥ 90</td></tr>
 <tr><td>Toilet</td><td>DropPoop(1 s)</td><td>Poop sent, Toilet −100</td></tr>
 <tr><td>Sleep</td><td>Sleep(90) on the spot</td><td>Energy ≥ 90</td></tr>
 </table>
@@ -178,11 +181,11 @@ pub fn taken(nutrition: f32, want: f32) -&gt; f32;  // min(nutrition, want) for 
 <tr><td>PathTo</td><td>path_goal = target</td><td>move_to = Path.current() at Walk. Success on Arrived or within arrive; Fail(NoPath) on Failed</td><td>stop</td></tr>
 <tr><td>Bite</td><td>stop, next_in = 0</td><td>Out of reach: Fail(Unreachable). Before the first bite, an empty cell (Eat: NutritionMap 0 there; Attack: no colour there on that layer) is Fail(Gone). Eat: food gone after ≥ 1 bite is Success. Every bite_interval: emit a Bite on the target cell, done += 1. Eat: Success at full_satiety or bites_left = 0. Attack: after ≥ 1 bite, Success when the cell's colour is gone on that layer or the NutritionMap there is &gt; 0 (a corpse), with <code>next</code> = Eat on that cell. Each emitted Bite is also kept in <code>my_bite</code> for this tick</td><td>—</td></tr>
 <tr><td>Sleep</td><td>stop</td><td>stat_rate Energy = sleep_gain × (0.5 + Comfort/100); Success at until_energy</td><td>—</td></tr>
-<tr><td>Hold</td><td>stop</td><td>stat_rate Social = hold_gain; Success at until_social</td><td>—</td></tr>
+<tr><td>Intercourse</td><td>stop</td><td>stat_rate Social = social_gain; Success at until_social. In the DNA step it will also spray the actor's DNA onto the target cell (a signal, like a bite); v0 does only the Social part</td><td>—</td></tr>
 <tr><td>DropPoop</td><td>stop</td><td>after left s: spawn Poop at pos on Ground, stat_once Toilet −100, Success</td><td>—</td></tr>
 <tr><td>Idle</td><td>stop</td><td>Running; Success when left runs out</td><td>—</td></tr>
 </table>
-<p>The runner adds effort every tick from the speed it wrote: Satiety −= (satiety_base + satiety_move·r²)·DT and Energy −= (energy_base + energy_move·r²)·DT, r = speed / max_speed. Randomness is <code>SimRng::derive(tick, entity index)</code>: no shared state, safe in parallel.</p>
+<p>Every sub-action pays its own stat costs; there is no global drain. MoveTo and PathTo: Satiety −= satiety_move·r² and Energy −= energy_move·r² per s, r = speed / max_speed (nothing while waiting for a route). Bite: Energy −= bite_energy and Toilet += bite_toilet per bite. Sleep: Satiety −= sleep_satiety per s. DropPoop: Energy −= poop_energy at the drop. Idle, and an empty chain: Satiety −= idle_satiety, Energy −= idle_energy per s. Intercourse: nothing. The food a bite brings adds to Satiety only (Toilet comes from bite_toilet, not from stats' on_bite). Randomness is <code>SimRng::derive(tick, entity index)</code>: no shared state, safe in parallel.</p>
 
 <h3>4.3 The chain</h3>
 <p>The caller only ever touches the chain through the calls in section 3. push appends to the queue. force and cancel are stored in <code>pending</code> and applied by the run system at its step 2, so the old action's disable always runs. A call made before ActionSet::Run takes effect in the same tick.</p>
@@ -236,7 +239,7 @@ Then the SpawnRequests are sent.</pre>
 <p>A1 is unit tests on the pure methods. The others are headless Apps with core, maps (testkit), physics, pathfinding, stats and actions; orders are given through the chain calls. A3 adds a tiny test system that spawns a corpse with Edible on <code>Died</code>, as sim will. A1, A4, A5, A6, A9 and A10 change and A11 is new: they need your approval.</p>
 <table>
 <tr><th>#</th><th>Test</th><th>How</th></tr>
-<tr><td>A1</td><td>Each sub-action (changed)</td><td>MoveTo (Target, Random, Away), PathTo, Bite, Sleep, Hold, DropPoop, Idle: a hand-built ActionInput gives Running, Success and Fail (where one exists), and enable / disable outputs as in 4.2. PickAway is gone: it is MoveTo's Away goal.</td></tr>
+<tr><td>A1</td><td>Each sub-action (changed)</td><td>MoveTo (Target, Random, Away), PathTo, Bite, Sleep, Intercourse, DropPoop, Idle: a hand-built ActionInput gives Running, Success and Fail (where one exists), and enable / disable outputs as in 4.2. PickAway is gone: it is MoveTo's Away goal.</td></tr>
 <tr><td>A2</td><td>Eat chain</td><td>Satiety 20, food behind a rock 5 m away, push Eat. PathTo → MoveTo → Bite run in order; Satiety reaches full_satiety; <code>last</code> = (Eat, Success), the chain is idle.</td></tr>
 <tr><td>A3</td><td>Attack chain</td><td>A pike attacks a minnow held in place. Bites until the minnow dies (one Died), the test spawns a corpse; Attack ends Success, Eat on that cell runs next with no new order and raises the pike's Satiety.</td></tr>
 <tr><td>A4</td><td>Cancel (changed)</td><td>Mid-MoveTo with two actions queued, cancel(): in the same tick disable runs, MoveIntent speed is 0, the queue is empty, <code>last</code> = Canceled.</td></tr>

@@ -7,6 +7,7 @@ use crate::color_map::{color_map_fill_system, ColorMap};
 use crate::comfort::{comfort_map_fill_system, ComfortMap};
 use crate::density::{DensityMap, PushOutMap};
 use crate::grid::WorldSize;
+use crate::nutrition::{nutrition_map_fill_system, NutritionMap};
 use crate::position_hash::{position_hash_system, PositionHash};
 use crate::statics::{base_version_changed, static_bake_system, statics_changed, StaticBase};
 use crate::tiles::FillMode;
@@ -35,6 +36,7 @@ pub enum MapsSet {
     Hash,
     Color,
     Comfort,
+    Nutrition,
 }
 
 /// Counts for hosts and examples. Nothing in the simulation reads it.
@@ -43,6 +45,7 @@ pub struct MapsMetrics {
     pub hashed: [u32; 2],
     pub oversize_color: u32,
     pub oversize_comfort: u32,
+    pub oversize_nutrition: u32,
     pub statics: u32,
     pub bakes: u64,
 }
@@ -59,12 +62,13 @@ impl Plugin for MapsPlugin {
             .insert_resource(DensityMap::new(ws))
             .insert_resource(PushOutMap::new(ws))
             .insert_resource(ComfortMap::new(ws))
+            .insert_resource(NutritionMap::new(ws))
             .insert_resource(PositionHash::new(ws))
             .insert_resource(StaticBase::new(ws))
             .init_resource::<FillMode>()
             .init_resource::<MapsMetrics>()
             .configure_sets(FixedUpdate, (MapsSet::Bake, MapsSet::Hash).chain().in_set(TickSet::Physics))
-            .configure_sets(FixedUpdate, (MapsSet::Color, MapsSet::Comfort).chain().in_set(TickSet::Behaviour))
+            .configure_sets(FixedUpdate, (MapsSet::Color, MapsSet::Comfort, MapsSet::Nutrition).chain().in_set(TickSet::Behaviour))
             .add_systems(
                 FixedUpdate,
                 (
@@ -76,6 +80,7 @@ impl Plugin for MapsPlugin {
                         every_ticks(self.comfort_every as u64, self.comfort_offset as u64)
                             .or_eager(base_version_changed),
                     ),
+                    nutrition_map_fill_system.in_set(MapsSet::Nutrition),
                 ),
             );
     }
