@@ -1,4 +1,4 @@
-//! A1-A11. A1 is unit tests on the pure sub-actions; the rest are headless Apps with core, maps (testkit),
+//! A1-A15. A1 is unit tests on the pure sub-actions; the rest are headless Apps with core, maps (testkit),
 //! physics, pathfinding, stats and actions. Orders go through the chain calls. Time: ManualDuration, one
 //! tick per update (as stats' tests).
 
@@ -11,7 +11,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{ActionId, ColorMask, Curve, CorePlugin, IVec2, Layer, Render, Rgba8, SimRng, SimTick, Transform2, Vec2, DT};
+use ln_core::{ActionId, ColorMask, Curve, CorePlugin, Decision, IVec2, Layer, Render, Rgba8, SimRng, SimTick, Transform2, Vec2, DT};
 use maps::{CollisionLayer, CollisionMask, ColorMap, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
 use pathfinding::{Path, PathStatus, PathfindingPlugin};
 use physics::scenario::spawn_rock;
@@ -19,8 +19,8 @@ use physics::{Dynamic, MoveIntent, PhysicsPlugin, RigidBody};
 use stats::{Bio, Died, StatKind, StatRates, Stats, StatsPlugin};
 
 use actions::bite::{Bite, Gathered, SpawnKind, SpawnRequest};
-use actions::chain::{ActionChain, Order, Target};
-use actions::ids::{ATTACK, EAT, FLEE, IDLE, SLEEP, TOILET};
+use actions::chain::{ActionChain, Order, Running, Target, MAX_STEPS};
+use actions::ids::{ATTACK, EAT, FLEE, IDLE, SLEEP, SOCIALIZE, TOILET};
 use actions::io::{ActionInput, FailCode, Outcome, StepState};
 use actions::sub::{Gait, Goal, Sub};
 use actions::{ActionRates, ActionSet, ActionsConfig, ActionsMetrics, ActionsPlugin, BiteMap};
@@ -176,7 +176,7 @@ fn stat(app: &App, e: Entity, k: StatKind) -> f32 {
 }
 
 fn order(action: ActionId, at: Option<Vec2>) -> Order {
-    Order { action, target: at.map(|p| Target { pos: p, layer: G }) }
+    Order { action, target: at.map(|p| Target { pos: p, layer: G, mask: ColorMask::EMPTY }) }
 }
 
 fn push(app: &mut App, e: Entity, o: Order) -> bool {
@@ -228,12 +228,14 @@ impl Fx {
             pos,
             size: 1.0,
             layer: G,
-            target: target.map(|p| Target { pos: p, layer: G }),
+            target: target.map(|p| Target { pos: p, layer: G, mask: ColorMask::EMPTY }),
             stats: &self.stats,
             bio: &self.bio,
             rates: &self.rates,
             cfg: &self.cfg,
             in_step,
+            cancel: false,
+            track_due: false,
             path,
             food: &self.food,
             color: &self.color,
@@ -264,7 +266,7 @@ fn a1_move_to_target_random_and_away() {
     let target = Vec2::new(16.0, 5.0);
 
     // Target: walk speed 0.4 (walk_frac 0.4 x max 1.0), Running until arrival.
-    let mut s = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO, timeout: 0.0 };
+    let mut s = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     let o = s.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
     assert_eq!(o.state, StepState::Running);
     assert_eq!(o.move_to.map(|m| (m.target, m.speed)), Some((target, 0.4)));
@@ -274,14 +276,23 @@ fn a1_move_to_target_random_and_away() {
     let o = s.update(&fx.input(&path, target, Some(target), DT));
     assert_eq!(o.state, StepState::Success, "arrived");
 
-    // Timeout: far away and too much time.
-    let mut t = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO, timeout: 0.0 };
+    // No time limit inside the sub-action: a step that runs long is skipped by the chain (A15), not failed.
+    let mut t = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     t.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
     let o = t.update(&fx.input(&path, start, Some(target), 1000.0));
-    assert_eq!(o.state, StepState::Fail(FailCode::Timeout));
+    assert_eq!(o.state, StepState::Running);
+
+    // Cancel token: Canceled at once, standing still.
+    let mut c = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
+    c.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
+    let mut ci = fx.input(&path, start, Some(target), DT);
+    ci.cancel = true;
+    let o = c.update(&ci);
+    assert_eq!(o.state, StepState::Canceled);
+    assert_eq!(o.move_to.map(|m| m.speed), Some(0.0));
 
     // No target: Gone.
-    let mut n = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO, timeout: 0.0 };
+    let mut n = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     assert_eq!(n.enable(&fx.input(&path, start, None, 0.0), &mut rng).state, StepState::Fail(FailCode::Gone));
 
     // Disable stops at the creature's position.
@@ -290,7 +301,7 @@ fn a1_move_to_target_random_and_away() {
 
     // Random: within the radius, inside the world.
     for _ in 0..200 {
-        let mut r = Sub::MoveTo { goal: Goal::Random { radius: 4.0 }, gait: Gait::Walk, point: Vec2::ZERO, timeout: 0.0 };
+        let mut r = Sub::MoveTo { goal: Goal::Random { radius: 4.0 }, gait: Gait::Walk, point: Vec2::ZERO };
         r.enable(&fx.input(&path, start, None, 0.0), &mut rng);
         if let Sub::MoveTo { point, .. } = r {
             assert!(point.distance(start) <= 4.0 + 1e-4);
@@ -299,14 +310,14 @@ fn a1_move_to_target_random_and_away() {
     }
 
     // Away: 6 m from the start, farther from the target than the start.
-    let mut a = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO, timeout: 0.0 };
+    let mut a = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO };
     let o = a.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
     assert_eq!(o.state, StepState::Running);
     if let Sub::MoveTo { point, .. } = a {
         assert!((point.distance(start) - 6.0).abs() < 1e-3, "away point at 6 m");
         assert!(point.distance(target) > start.distance(target));
     }
-    let mut a2 = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO, timeout: 0.0 };
+    let mut a2 = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO };
     assert_eq!(a2.enable(&fx.input(&path, start, None, 0.0), &mut rng).state, StepState::Fail(FailCode::Gone));
 }
 
@@ -414,8 +425,8 @@ fn a1_sleep_intercourse_drop_idle() {
     assert_eq!(s.update(&rich.input(&path, p, None, DT)).state, StepState::Success);
     assert_eq!(s.disable(&fx.input(&path, p, None, 0.0)).stat_rate, [0.0; 7]);
 
-    // Intercourse: Social rate = social_gain; Success at the target.
-    let mut h = Sub::Intercourse { until_social: 90.0 };
+    // Intercourse: Social rate = social_gain; Success at the target. Default rates never spray.
+    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0 };
     let o = h.update(&fx.input(&path, p, None, DT));
     assert!((o.stat_rate[StatKind::Social.index()] - fx.rates.social_gain).abs() < 1e-5);
     let social_full = Fx::new([50.0, 50.0, 50.0, 50.0, 50.0, 95.0, 0.0]);
@@ -455,7 +466,8 @@ fn a1_sleep_intercourse_drop_idle() {
 fn a2_eat_chain_behind_a_rock() {
     let mut app = app();
     spawn_rock(app.world_mut(), Vec2::new(4.5, 2.0), 20.0, CollisionMask::GROUND);
-    let c = creature(&mut app, (2.0, 2.0), 1.0, G, [20.0, 100.0, 100.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    // Max speed 2.5: the walk round the rock (PathTo, 15 s) and the last 2 m (MoveTo, 5 s) fit their step limits.
+    let c = creature(&mut app, (2.0, 2.0), 1.0, G, [20.0, 100.0, 100.0, 100.0, 50.0, 50.0, 0.0], 2.5, true);
     let f = food(&mut app, (7.0, 2.0), 100.0);
     assert!(push(&mut app, c, order(EAT, Some(Vec2::new(7.0, 2.0)))));
 
@@ -471,7 +483,8 @@ fn a2_eat_chain_behind_a_rock() {
 fn a3_attack_kill_then_eat_the_corpse() {
     let mut app = app();
     let minnow = creature(&mut app, (10.0, 4.0), 1.0, G, [50.0, 50.0, 50.0, 30.0, 50.0, 50.0, 0.0], 0.5, false);
-    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    // Max speed 2.0: a 6 m chase at a run fits the 5 s MoveTo limit.
+    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
     app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
     let at = Vec2::new(10.0, 4.0);
     assert!(push(&mut app, pike, order(ATTACK, Some(at))));
@@ -521,6 +534,26 @@ fn a4_cancel_mid_move() {
     assert!(ch.queue.is_empty());
     assert!(ch.current.is_none());
     assert_eq!(ch.last, Some((WANDER, Outcome::Canceled)));
+}
+
+#[test]
+fn a4_cancel_lets_a_drop_finish() {
+    let mut app = app();
+    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 100.0], 1.0, true);
+    push(&mut app, c, order(TOILET, None));
+    push(&mut app, c, order(WANDER, None));
+    run_ticks(&mut app, 6); // 0.2 s into the 1 s drop
+    assert_eq!(chain_of(&app, c).current_action(), Some(TOILET));
+    app.world_mut().get_mut::<ActionChain>(c).unwrap().cancel();
+    let start = now(&app);
+    let done = run_until(&mut app, 100, |a| chain_of(a, c).is_idle());
+    assert!(done, "the drop never ended");
+    let took = now(&app) - start;
+    assert!((20..=26).contains(&took), "the drop ends at 1 s, took {took} ticks");
+    let ch = chain_of(&app, c);
+    assert_eq!(ch.last, Some((TOILET, Outcome::Success)), "a drop that finished is a success, not Canceled");
+    assert!(ch.queue.is_empty());
+    assert_eq!(app.world().resource::<Rec>().spawns.len(), 1, "the poop was sent");
 }
 
 #[test]
@@ -641,7 +674,7 @@ fn a8_flee_points_away_and_prefers_weed() {
     let start = Vec2::new(12.8, 8.0);
     let fixed = Vec2::new(10.8, 8.0);
     let c = creature(&mut app, (start.x, start.y), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, c, Order { action: FLEE, target: Some(Target { pos: fixed, layer: G }) });
+    push(&mut app, c, Order { action: FLEE, target: Some(Target { pos: fixed, layer: G, mask: ColorMask::EMPTY }) });
     assert!(run_until(&mut app, 3000, |a| chain_of(a, c).is_idle()));
     assert_eq!(chain_of(&app, c).last, Some((FLEE, Outcome::Success)));
     assert!(pos_of(&app, c).distance(fixed) > start.distance(fixed) + 3.0);
@@ -667,7 +700,7 @@ fn a8_flee_points_away_and_prefers_weed() {
             }
         }
         let path = empty_path();
-        let mut s = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO, timeout: 0.0 };
+        let mut s = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO };
         s.enable(&fx.input(&path, p, Some(tgt), 0.0), &mut rng);
         let Sub::MoveTo { point, .. } = s else { unreachable!() };
         let t = ln_core::to_texel(point);
@@ -799,11 +832,11 @@ fn a1_stat_costs() {
     let far = Vec2::new(9.0, 3.0);
 
     // MoveTo: Walk at 0.4 of max speed pays move × 0.16; Run pays the full move cost.
-    let mut w = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO, timeout: 0.0 };
+    let mut w = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     w.enable(&fx.input(&path, p, Some(far), 0.0), &mut rng);
     let o = w.update(&fx.input(&path, p, Some(far), DT));
     assert!(close(o.stat_rate[sat], -r.satiety_move * 0.16) && close(o.stat_rate[en], -r.energy_move * 0.16));
-    let mut run = Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: Vec2::ZERO, timeout: 0.0 };
+    let mut run = Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: Vec2::ZERO };
     run.enable(&fx.input(&path, p, Some(far), 0.0), &mut rng);
     let o = run.update(&fx.input(&path, p, Some(far), DT));
     assert!(close(o.stat_rate[sat], -r.satiety_move) && close(o.stat_rate[en], -r.energy_move));
@@ -844,7 +877,187 @@ fn a1_stat_costs() {
     assert!(close(o.stat_rate[sat], -r.idle_satiety) && close(o.stat_rate[en], -r.idle_energy));
 
     // Intercourse: no cost.
-    let mut h = Sub::Intercourse { until_social: 90.0 };
+    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0 };
     let o = h.update(&fx.input(&path, p, None, DT));
     assert_eq!((o.stat_rate[sat], o.stat_rate[en]), (0.0, 0.0));
+}
+
+/// D6, actions half: Intercourse sends one Dna request every spray_every s while Social >= spray_social.
+/// Below the threshold, or with spray_social 0 (females), it sends none. The sub-action never checks sex.
+#[test]
+fn d6_actions_spray_requests_follow_social_and_rates() {
+    fn dna_requests(app: &App) -> usize {
+        app.world().resource::<Rec>().spawns.iter().filter(|s| s.kind == SpawnKind::Dna).count()
+    }
+    let here = Vec2::new(3.0, 3.0);
+
+    // Male, Social 60, spray from 50 every 1 s, already on the target: about one spray per s.
+    let mut app = crate::app();
+    let male = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 60.0, 0.0], 1.0, true);
+    app.world_mut().entity_mut(male).insert(ActionRates { spray_social: 50.0, spray_every: 1.0, ..quiet_actions() });
+    push(&mut app, male, order(actions::ids::SOCIALIZE, Some(here)));
+    run_ticks(&mut app, 90);
+    let n = dna_requests(&app);
+    assert!((2..=4).contains(&n), "male sprays about 3 times in 3 s, got {n}");
+    let sprays: Vec<SpawnRequest> = app.world().resource::<Rec>().spawns.iter().filter(|s| s.kind == SpawnKind::Dna).copied().collect();
+    assert!(sprays.iter().all(|s| s.parent == male && s.layer == G));
+
+    // Same male, Social 40 (below 50): one second of Socialize, no spray yet.
+    let mut app = crate::app();
+    let low = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 40.0, 0.0], 1.0, true);
+    app.world_mut().entity_mut(low).insert(ActionRates { spray_social: 50.0, spray_every: 1.0, ..quiet_actions() });
+    push(&mut app, low, order(actions::ids::SOCIALIZE, Some(here)));
+    run_ticks(&mut app, 30);
+    assert_eq!(dna_requests(&app), 0, "below spray_social: no spray");
+
+    // Female (spray_social 0) at Social 60: Intercourse runs, no spray.
+    let mut app = crate::app();
+    let female = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 60.0, 0.0], 1.0, true);
+    app.world_mut().entity_mut(female).insert(ActionRates { spray_social: 0.0, spray_every: 1.0, ..quiet_actions() });
+    push(&mut app, female, order(actions::ids::SOCIALIZE, Some(here)));
+    run_ticks(&mut app, 90);
+    assert_eq!(dna_requests(&app), 0, "female never sprays");
+    assert!(stat(&app, female, StatKind::Social) > 60.0, "she still socialises");
+}
+
+// ---- A12 - A15: the cancel timeout, tracking, step timers and finished ----------------------------
+
+/// A sub-action list for a hand-built running action.
+fn steps_of(subs: &[Sub]) -> ArrayVec<Sub, MAX_STEPS> {
+    let mut v = ArrayVec::new();
+    for s in subs {
+        v.push(*s);
+    }
+    v
+}
+
+#[test]
+fn a12_cancel_timeout_stops_a_sub_action_that_ignores_the_token() {
+    let mut app = app();
+    // A drop that takes 100 s: it ignores the token, so only the cancel timeout can stop it.
+    app.world_mut().resource_mut::<ActionsConfig>().step_time.drop_poop = 1000.0;
+    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
+    app.world_mut().get_mut::<ActionChain>(c).unwrap().current = Some(Running {
+        order: order(TOILET, None),
+        steps: steps_of(&[Sub::DropPoop { left: 100.0 }]),
+        cursor: 0,
+        in_step: 0.0,
+        ticks: 0,
+    });
+    run_ticks(&mut app, 10);
+    app.world_mut().get_mut::<ActionChain>(c).unwrap().cancel();
+    let start = now(&app);
+    let mut counted = 0;
+    let done = run_until(&mut app, 300, |a| {
+        counted += metrics(a).cancel_timeouts;
+        chain_of(a, c).is_idle()
+    });
+    assert!(done, "the cancel timeout never stopped the action");
+    assert_eq!(counted, 1, "counted once");
+    let took = now(&app) - start;
+    assert!((85..=95).contains(&took), "3 s after the cancel, took {took} ticks");
+    assert_eq!(chain_of(&app, c).last, Some((TOILET, Outcome::Canceled)));
+}
+
+#[test]
+fn a13_attack_follows_a_moving_target_and_a_gone_target_fails() {
+    let mut app = app();
+    let prey_colour = Rgba8::rgb(40, 200, 240);
+    // A slow minnow with its own colour, swimming east at 0.3 m/s; the pike chases it by tracking the colour.
+    let minnow = creature(&mut app, (10.0, 4.0), 1.0, G, [50.0, 50.0, 50.0, 1000.0, 50.0, 50.0, 0.0], 0.5, true);
+    app.world_mut().entity_mut(minnow).insert(Render::new(prey_colour));
+    app.world_mut().get_mut::<MoveIntent>(minnow).unwrap().target = Vec2::new(20.0, 4.0);
+    app.world_mut().get_mut::<MoveIntent>(minnow).unwrap().speed = 0.3;
+    // Max speed 2.0: a 6 m chase at a run fits the 5 s MoveTo limit.
+    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
+    app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
+    let mask = ColorMask::of(prey_colour);
+    let aim = Order { action: ATTACK, target: Some(Target { pos: Vec2::new(10.0, 4.0), layer: G, mask }) };
+    assert!(push(&mut app, pike, aim));
+
+    let hurt = run_until(&mut app, 3000, |a| stat(a, minnow, StatKind::Health) < 1000.0);
+    assert!(hurt, "the bite never landed on the moving minnow");
+    let moved = pos_of(&app, minnow);
+    assert!(moved.x > 10.5, "the minnow swam on: {moved:?}");
+    let tgt = chain_of(&app, pike).current.as_ref().and_then(|r| r.order.target).map(|t| t.pos);
+    let tgt = tgt.expect("the pike still has its target");
+    assert!(tgt.distance(moved) < 1.0, "the pike's target followed the minnow: {tgt:?} vs {moved:?}");
+
+    // A target that vanishes before any bite: it stays where it was last seen, and the bite fails Gone.
+    let m2 = creature(&mut app, (10.0, 12.0), 1.0, G, [50.0, 50.0, 50.0, 1000.0, 50.0, 50.0, 0.0], 0.5, false);
+    app.world_mut().entity_mut(m2).insert(Render::new(prey_colour));
+    let p2 = creature(&mut app, (8.0, 12.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
+    app.world_mut().entity_mut(p2).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
+    let seen_at = Vec2::new(10.0, 12.0);
+    assert!(push(&mut app, p2, Order { action: ATTACK, target: Some(Target { pos: seen_at, layer: G, mask }) }));
+    app.world_mut().despawn(m2);
+    let done = run_until(&mut app, 2000, |a| chain_of(a, p2).last.is_some());
+    assert!(done);
+    assert_eq!(chain_of(&app, p2).last, Some((ATTACK, Outcome::Fail(FailCode::Gone))));
+}
+
+#[test]
+fn a14_finished_is_set_when_the_chain_runs_dry() {
+    let mut app = app();
+    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
+    push(&mut app, c, order(WANDER, None));
+    app.world_mut().entity_mut(c).insert(Decision::default());
+    let mut finished_while_running = false;
+    let mut finished_when_idle = false;
+    let done = run_until(&mut app, 2000, |a| {
+        let idle = chain_of(a, c).is_idle();
+        let f = a.world().get::<Decision>(c).unwrap().finished;
+        if idle {
+            finished_when_idle = f;
+        } else if f {
+            finished_while_running = true;
+        }
+        idle
+    });
+    assert!(done, "the wander never ended");
+    assert!(!finished_while_running, "finished is false while the chain runs");
+    assert!(finished_when_idle, "finished is set on the tick the chain runs dry");
+}
+
+#[test]
+fn a15_step_timers_skip_a_stuck_step() {
+    let mut app = app();
+    // A rock at (4.5, 2.0): a MoveTo to a point inside it never arrives.
+    spawn_rock(app.world_mut(), Vec2::new(4.5, 2.0), 20.0, CollisionMask::GROUND);
+    let inside = Vec2::new(4.5, 2.0);
+
+    // Socialize: MoveTo (stuck) then Intercourse. The MoveTo is skipped at 5 s and Intercourse starts.
+    let s = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    push(&mut app, s, order(SOCIALIZE, Some(inside)));
+    let mut skips = 0;
+    let reached = run_until(&mut app, 400, |a| {
+        skips += metrics(a).skipped[0];
+        chain_of(a, s).current.as_ref().is_some_and(|r| r.cursor == 1)
+    });
+    assert!(reached, "the stuck MoveTo was never skipped");
+    assert_eq!(skips, 1, "one MoveTo skip counted");
+    assert_eq!(chain_of(&app, s).current_action(), Some(SOCIALIZE), "the next step of the same action runs");
+
+    // A lone MoveTo that is skipped ends the action with Success.
+    let w = creature(&mut app, (2.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
+    app.world_mut().get_mut::<ActionChain>(w).unwrap().current = Some(Running {
+        order: order(WANDER, Some(inside)),
+        steps: steps_of(&[Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO }]),
+        cursor: 0,
+        in_step: 0.0,
+        ticks: 0,
+    });
+    let done = run_until(&mut app, 400, |a| chain_of(a, w).is_idle());
+    assert!(done, "the lone MoveTo never ended");
+    assert_eq!(chain_of(&app, w).last, Some((WANDER, Outcome::Success)), "skipped last step ends with Success");
+
+    // Each sub-action's limit comes from step_time: MoveTo 2 s here, so the skip comes after about 60 ticks.
+    app.world_mut().resource_mut::<ActionsConfig>().step_time.move_to = 2.0;
+    let q = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    let t0 = now(&app);
+    push(&mut app, q, order(SOCIALIZE, Some(inside)));
+    let reached = run_until(&mut app, 400, |a| chain_of(a, q).current.as_ref().is_some_and(|r| r.cursor == 1));
+    assert!(reached);
+    let took = now(&app) - t0;
+    assert!((58..=70).contains(&took), "MoveTo 2 s: skipped after {took} ticks");
 }

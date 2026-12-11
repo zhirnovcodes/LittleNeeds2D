@@ -15,7 +15,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Commands, Component, Local, Query, Res, ResMut, Resource, With, Without, World};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{CorePlugin, Curve, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
+use ln_core::{ColorMask, CorePlugin, Curve, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
 use maps::{MapStatic, MapsPlugin, Edible, WorldSize};
 use pathfinding::PathfindingPlugin;
 use physics::scenario::spawn_body;
@@ -123,17 +123,17 @@ fn orders_system(
             None
         };
         let order: Option<Order> = if r < 0.35 {
-            pick(&snap.food, rng).map(|p| Order { action: EAT, target: Some(Target { pos: p, layer: Layer::Ground }) })
+            pick(&snap.food, rng).map(|p| Order { action: EAT, target: Some(Target { pos: p, layer: Layer::Ground, mask: ColorMask::EMPTY }) })
         } else if r < 0.65 {
             Some(Order { action: ActionId::WANDER, target: None })
         } else if r < 0.70 {
-            near(rng).map(|p| Order { action: ATTACK, target: Some(Target { pos: p, layer: t.layer }) })
+            near(rng).map(|p| Order { action: ATTACK, target: Some(Target { pos: p, layer: t.layer, mask: ColorMask::EMPTY }) })
         } else if r < 0.80 {
-            near(rng).map(|p| Order { action: FLEE, target: Some(Target { pos: p, layer: t.layer }) })
+            near(rng).map(|p| Order { action: FLEE, target: Some(Target { pos: p, layer: t.layer, mask: ColorMask::EMPTY }) })
         } else if r < 0.85 {
-            pick(&snap.logs, rng).map(|p| Order { action: REST, target: Some(Target { pos: p, layer: Layer::Ground }) })
+            pick(&snap.logs, rng).map(|p| Order { action: REST, target: Some(Target { pos: p, layer: Layer::Ground, mask: ColorMask::EMPTY }) })
         } else if r < 0.95 {
-            near(rng).map(|p| Order { action: SOCIALIZE, target: Some(Target { pos: p, layer: t.layer }) })
+            near(rng).map(|p| Order { action: SOCIALIZE, target: Some(Target { pos: p, layer: t.layer, mask: ColorMask::EMPTY }) })
         } else {
             Some(Order { action: TOILET, target: None })
         };
@@ -177,6 +177,8 @@ fn action_rates(rng: &mut SimRng) -> ActionRates {
         bite_power: spread(d.bite_power),
         bite_size: if spread(1.0) < 1.0 { 1 } else { 3 },
         bite_interval: spread(d.bite_interval),
+        spray_social: d.spray_social,
+        spray_every: d.spray_every,
     }
 }
 

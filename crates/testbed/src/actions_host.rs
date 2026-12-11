@@ -15,7 +15,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::TimePlugin;
-use ln_core::{ActionId, Curve, CorePlugin, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
+use ln_core::{ActionId, ColorMask, Curve, CorePlugin, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
 use maps::{footprint, CollisionLayer, CollisionMask, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
 use pathfinding::{Path, PathRequest, PathStatus};
 use physics::scenario::{spawn_body, spawn_rock};
@@ -191,6 +191,8 @@ fn random_action_rates(rng: &mut SimRng, cfg: &Cfg) -> ActionRates {
         bite_power: spread(d.bite_power) * cfg.power,
         bite_size: if spread(1.0) < 1.0 { 1 } else { 3 },
         bite_interval: cfg.bite_interval,
+        spray_social: d.spray_social,
+        spray_every: d.spray_every,
     }
 }
 
@@ -211,7 +213,7 @@ fn random_order(rng: &mut SimRng, snap: &Snap, me: Entity, pos: Vec2, layer: Lay
         }
         None
     };
-    let at = |a: ActionId, p: Vec2, l: Layer| Some(Order { action: a, target: Some(Target { pos: p, layer: l }) });
+    let at = |a: ActionId, p: Vec2, l: Layer| Some(Order { action: a, target: Some(Target { pos: p, layer: l, mask: ColorMask::EMPTY }) });
     let r = rng.next_f32();
     if r < 0.30 {
         nearest(&snap.food).and_then(|p| at(EAT, p, Layer::Ground))
@@ -501,7 +503,7 @@ impl ActionsHost {
         *w.resource_mut::<Held>() = Held(Some(e));
         let order = Order {
             action: ActionId(action as u16),
-            target: Some(Target { pos: Vec2::new(x, y), layer: Layer::Ground }),
+            target: Some(Target { pos: Vec2::new(x, y), layer: Layer::Ground, mask: ColorMask::EMPTY }),
         };
         let Some(mut chain) = w.get_mut::<ActionChain>(e) else { return };
         match mode {

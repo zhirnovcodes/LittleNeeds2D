@@ -51,7 +51,10 @@ impl Bite {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpawnKind {
+    /// Sim spawns Poop on Ground at pos.
     Poop,
+    /// dna spawns a sample of the parent's DNA at pos on layer (sprayed by a male).
+    Dna,
 }
 
 /// Sent by the run loop at the end of the tick. Sim spawns the entity (Poop on Ground at pos).

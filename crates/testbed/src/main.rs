@@ -4,7 +4,9 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod actions_host;
+mod ai_host;
 mod core_host;
+mod dna_host;
 mod log;
 mod maps_host;
 mod needs_host;
@@ -16,6 +18,8 @@ mod vision_host;
 use std::cell::RefCell;
 
 use actions_host::ActionsHost;
+use ai_host::AiHost;
+use dna_host::DnaHost;
 use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
 use maps::CollisionLayer;
@@ -44,6 +48,8 @@ enum Tab {
     Stats,
     Needs,
     Actions,
+    Dna,
+    Ai,
 }
 
 struct Host {
@@ -58,6 +64,8 @@ struct Host {
     stats: StatsHost,
     needs: NeedsHost,
     actions: ActionsHost,
+    dna: DnaHost,
+    ai: AiHost,
 }
 
 thread_local! {
@@ -144,6 +152,8 @@ pub fn start() {
         stats: StatsHost::new(200, DEFAULT_SEED),
         needs: NeedsHost::new(150, DEFAULT_SEED),
         actions: ActionsHost::new(150, DEFAULT_SEED),
+        dna: DnaHost::new(150, DEFAULT_SEED),
+        ai: AiHost::new(150, DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -161,6 +171,8 @@ pub fn set_tab(tab: &str) {
             "stats" => Tab::Stats,
             "needs" => Tab::Needs,
             "actions" => Tab::Actions,
+            "dna" => Tab::Dna,
+            "ai" => Tab::Ai,
             _ => return,
         };
         if t != h.tab {
@@ -174,6 +186,8 @@ pub fn set_tab(tab: &str) {
             h.stats.resumed = true;
             h.needs.resumed = true;
             h.actions.resumed = true;
+            h.dna.resumed = true;
+            h.ai.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -215,6 +229,14 @@ pub fn frame(lag_ms: f64) {
             h.actions.update();
             true
         }
+        Tab::Dna => {
+            h.dna.update();
+            true
+        }
+        Tab::Ai => {
+            h.ai.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -226,7 +248,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -236,7 +258,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -256,6 +278,8 @@ pub fn step() {
             Tab::Stats => &mut h.stats.app,
             Tab::Needs => &mut h.needs.app,
             Tab::Actions => &mut h.actions.app,
+            Tab::Dna => &mut h.dna.app,
+            Tab::Ai => &mut h.ai.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -291,6 +315,8 @@ pub fn status() -> String {
             Tab::Stats => (h.stats.entities(), "stats"),
             Tab::Needs => (h.needs.entities(), "needs"),
             Tab::Actions => (h.actions.entities(), "actions"),
+            Tab::Dna => (h.dna.entities(), "dna"),
+            Tab::Ai => (h.ai.entities(), "ai"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -301,6 +327,8 @@ pub fn status() -> String {
             Tab::Stats => &h.stats.app,
             Tab::Needs => &h.needs.app,
             Tab::Actions => &h.actions.app,
+            Tab::Dna => &h.dna.app,
+            Tab::Ai => &h.ai.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -356,6 +384,18 @@ pub fn status() -> String {
         }
         if h.tab == Tab::Actions {
             let m = h.actions.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Ai {
+            let m = h.ai.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Dna {
+            let m = h.dna.metrics();
             if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
                 base.extend(extra);
             }
@@ -690,4 +730,108 @@ pub fn actions_selected() -> String {
     with(|h| h.actions.selected().to_string())
 }
 
+/// DNA tab. Own count and seed; the top bar's N is for the other tabs.
+#[wasm_bindgen]
+pub fn dna_respawn(n: u32, seed: u64) {
+    with(|h| h.dna.respawn(n, seed));
+}
+
+/// Left click: the creature nearest to (x, y) metres is selected.
+#[wasm_bindgen]
+pub fn dna_select(x: f32, y: f32) {
+    with(|h| h.dna.select(x, y));
+}
+
+/// Right click: clears the selection.
+#[wasm_bindgen]
+pub fn dna_deselect() {
+    with(|h| h.dna.deselect());
+}
+
+/// Every male's Social up to at least 95, so they socialise and spray.
+#[wasm_bindgen]
+pub fn dna_force_socialize() {
+    with(|h| h.dna.force_socialize());
+}
+
+/// Shift click: the selected male's (or the nearest male's) DNA sprayed as a sample at (x, y) metres.
+#[wasm_bindgen]
+pub fn dna_drop_sample(x: f32, y: f32) {
+    with(|h| h.dna.drop_sample(x, y));
+}
+
+/// Overrides: match_min, anomaly_chance, anomaly_scale, new_species_chance (negative: the DNA's own value),
+/// and age_speed (sim-seconds of ageing per sim second).
+#[wasm_bindgen]
+pub fn dna_set_overrides(match_min: f32, anomaly_chance: f32, anomaly_scale: f32, new_species_chance: f32, age_speed: f32) {
+    with(|h| h.dna.set_overrides(match_min, anomaly_chance, anomaly_scale, new_species_chance, age_speed));
+}
+
+/// RGBA bytes, 256 x 160. overlay: 0 none, 1 sample count per texel.
+#[wasm_bindgen]
+pub fn dna_view(overlay: u32) -> Vec<u8> {
+    with(|h| h.dna.view(overlay))
+}
+
+/// JSON array of every creature: {x, y, size, c (hex), sex, preg, sel}. Metres.
+#[wasm_bindgen]
+pub fn dna_creatures() -> String {
+    with(|h| h.dna.creatures().to_string())
+}
+
+/// JSON of the selected creature (species, sex, age, aged values against the base, chains), or null.
+#[wasm_bindgen]
+pub fn dna_selected() -> String {
+    with(|h| h.dna.selected().to_string())
+}
+
 fn main() {}
+
+/// AI tab: the full loop (needs, actions and need_based_ai). Its own N and seed through ai_respawn.
+#[wasm_bindgen]
+pub fn ai_respawn(n: u32, seed: u64) {
+    with(|h| h.ai.respawn(n, seed));
+}
+
+#[wasm_bindgen]
+pub fn ai_select(x: f32, y: f32) {
+    with(|h| h.ai.select(x, y));
+}
+
+#[wasm_bindgen]
+pub fn ai_deselect() {
+    with(|h| h.ai.deselect());
+}
+
+/// mode: push | force | cancel, for the selected creature.
+#[wasm_bindgen]
+pub fn ai_manual(action: u32, x: f32, y: f32, mode: &str) {
+    with(|h| h.ai.manual(action, x, y, mode));
+}
+
+#[wasm_bindgen]
+pub fn ai_drop_food(x: f32, y: f32) {
+    with(|h| h.ai.drop_food(x, y));
+}
+
+/// The page's sliders: cancel margin, action timeout, track radius, needs every, idle threshold, food rate.
+#[wasm_bindgen]
+pub fn ai_set_config(margin: f32, timeout: f32, track: f32, every: u32, idle: f32, food: f32) {
+    with(|h| h.ai.set_config(margin, timeout, track, every, idle, food));
+}
+
+#[wasm_bindgen]
+pub fn ai_set_per_creature(on: bool) {
+    with(|h| h.ai.set_per_creature(on));
+}
+
+/// view: species | action.
+#[wasm_bindgen]
+pub fn ai_view(mode: &str) -> Vec<u8> {
+    with(|h| h.ai.view(mode))
+}
+
+#[wasm_bindgen]
+pub fn ai_selected() -> String {
+    with(|h| h.ai.selected().to_string())
+}

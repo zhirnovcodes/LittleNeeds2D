@@ -3,9 +3,13 @@
 use ln_core::{SimRng, Vec2};
 
 use crate::io::{ActionInput, ActionOutput};
+use crate::plugin::StepTime;
 use crate::subs::{bite, drop_poop, idle, intercourse, move_to, path_to, sleep};
 
-/// Where a MoveTo goes. Fixed to a point on enable.
+/// Number of sub-action kinds: the length of the per-kind skip counts.
+pub const SUB_KINDS: usize = 7;
+
+/// Where a MoveTo goes. Fixed to a point on enable (Target follows the tracked target).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
     /// The order's target.
@@ -26,12 +30,13 @@ pub enum Gait {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Sub {
-    MoveTo { goal: Goal, gait: Gait, point: Vec2, timeout: f32 },
+    MoveTo { goal: Goal, gait: Gait, point: Vec2 },
     PathTo { point: Vec2 },
     Bite { bites_left: u8, done: u8, next_in: f32, attack: bool },
     Sleep { until_energy: f32 },
-    /// Stand still and gain Social (later: spray the actor's DNA onto the target cell).
-    Intercourse { until_social: f32 },
+    /// Stand still and gain Social; while Social >= spray_social, one DNA spray every spray_every s.
+    /// next_spray counts down to the next spray (0 on enable).
+    Intercourse { until_social: f32, next_spray: f32 },
     /// Seconds standing still before the drop.
     DropPoop { left: f32 },
     /// None: until something else is ordered.
@@ -39,12 +44,37 @@ pub enum Sub {
 }
 
 impl Sub {
+    /// Index into the skip counts: MoveTo 0, PathTo 1, Bite 2, Sleep 3, Intercourse 4, DropPoop 5, Idle 6.
+    pub fn index(&self) -> usize {
+        match self {
+            Sub::MoveTo { .. } => 0,
+            Sub::PathTo { .. } => 1,
+            Sub::Bite { .. } => 2,
+            Sub::Sleep { .. } => 3,
+            Sub::Intercourse { .. } => 4,
+            Sub::DropPoop { .. } => 5,
+            Sub::Idle { .. } => 6,
+        }
+    }
+
+    /// Sim seconds this sub-action may run before its step is skipped (ActionsConfig.step_time).
+    pub fn time_limit(&self, t: &StepTime) -> f32 {
+        match self {
+            Sub::MoveTo { .. } => t.move_to,
+            Sub::PathTo { .. } => t.path_to,
+            Sub::Bite { .. } => t.bite,
+            Sub::Sleep { .. } => t.sleep,
+            Sub::Intercourse { .. } => t.intercourse,
+            Sub::DropPoop { .. } => t.drop_poop,
+            Sub::Idle { .. } => t.idle,
+        }
+    }
+
     pub fn enable(&mut self, i: &ActionInput, rng: &mut SimRng) -> ActionOutput {
         match self {
-            Sub::MoveTo { goal, gait, point, timeout } => {
-                let (p, t, out) = move_to::enable(*goal, *gait, i, rng);
+            Sub::MoveTo { goal, gait, point } => {
+                let (p, out) = move_to::enable(*goal, *gait, i, rng);
                 *point = p;
-                *timeout = t;
                 out
             }
             Sub::PathTo { point } => {
@@ -56,17 +86,21 @@ impl Sub {
                 *next_in = 0.0;
                 bite::enable(i)
             }
-            Sub::Sleep { .. } | Sub::Intercourse { .. } | Sub::DropPoop { .. } | Sub::Idle { .. } => ActionOutput::stop(i),
+            Sub::Intercourse { next_spray, .. } => {
+                *next_spray = 0.0;
+                ActionOutput::stop(i)
+            }
+            Sub::Sleep { .. } | Sub::DropPoop { .. } | Sub::Idle { .. } => ActionOutput::stop(i),
         }
     }
 
     pub fn update(&mut self, i: &ActionInput) -> ActionOutput {
         match self {
-            Sub::MoveTo { gait, point, timeout, .. } => move_to::update(*point, *gait, *timeout, i),
-            Sub::PathTo { point } => path_to::update(*point, i),
+            Sub::MoveTo { goal, gait, point } => move_to::update(*goal, *gait, point, i),
+            Sub::PathTo { point } => path_to::update(point, i),
             Sub::Bite { bites_left, done, next_in, attack } => bite::update(bites_left, done, next_in, *attack, i),
             Sub::Sleep { until_energy } => sleep::update(*until_energy, i),
-            Sub::Intercourse { until_social } => intercourse::update(*until_social, i),
+            Sub::Intercourse { until_social, next_spray } => intercourse::update(*until_social, next_spray, i),
             Sub::DropPoop { left } => drop_poop::update(left, i),
             Sub::Idle { left } => idle::update(left, i),
         }

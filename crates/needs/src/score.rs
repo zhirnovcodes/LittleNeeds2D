@@ -116,6 +116,7 @@ pub fn choose(
                 target_mask: ColorMask::EMPTY,
                 score: best_raw.clamp(0.0, 1.0),
                 finished: false,
+                forced: false,
             },
             false,
         );
@@ -131,6 +132,7 @@ pub fn choose(
             target_mask: ColorMask::EMPTY,
             score: w,
             finished: false,
+            forced: is_forced,
         },
         Some(lf) => Decision {
             action: a.action,
@@ -139,6 +141,7 @@ pub fn choose(
             target_mask: lf.color.to_mask(),
             score: w,
             finished: false,
+            forced: is_forced,
         },
     };
     (decision, is_forced)

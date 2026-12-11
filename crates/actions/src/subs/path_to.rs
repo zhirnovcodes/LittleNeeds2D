@@ -1,9 +1,10 @@
-//! PathTo: ask pathfinding for a route to the target and follow it.
+//! PathTo: ask pathfinding for a route to the target and follow it. The route is asked again when the
+//! (tracked) target moved more than GOAL_TOL from the goal it was asked for.
 
 use ln_core::Vec2;
 use physics::MoveIntent;
 
-use crate::io::{add_move_cost, edge_m, stop_intent, ActionInput, ActionOutput, FailCode, StepState};
+use crate::io::{add_move_cost, edge_m, stop_intent, tracked, ActionInput, ActionOutput, FailCode, StepState};
 use crate::subs::move_to::speed;
 use crate::sub::Gait;
 
@@ -17,13 +18,25 @@ pub fn enable(i: &ActionInput) -> (Vec2, ActionOutput) {
 
 /// A route counts for this point only when it was solved for a goal within this distance (metres).
 /// It matches pathfinding's default replan_dist: a goal that moved less is not re-solved, so its route still counts.
+/// The same distance asks for a new route when the target has moved this far.
 const GOAL_TOL: f32 = 1.0;
 
 /// Follows the route's current node at walk speed. Standing still while the route is queued.
 /// A route solved for another goal (still Arrived or Failed from before) is ignored until it is re-solved.
-pub fn update(point: Vec2, i: &ActionInput) -> ActionOutput {
+pub fn update(point: &mut Vec2, i: &ActionInput) -> ActionOutput {
     use pathfinding::PathStatus;
-    let stop = ActionOutput { move_to: Some(stop_intent(i)), ..ActionOutput::default() };
+    if i.cancel {
+        return ActionOutput::canceled(i);
+    }
+    let mut head = ActionOutput::default();
+    if let Some(p) = tracked(i, &mut head) {
+        if p.distance(*point) > GOAL_TOL {
+            *point = p;
+            head.path_goal = Some(p);
+        }
+    }
+    let point = *point;
+    let stop = ActionOutput { move_to: Some(stop_intent(i)), ..head };
     let ours = i.path.goal.distance(point) <= GOAL_TOL;
     match i.path.status {
         PathStatus::Failed if ours => ActionOutput { state: StepState::Fail(FailCode::NoPath), ..stop },
@@ -36,7 +49,7 @@ pub fn update(point: Vec2, i: &ActionInput) -> ActionOutput {
                 Some(n) => MoveIntent { target: n, speed: speed(Gait::Walk, i) },
                 None => stop_intent(i),
             };
-            let mut out = ActionOutput { move_to: Some(m), ..ActionOutput::default() };
+            let mut out = ActionOutput { move_to: Some(m), ..stop };
             add_move_cost(&mut out, m.speed, i);
             out
         }

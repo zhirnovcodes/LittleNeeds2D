@@ -2,7 +2,7 @@
 
 use stats::StatKind;
 use bevy_ecs::entity::Entity;
-use ln_core::{footprint_side, to_texel, IVec2, Layer, Vec2, TEXELS_PER_METRE};
+use ln_core::{footprint_side, texel_centre, to_texel, IVec2, Layer, Vec2, TEXELS_PER_METRE};
 use maps::{ColorMap, NutritionMap, WorldSize};
 use pathfinding::Path;
 use physics::MoveIntent;
@@ -28,6 +28,10 @@ pub struct ActionInput<'a> {
     pub cfg: &'a ActionsConfig,
     /// Sim seconds since this step was enabled.
     pub in_step: f32,
+    /// The cancel token: force or cancel asked the running action to stop.
+    pub cancel: bool,
+    /// This tick is a tracking tick (every track_every ticks of the step).
+    pub track_due: bool,
     pub path: &'a Path,
     pub food: &'a NutritionMap,
     pub color: &'a ColorMap,
@@ -39,6 +43,7 @@ pub enum FailCode {
     /// The target is gone: an empty cell, or no target at all.
     Gone,
     NoPath,
+    /// Attack's bite count ran out. Step time limits are skips, not failures.
     Timeout,
     Unreachable,
 }
@@ -67,6 +72,8 @@ pub enum StepState {
     Running,
     Success,
     Fail(FailCode),
+    /// The step stopped because the cancel token is up.
+    Canceled,
 }
 
 /// What one sub-action call returns. Every field defaults to "nothing to write".
@@ -86,6 +93,8 @@ pub struct ActionOutput {
     pub spawn: Option<SpawnRequest>,
     /// Put at the front of the queue when the action ends (Attack then Eat).
     pub next: Option<Order>,
+    /// The target moved to this position (tracking). The chain writes it into the running order.
+    pub track_to: Option<Vec2>,
 }
 
 impl Default for ActionOutput {
@@ -99,6 +108,7 @@ impl Default for ActionOutput {
             bite: None,
             spawn: None,
             next: None,
+            track_to: None,
         }
     }
 }
@@ -109,6 +119,14 @@ impl ActionOutput {
         Self {
             move_to: Some(stop_intent(i)),
             ..Self::default()
+        }
+    }
+
+    /// Stopped by the cancel token: Canceled, standing still.
+    pub fn canceled(i: &ActionInput) -> Self {
+        Self {
+            state: StepState::Canceled,
+            ..Self::stop(i)
         }
     }
 }
@@ -151,4 +169,56 @@ pub fn clamp_world(ws: WorldSize, p: Vec2) -> Vec2 {
         Vec2::ZERO,
         Vec2::new(ws.w as f32 / TEXELS_PER_METRE, ws.h as f32 / TEXELS_PER_METRE),
     )
+}
+
+/// The target's position for this tick, after tracking. On a tracking tick the nearest texel of the
+/// target's colour within track_radius of its last position is looked for; a match moves the target
+/// there (written to out.track_to). Nothing found, or no colour: the last position stays.
+pub fn tracked(i: &ActionInput, out: &mut ActionOutput) -> Option<Vec2> {
+    let t = i.target?;
+    if i.track_due {
+        if let Some(p) = track(i, t) {
+            out.track_to = Some(p);
+            return Some(p);
+        }
+    }
+    Some(t.pos)
+}
+
+/// The centre of the nearest texel of the target's colour on its layer, within track_radius of its
+/// last position. None when the mask is empty, when nothing matches, or when the nearest match is
+/// the texel the target already stands on (its exact position then stays).
+fn track(i: &ActionInput, t: Target) -> Option<Vec2> {
+    if t.mask.is_empty() {
+        return None;
+    }
+    let ws = i.world;
+    let grid = &i.color.layer(t.layer).mask;
+    let here = texel_of(ws, t.pos);
+    let r = i.cfg.track_radius * TEXELS_PER_METRE;
+    let rr = r.ceil() as i32;
+    let mut best: Option<(f32, IVec2)> = None;
+    for dy in -rr..=rr {
+        for dx in -rr..=rr {
+            let d2 = (dx * dx + dy * dy) as f32;
+            if d2 > r * r {
+                continue;
+            }
+            let (x, y) = (here.x + dx, here.y + dy);
+            if x < 0 || y < 0 || x >= ws.w as i32 || y >= ws.h as i32 {
+                continue;
+            }
+            if !grid.get(x as u32, y as u32).contains_any(t.mask) {
+                continue;
+            }
+            if best.is_none_or(|(b, _)| d2 < b) {
+                best = Some((d2, IVec2::new(x, y)));
+            }
+        }
+    }
+    let (_, cell) = best?;
+    if cell == here {
+        return None;
+    }
+    Some(texel_centre(cell))
 }

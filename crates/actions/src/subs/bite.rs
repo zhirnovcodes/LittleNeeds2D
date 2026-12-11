@@ -1,11 +1,13 @@
-//! Bite: one bite every bite_interval on the target cell, until the chain's rule ends it.
+//! Bite: one bite every bite_interval on the target cell, until the chain's rule ends it. The target is
+//! tracked on a tracking tick (a moving victim keeps its colour).
 
 use ln_core::DT;
 use maps::{collision_of, CollisionLayer};
+use ln_core::ColorMask;
 
 use crate::bite::Bite;
-use crate::chain::Order;
-use crate::io::{edge_m, texel_of, ActionInput, ActionOutput, FailCode, StepState};
+use crate::chain::{Order, Target};
+use crate::io::{edge_m, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
 use crate::ids::EAT;
 use stats::StatKind;
 
@@ -16,10 +18,16 @@ pub fn enable(i: &ActionInput) -> ActionOutput {
 
 /// The bite rules (4.2). `attack` picks the Attack variant; its success hands Eat on the same cell to the front.
 pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: bool, i: &ActionInput) -> ActionOutput {
-    let stop = ActionOutput::stop(i);
-    let Some(t) = i.target else {
-        return ActionOutput { state: StepState::Fail(FailCode::Gone), ..stop };
+    if i.cancel {
+        return ActionOutput::canceled(i);
+    }
+    let mut head = ActionOutput::default();
+    let Some(t0) = i.target else {
+        return ActionOutput { state: StepState::Fail(FailCode::Gone), ..ActionOutput::stop(i) };
     };
+    let tp = tracked(i, &mut head).unwrap_or(t0.pos);
+    let t = Target { pos: tp, ..t0 };
+    let stop = ActionOutput { track_to: head.track_to, ..ActionOutput::stop(i) };
     if i.pos.distance(t.pos) > edge_m(i.size) + i.cfg.reach {
         return ActionOutput { state: StepState::Fail(FailCode::Unreachable), ..stop };
     }
@@ -40,7 +48,8 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
         }
     } else if attack {
         if colour_gone || food > 0.0 {
-            let next = Order { action: EAT, target: Some(t) };
+            // The food on that cell is Eat's target now: it has no colour to track.
+            let next = Order { action: EAT, target: Some(Target { mask: ColorMask::EMPTY, ..t }) };
             return ActionOutput { state: StepState::Success, next: Some(next), ..stop };
         }
     } else if food <= 0.0 {

@@ -31,6 +31,10 @@ pub struct ActionRates {
     pub bite_size: u8,
     /// Seconds between bites.
     pub bite_interval: f32,
+    /// Intercourse sprays DNA only while Social >= this. 0 = never (females).
+    pub spray_social: f32,
+    /// Seconds between two DNA sprays while Social >= spray_social.
+    pub spray_every: f32,
 }
 
 impl Default for ActionRates {
@@ -50,6 +54,8 @@ impl Default for ActionRates {
             bite_power: 20.0,
             bite_size: 1,
             bite_interval: 0.5,
+            spray_social: 0.0,
+            spray_every: 2.0,
         }
     }
 }

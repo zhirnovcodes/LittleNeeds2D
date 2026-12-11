@@ -9,7 +9,7 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_platform::time::Instant;
 use bevy_utils::Parallel;
-use ln_core::{RngSeeder, SimRng, SimTick, Transform2, TickSet, DT};
+use ln_core::{Decision, RngSeeder, SimRng, SimTick, Transform2, TickSet, DT};
 use maps::{collision_of, ColorMap, MapsSet, NutritionMap, WorldSize};
 use pathfinding::{NavConfig, Path, PathRequest, PathSet, PathStatus};
 use physics::{MoveIntent, PhysicsConfig};
@@ -19,7 +19,34 @@ use crate::bite::{apply_creatures_system, apply_food_system, despawn_eaten_syste
 use crate::chain::{advance, ActionChain, Counts, Ctx, Emit};
 use crate::ids::COUNT;
 use crate::rates::ActionRates;
+use crate::sub::SUB_KINDS;
 use crate::ActionSet;
+
+/// Sim seconds a sub-action may run before its step is skipped. f32::INFINITY: no limit (Idle).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepTime {
+    pub move_to: f32,
+    pub path_to: f32,
+    pub bite: f32,
+    pub sleep: f32,
+    pub intercourse: f32,
+    pub drop_poop: f32,
+    pub idle: f32,
+}
+
+impl Default for StepTime {
+    fn default() -> Self {
+        Self {
+            move_to: 5.0,
+            path_to: 15.0,
+            bite: 10.0,
+            sleep: 30.0,
+            intercourse: 10.0,
+            drop_poop: 3.0,
+            idle: f32::INFINITY,
+        }
+    }
+}
 
 /// Tunables. The defaults from the spec.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
@@ -36,6 +63,14 @@ pub struct ActionsConfig {
     pub cover_bonus: f32,
     /// Eat stops at this Satiety.
     pub full_satiety: f32,
+    /// Sim s after force or cancel: a sub-action that has not stopped by then is stopped and counted.
+    pub cancel_timeout: f32,
+    /// Metres: how far a tracked target is looked for around its last position.
+    pub track_radius: f32,
+    /// Ticks between two tracking looks (of a running MoveTo, PathTo or Bite).
+    pub track_every: u32,
+    /// Time limit per sub-action; the step is skipped when it runs out.
+    pub step_time: StepTime,
 }
 
 impl Default for ActionsConfig {
@@ -47,6 +82,10 @@ impl Default for ActionsConfig {
             flee_dist: 6.0,
             cover_bonus: 2.0,
             full_satiety: 95.0,
+            cancel_timeout: 3.0,
+            track_radius: 1.0,
+            track_every: 5,
+            step_time: StepTime::default(),
         }
     }
 }
@@ -60,6 +99,10 @@ pub struct ActionsMetrics {
     pub canceled: u32,
     pub success: u32,
     pub fail: [u32; 4],
+    /// Steps skipped for their time limit, per sub-action kind (MoveTo, PathTo, Bite, Sleep, Intercourse, DropPoop, Idle).
+    pub skipped: [u32; SUB_KINDS],
+    /// Actions stopped by the cancel timeout.
+    pub cancel_timeouts: u32,
     pub bites: u32,
     pub kills: u32,
     pub ms_run: f64,
@@ -159,7 +202,7 @@ pub fn run_system(
     mut metrics: ResMut<ActionsMetrics>,
     mut tally: Local<Parallel<Tally>>,
     mut q: Query<
-        (Entity, &Transform2, &mut Stats, &Bio, &ActionRates, &Path, &mut ActionChain, &mut MoveIntent, &mut PathRequest),
+        (Entity, &Transform2, &mut Stats, &Bio, &ActionRates, &Path, &mut ActionChain, &mut MoveIntent, &mut PathRequest, Option<&mut Decision>),
         Without<Dead>,
     >,
 ) {
@@ -169,7 +212,7 @@ pub fn run_system(
     let base = seed.0 ^ tick.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let g = &*gathered;
     let tl = &*tally;
-    q.par_iter_mut().for_each(|(e, t, mut s, bio, rates, path, mut chain, mut mi, mut pr)| {
+    q.par_iter_mut().for_each(|(e, t, mut s, bio, rates, path, mut chain, mut mi, mut pr, dec)| {
         let mut rng = SimRng::derive(base, e.index_u32());
         let mut out = Emit::default();
         {
@@ -186,6 +229,12 @@ pub fn run_system(
                 world: ws,
             };
             advance(&mut chain, &ctx, &mut rng, &mut out);
+        }
+        // The decision that ordered the chain is finished when the chain runs dry (needs re-scores on the next tick).
+        if let Some(mut d) = dec {
+            if chain.is_idle() && !d.finished {
+                d.finished = true;
+            }
         }
         // Step 5: stat changes, rate per s times DT, plus the once-only part.
         for k in 0..7 {
@@ -238,6 +287,8 @@ pub fn run_system(
     metrics.canceled = sum.counts.canceled;
     metrics.success = sum.counts.success;
     metrics.fail = sum.counts.fail;
+    metrics.skipped = sum.counts.skipped;
+    metrics.cancel_timeouts = sum.counts.cancel_timeouts;
     metrics.bites = 0;
     metrics.kills = 0;
     metrics.ms_bite = 0.0;

@@ -34,27 +34,27 @@ pub fn template(id: ActionId, c: &ActionsConfig) -> ArrayVec<Sub, MAX_STEPS> {
     let mut v: ArrayVec<Sub, MAX_STEPS> = ArrayVec::new();
     match id {
         ActionId(0) => {
-            v.push(Sub::MoveTo { goal: Goal::Random { radius: c.wander_radius }, gait: Gait::Walk, point: ln_core::Vec2::ZERO, timeout: 0.0 });
+            v.push(Sub::MoveTo { goal: Goal::Random { radius: c.wander_radius }, gait: Gait::Walk, point: ln_core::Vec2::ZERO });
         }
         EAT => {
             v.push(Sub::PathTo { point: ln_core::Vec2::ZERO });
-            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO, timeout: 0.0 });
+            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO });
             v.push(Sub::Bite { bites_left: EAT_BITES, done: 0, next_in: 0.0, attack: false });
         }
         ATTACK => {
-            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: ln_core::Vec2::ZERO, timeout: 0.0 });
+            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: ln_core::Vec2::ZERO });
             v.push(Sub::Bite { bites_left: ATTACK_BITES, done: 0, next_in: 0.0, attack: true });
         }
         FLEE => {
-            v.push(Sub::MoveTo { goal: Goal::Away { dist: c.flee_dist }, gait: Gait::Run, point: ln_core::Vec2::ZERO, timeout: 0.0 });
+            v.push(Sub::MoveTo { goal: Goal::Away { dist: c.flee_dist }, gait: Gait::Run, point: ln_core::Vec2::ZERO });
         }
         REST => {
             v.push(Sub::PathTo { point: ln_core::Vec2::ZERO });
             v.push(Sub::Sleep { until_energy: REST_TO });
         }
         SOCIALIZE => {
-            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO, timeout: 0.0 });
-            v.push(Sub::Intercourse { until_social: INTERCOURSE_TO });
+            v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO });
+            v.push(Sub::Intercourse { until_social: INTERCOURSE_TO, next_spray: 0.0 });
         }
         TOILET => {
             v.push(Sub::DropPoop { left: DROP_S });

@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -305,6 +305,59 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
   </div>
 </div>
 
+<!-- AI tab -->
+<div id="page-ai" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Full loop: needs score, the bridge orders, the chain runs (species colour or running action)</h3>
+      <div class="range">
+        Colour <select id="ai_view"><option value="species">species</option><option value="action">running action</option></select>
+        N <input id="ai_n" type="number" min="20" max="2000" value="150"> seed <input id="ai_seed" type="number" value="1">
+        <button id="ai_respawn">Respawn</button>
+        <label><input id="ai_per" type="checkbox"> per-creature cancel margin (0.1 to 0.3)</label>
+      </div>
+      <canvas id="aic" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Alt click: set the target for a manual order. Shift click: drop food. Right click: clear the selection and release a manual order. Corpses are grey, poop is brown.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">cancel margin</span><input id="ai_margin" type="range" min="0" max="1" step="0.01" value="0.2"><span class="mono" id="ai_marginVal">0.2</span></div>
+      <div class="range"><span style="min-width:200px">action timeout (s)</span><input id="ai_timeout" type="range" min="1" max="30" step="0.5" value="10"><span class="mono" id="ai_timeoutVal">10</span></div>
+      <div class="range"><span style="min-width:200px">track radius (m)</span><input id="ai_track" type="range" min="0.2" max="3" step="0.1" value="1"><span class="mono" id="ai_trackVal">1</span></div>
+      <div class="range"><span style="min-width:200px">needs every (ticks)</span><input id="ai_every" type="range" min="1" max="60" step="1" value="15"><span class="mono" id="ai_everyVal">15</span></div>
+      <div class="range"><span style="min-width:200px">idle threshold</span><input id="ai_idle" type="range" min="0" max="0.3" step="0.01" value="0.05"><span class="mono" id="ai_idleVal">0.05</span></div>
+      <div class="range"><span style="min-width:200px">food per sim s</span><input id="ai_food" type="range" min="0" max="20" step="0.5" value="4"><span class="mono" id="ai_foodVal">4</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="ai_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Manual order (selected creature)</h3>
+      <div class="range">
+        Action <select id="ai_action"><option value="0">wander</option><option value="1">idle</option><option value="2">eat</option><option value="3">attack</option><option value="4">flee</option><option value="5">rest</option><option value="6">socialize</option><option value="7">toilet</option><option value="8">sleep</option></select>
+        Mode <select id="ai_mode"><option value="push">push</option><option value="force">force</option><option value="cancel">cancel</option></select>
+        <button id="ai_order">Order</button>
+        <span class="mono" id="ai_target">target: the creature's own position (Alt click to set one)</span>
+      </div>
+    </div>
+    <div class="panel wide">
+      <h3>Selected creature</h3>
+      <div class="mono" id="ai_sel">none selected</div>
+      <div id="ai_decision" class="mono" style="margin:6px 0"></div>
+      <div id="ai_table" style="margin:6px 0"></div>
+      <div id="ai_bars" style="display:grid;gap:4px;margin:6px 0"></div>
+      <pre class="mono" id="ai_chain"></pre>
+      <canvas id="ai_strip" width="900" height="40"></canvas>
+      <div class="mono">Strip: the last 30 sim s, one colour per tick, newest on the right. Dark grey is idle, white a start right after a cancelled action, red a start after a failure.</div>
+    </div>
+    <div class="panel wide">
+      <h3>Event log (preempts and forces, newest first)</h3>
+      <pre class="mono" id="ai_log" style="max-height:220px;overflow:auto"></pre>
+    </div>
+  </div>
+</div>
+
 <!-- Physics tab -->
 <div id="page-physics" class="page">
   <div class="grid">
@@ -347,6 +400,39 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
   </div>
 </div>
 
+<!-- DNA tab -->
+<div id="page-dna" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: species colour; pregnant females filled pink; other females ringed; sample map under the bodies</h3>
+      <div class="range">
+        Overlay <select id="dn_view"><option value="0">none</option><option value="1">sample count</option></select>
+        N <input id="dn_n" type="number" min="10" max="1000" value="150"> seed <input id="dn_seed" type="number" value="1">
+        <button id="dn_respawn">Respawn</button>
+        <button id="dn_social">Force socialize</button>
+      </div>
+      <canvas id="dnc" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Shift click: drop a sample (the selected male's DNA, or the nearest male's) on the 3 x 3 texels under the pointer. Right click: clear the selection. Orders are the page's own stand-ins: idle creatures socialise towards a creature of their species, else wander.</div>
+    </div>
+    <div class="panel">
+      <h3>Overrides (live; own = the DNA's value)</h3>
+      <div class="range"><span style="min-width:200px">match minimum</span><input id="dn_match_min" type="range" min="-1" max="1" step="0.01" value="-1"><span class="mono" id="dn_match_minVal">own</span></div>
+      <div class="range"><span style="min-width:200px">anomaly chance</span><input id="dn_anomaly_chance" type="range" min="-1" max="1" step="0.01" value="-1"><span class="mono" id="dn_anomaly_chanceVal">own</span></div>
+      <div class="range"><span style="min-width:200px">anomaly scale</span><input id="dn_anomaly_scale" type="range" min="-1" max="3" step="0.05" value="-1"><span class="mono" id="dn_anomaly_scaleVal">own</span></div>
+      <div class="range"><span style="min-width:200px">new species chance</span><input id="dn_new_species_chance" type="range" min="-1" max="1" step="0.01" value="-1"><span class="mono" id="dn_new_species_chanceVal">own</span></div>
+      <div class="range"><span style="min-width:200px">age speed (x real time)</span><input id="dn_age_speed" type="range" min="0" max="10" step="0.1" value="1"><span class="mono" id="dn_age_speedVal">1</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="dn_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Selected creature</h3>
+      <div class="mono" id="dn_sel">none selected</div>
+      <pre class="mono" id="dn_info"></pre>
+    </div>
+  </div>
+</div>
 <script>
 let W = null;               // window.wasmBindings, set after TrunkApplicationStarted
 let tab = 'core';
@@ -603,6 +689,12 @@ function frameLoop(ts) {
     if (tab === 'actions') {
       drawActions();
     }
+    if (tab === 'ai') {
+      drawAi();
+    }
+    if (tab === 'dna') {
+      drawDna();
+    }
     if (ts - lastPanelMs > 100) {
       lastPanelMs = ts;
       if (tab === 'core') {
@@ -625,6 +717,14 @@ function frameLoop(ts) {
         drawActionsMetrics(JSON.parse(W.status()));
         acSel = JSON.parse(W.actions_selected());
         drawActionsSelected();
+      } else if (tab === 'ai') {
+        drawAiMetrics(JSON.parse(W.status()));
+        aiSel = JSON.parse(W.ai_selected());
+        drawAiSelected(aiSel);
+      } else if (tab === 'dna') {
+        drawDnaMetrics(JSON.parse(W.status()));
+        dnSel = JSON.parse(W.dna_selected());
+        drawDnaSelected();
       } else {
         drawMetrics(JSON.parse(W.status()));
       }
@@ -1215,6 +1315,228 @@ function drawActionsSelected() {
   });
 }
 
+// ---- ai (the full loop; see crates/testbed/src/ai_host.rs) ----
+const SKIP_NAMES = ["move_to", "path_to", "bite", "sleep", "intercourse", "drop_poop", "idle"];
+const AI_KEYS = ['margin', 'timeout', 'track', 'every', 'idle', 'food'];
+const AI_PX = AC_PX.concat(['#3c3c3c', '#ffffff', '#ff0000']);
+const AI_CODE_NAMES = AC_NAMES.concat(['idle', 'start after cancel', 'start after fail']);
+const aiOff = document.createElement('canvas');
+aiOff.width = MAP_W; aiOff.height = MAP_H;
+const aiOffCtx = aiOff.getContext('2d');
+const aiCtx = $('aic').getContext('2d');
+let aiSel = null;
+let aiTarget = null;   // [x, y] metres from Alt click; null means the creature's own position
+function sendAiCfg() {
+  AI_KEYS.forEach((k) => { $('ai_' + k + 'Val').textContent = $('ai_' + k).value; });
+  if (W) {
+    W.ai_set_config(+$('ai_margin').value, +$('ai_timeout').value, +$('ai_track').value,
+      +$('ai_every').value, +$('ai_idle').value, +$('ai_food').value);
+  }
+}
+AI_KEYS.forEach((k) => $('ai_' + k).addEventListener('input', sendAiCfg));
+$('ai_per').addEventListener('change', () => W.ai_set_per_creature($('ai_per').checked));
+$('ai_respawn').addEventListener('click', () => {
+  W.ai_respawn(+$('ai_n').value, BigInt(Math.trunc(+$('ai_seed').value) || 0));
+});
+function aiPoint(ev) {
+  const r = $('aic').getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10];
+}
+$('aic').addEventListener('click', (ev) => {
+  const [mx, my] = aiPoint(ev);
+  if (ev.altKey) {
+    aiTarget = [mx, my];
+    $('ai_target').textContent = `target (${mx.toFixed(1)}, ${my.toFixed(1)}) m`;
+  } else if (ev.shiftKey) {
+    W.ai_drop_food(mx, my);
+  } else {
+    aiTarget = null;
+    $('ai_target').textContent = "target: the creature's own position (Alt click to set one)";
+    W.ai_select(mx, my);
+  }
+});
+$('aic').addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  aiTarget = null;
+  $('ai_target').textContent = "target: the creature's own position (Alt click to set one)";
+  W.ai_deselect();
+});
+$('ai_order').addEventListener('click', () => {
+  if (!aiSel) return;
+  const t = aiTarget || aiSel.pos;
+  W.ai_manual(+$('ai_action').value, t[0], t[1], $('ai_mode').value);
+});
+function drawAi() {
+  const pic = new Uint8ClampedArray(W.ai_view($('ai_view').value));
+  aiOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
+  aiCtx.drawImage(aiOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  if (!aiSel) return;
+  const toPx = (m) => m * 10 * SCALE;
+  const x0 = toPx(aiSel.pos[0]), y0 = toPx(aiSel.pos[1]);
+  if (aiSel.path && aiSel.path.length) {
+    aiCtx.setLineDash([]);
+    aiCtx.strokeStyle = '#7ff7ff';
+    aiCtx.lineWidth = 1.5;
+    aiCtx.beginPath();
+    aiCtx.moveTo(x0, y0);
+    aiSel.path.forEach((p) => aiCtx.lineTo(toPx(p[0]), toPx(p[1])));
+    aiCtx.stroke();
+  }
+  if (aiSel.target) {
+    aiCtx.setLineDash([5, 4]);
+    aiCtx.strokeStyle = '#ffffff';
+    aiCtx.lineWidth = 1.5;
+    aiCtx.beginPath();
+    aiCtx.moveTo(x0, y0);
+    aiCtx.lineTo(toPx(aiSel.target[0]), toPx(aiSel.target[1]));
+    aiCtx.stroke();
+    aiCtx.setLineDash([]);
+  }
+  aiCtx.strokeStyle = '#ffffff';
+  aiCtx.lineWidth = 2;
+  aiCtx.beginPath();
+  aiCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
+  aiCtx.stroke();
+}
+function drawAiMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
+  const run = AC_NAMES.map((n) => `${n} ${s.running[n]}`).join('  ');
+  const t = s.tick;
+  const w = s.window;
+  const lines = [
+    `alive ${s.alive}   running: ${run}`,
+    `decisions since start: started ${t.started}  preempted ${t.preempted}  forced ${t.forced}  kept ${t.kept}  dropped ${t.dropped}  timed out ${t.timed_out}`,
+    `actions since start: started ${t.actions_started}  canceled ${t.actions_canceled}  success ${t.actions_success}  cancel timeouts ${t.cancel_timeouts}`,
+  ];
+  if (w) {
+    lines.push(`per sim s: started ${f(w.started_s)}  preempted ${f(w.preempted_s)}  forced ${f(w.forced_s)}  kept ${f(w.kept_s)}  dropped ${f(w.dropped_s)}  timed out ${f(w.timed_out_s)}`);
+    lines.push(`deaths per sim s: health ${f(w.deaths_s.health)}  starved ${f(w.deaths_s.starved)}   bites ${f(w.bites_s)}`);
+    lines.push(`skipped steps per sim s: ${w.skipped_s.map((v, i) => `${SKIP_NAMES[i]} ${f(v)}`).join('  ')}`);
+    lines.push(`ms per tick: needs ${f(w.ms_needs)}  bridge ${f(w.ms_bridge)}  actions ${f(w.ms_actions)}   ${f(w.us_per_creature)} us per creature`);
+  } else {
+    lines.push('per sim s: warming up (the first full sim second is not done yet)');
+  }
+  $('ai_metrics').textContent = lines.join('\n');
+  $('ai_log').textContent = s.events.join('\n');
+}
+function drawAiSelected(s) {
+  const c = $('ai_strip'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (!s) {
+    $('ai_sel').textContent = 'none selected';
+    $('ai_decision').textContent = '';
+    $('ai_table').innerHTML = '';
+    $('ai_bars').innerHTML = '';
+    $('ai_chain').textContent = '';
+    return;
+  }
+  $('ai_sel').textContent =
+    `creature ${s.index}  species ${s.species}  at (${s.pos[0].toFixed(1)}, ${s.pos[1].toFixed(1)}) m  layer ${s.layer}  vision ${s.vision_m.toFixed(1)} m` +
+    (s.dead ? '  dead' : '') + (s.canceling ? '  canceling' : '');
+  const d = s.decision;
+  $('ai_decision').textContent =
+    `decision ${d.action ?? 'none'}  score ${d.score.toFixed(3)}${d.forced ? '  forced' : ''}${d.finished ? '  chain finished' : ''}\n` +
+    `priority ${s.priority ?? 'none'}  cancel margin ${s.margin.toFixed(2)}  ordered at tick ${s.ordered_tick}`;
+  const head = '<tr><th>action</th><th>self</th><th>colour</th><th>stats</th><th>distance</th><th>score</th><th></th></tr>';
+  const rows = s.table.map((r) =>
+    `<tr${r.winner ? ' style="font-weight:bold"' : ''}><td>${r.action}</td><td>${r.self ? 'yes' : ''}</td><td>${r.colorW.toFixed(2)}</td><td>${r.statW.toFixed(2)}</td><td>${r.distW.toFixed(2)}</td><td>${r.W.toFixed(3)}</td><td>${r.winner ? 'winner' : ''}${r.forced ? ' forced' : ''}</td></tr>`
+  ).join('');
+  $('ai_table').innerHTML = `<table class="mono">${head}${rows}</table>`;
+  $('ai_bars').innerHTML = s.stats.map((v, i) =>
+    `<div class="sbar"><span>${ST_NAMES[i]}</span><div><i style="width:${v.toFixed(1)}%;background:${ST_COLS[i]}"></i></div><span>${v.toFixed(1)}</span></div>`
+  ).join('');
+  const steps = s.steps.map((n, i) => (i === s.cursor ? `[${n}]` : n)).join(' then ');
+  const last = s.last ? `${s.last.action} ${s.last.outcome}` : 'none yet';
+  const target = s.target ? `  target (${s.target[0].toFixed(1)}, ${s.target[1].toFixed(1)}) m` : '';
+  $('ai_chain').textContent =
+    `action ${s.action ?? 'none'}${target}\n` +
+    `steps ${steps || 'none'}   in step ${s.in_step ?? '-'}   pending ${s.pending ?? 'none'}\n` +
+    `queue ${s.queue.length ? s.queue.join(', ') : 'empty'}\n` +
+    `last outcome ${last}`;
+  g.strokeStyle = 'rgba(128,128,128,0.4)';
+  g.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
+  const w = c.width / 900;
+  s.strip.forEach((code, i) => {
+    g.fillStyle = AI_PX[code] || '#888';
+    g.fillRect(i * w, 0, Math.max(1, w), c.height);
+  });
+}
+
+// ---- dna (the dna crate; see crates/testbed/src/dna_host.rs) ----
+const DN_KEYS = ['match_min', 'anomaly_chance', 'anomaly_scale', 'new_species_chance', 'age_speed'];
+const dnOff = document.createElement('canvas');
+dnOff.width = MAP_W; dnOff.height = MAP_H;
+const dnOffCtx = dnOff.getContext('2d');
+const dnCtx = $('dnc').getContext('2d');
+dnCtx.imageSmoothingEnabled = false;
+let dnSel = null;
+function dnLabel(k, v) { return k === 'age_speed' ? v : (+v < 0 ? 'own' : v); }
+function sendDnaCfg() {
+  DN_KEYS.forEach((k) => { $('dn_' + k + 'Val').textContent = dnLabel(k, $('dn_' + k).value); });
+  if (W) {
+    W.dna_set_overrides(...DN_KEYS.map((k) => +$('dn_' + k).value));
+  }
+}
+DN_KEYS.forEach((k) => $('dn_' + k).addEventListener('input', sendDnaCfg));
+$('dn_respawn').addEventListener('click', () => {
+  W.dna_respawn(+$('dn_n').value, BigInt(Math.trunc(+$('dn_seed').value) || 0));
+});
+$('dn_social').addEventListener('click', () => W.dna_force_socialize());
+function dnPoint(ev) {
+  const r = $('dnc').getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10];
+}
+$('dnc').addEventListener('click', (ev) => {
+  const [mx, my] = dnPoint(ev);
+  if (ev.shiftKey) {
+    W.dna_drop_sample(mx, my);
+  } else {
+    W.dna_select(mx, my);
+  }
+});
+$('dnc').addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  W.dna_deselect();
+});
+function drawDna() {
+  const pic = new Uint8ClampedArray(W.dna_view(+$('dn_view').value));
+  dnOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
+  dnCtx.drawImage(dnOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  if (!dnSel) return;
+  const x0 = dnSel.pos[0] * 10 * SCALE, y0 = dnSel.pos[1] * 10 * SCALE;
+  dnCtx.strokeStyle = '#ffffff';
+  dnCtx.lineWidth = 2;
+  dnCtx.beginPath();
+  dnCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
+  dnCtx.stroke();
+}
+function drawDnaMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
+  const sp = Object.entries(s.species).map(([k, v]) => `${k} ${v}`).join('  ');
+  $('dn_metrics').textContent =
+    `alive ${s.alive}   males ${s.males}   females ${s.females}   pregnant ${s.pregnant}   mean age ${f(s.mean_age_s)} s\n` +
+    `alive by species: ${sp || 'none'}   (${s.species_count} in the registry)\n` +
+    `sprays ${s.sprays}   samples on the map ${s.samples}   takes ${s.takes}   rejected ${s.rejected}\n` +
+    `conceptions ${s.conceptions}   births ${s.births}   new species ${s.new_species}   mean match ${f(s.mean_match)}\n` +
+    `ms per tick ${f(s.ms)}`;
+}
+function drawDnaSelected() {
+  const c = dnSel;
+  if (!c) {
+    $('dn_sel').textContent = 'none selected';
+    $('dn_info').textContent = '';
+    return;
+  }
+  const fert = c.fertile_in === null || c.fertile_in === undefined ? '' : `   fertile in ${c.fertile_in} ticks`;
+  $('dn_sel').textContent =
+    `${c.species} ${c.sex}${c.pregnant ? ', pregnant' : ''}   age ${c.age_s.toFixed(1)} s of ${c.lifespan_s.toFixed(1)} s${fert}`;
+  const rows = ['size', 'max_speed', 'metabolism', 'recovery', 'health_regen'].map((k) =>
+    `${k.padEnd(13)} base ${c.base[k].toFixed(2)}   aged ${c.aged[k].toFixed(2)}`);
+  const chains = c.chains.map((x) =>
+    `${x.kind}${x.tag ? ' #' + x.tag : ''}  ` + x.v.slice(0, 4).map((v) => v.toFixed(2)).join(' '));
+  $('dn_info').textContent = rows.join('\n') + `\n\nchains ${c.chains.length} (first four values each)\n` + chains.join('\n');
+}
+
 // ---- boot ----
 buildRange(document.querySelector('[data-range="core"]'), 'core');
 buildRange(document.querySelector('[data-range="maps"]'), 'maps');
@@ -1233,6 +1555,8 @@ addEventListener('TrunkApplicationStarted', () => {
   sendStatsCfg();
   sendNeedsCfg();
   sendActionsCfg();
+  sendAiCfg();
+  sendDnaCfg();
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });

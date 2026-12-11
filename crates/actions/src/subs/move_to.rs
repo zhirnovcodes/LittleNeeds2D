@@ -1,10 +1,10 @@
-//! MoveTo: walk or run to a point. Goal Target (the target), Random (wander) or Away (flee).
+//! MoveTo: walk or run to a point. Goal Target (the target, tracked), Random (wander) or Away (flee).
 
 use std::f32::consts::{PI, TAU};
 
 use ln_core::{SimRng, Vec2};
 
-use crate::io::{add_move_cost, clamp_world, edge_m, stop_intent, texel_of, ActionInput, ActionOutput, FailCode, StepState};
+use crate::io::{add_move_cost, clamp_world, edge_m, stop_intent, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
 use crate::sub::{Gait, Goal};
 use physics::MoveIntent;
 
@@ -19,9 +19,9 @@ pub fn speed(gait: Gait, i: &ActionInput) -> f32 {
     }
 }
 
-/// Fixes the point and the timeout. Returns (point, timeout, output with the first move).
+/// Fixes the point. Returns (point, output with the first move).
 /// A Target goal with no target, or an Away goal with no target, fails with Gone.
-pub fn enable(goal: Goal, gait: Gait, i: &ActionInput, rng: &mut SimRng) -> (Vec2, f32, ActionOutput) {
+pub fn enable(goal: Goal, gait: Gait, i: &ActionInput, rng: &mut SimRng) -> (Vec2, ActionOutput) {
     let mut out = ActionOutput::default();
     let point = match goal {
         Goal::Target => match i.target {
@@ -45,10 +45,8 @@ pub fn enable(goal: Goal, gait: Gait, i: &ActionInput, rng: &mut SimRng) -> (Vec
         },
     };
     let v = speed(gait, i);
-    let d = i.pos.distance(point);
-    let timeout = if v > 0.0 { 2.0 * d / v + 2.0 } else { 2.0 };
     out.move_to = Some(MoveIntent { target: point, speed: v });
-    (point, timeout, out)
+    (point, out)
 }
 
 /// The best of 8 candidates at `dist` in a cone away from `from`. Score: distance from `from`, plus
@@ -75,15 +73,24 @@ fn away_point(i: &ActionInput, from: Vec2, dist: f32) -> Vec2 {
     best.map(|(_, p)| p).unwrap_or(i.pos)
 }
 
-pub fn update(point: Vec2, gait: Gait, timeout: f32, i: &ActionInput) -> ActionOutput {
-    if i.pos.distance(point) <= edge_m(i.size) + i.cfg.arrive {
-        return ActionOutput { state: StepState::Success, move_to: Some(stop_intent(i)), ..ActionOutput::default() };
+/// Walks to the point; for Goal::Target the point is the target's position, tracked every track_every ticks.
+pub fn update(goal: Goal, gait: Gait, point: &mut Vec2, i: &ActionInput) -> ActionOutput {
+    if i.cancel {
+        return ActionOutput::canceled(i);
     }
-    if i.in_step >= timeout {
-        return ActionOutput { state: StepState::Fail(FailCode::Timeout), move_to: Some(stop_intent(i)), ..ActionOutput::default() };
+    let mut out = ActionOutput::default();
+    if goal == Goal::Target {
+        if let Some(p) = tracked(i, &mut out) {
+            *point = p;
+        }
+    }
+    if i.pos.distance(*point) <= edge_m(i.size) + i.cfg.arrive {
+        out.state = StepState::Success;
+        out.move_to = Some(stop_intent(i));
+        return out;
     }
     let v = speed(gait, i);
-    let mut out = ActionOutput { move_to: Some(MoveIntent { target: point, speed: v }), ..ActionOutput::default() };
+    out.move_to = Some(MoveIntent { target: *point, speed: v });
     add_move_cost(&mut out, v, i);
     out
 }

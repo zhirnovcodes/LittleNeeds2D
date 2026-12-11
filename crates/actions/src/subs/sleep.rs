@@ -5,6 +5,9 @@ use stats::StatKind;
 use crate::io::{ActionInput, ActionOutput, StepState};
 
 pub fn update(until_energy: f32, i: &ActionInput) -> ActionOutput {
+    if i.cancel {
+        return ActionOutput::canceled(i);
+    }
     let mut out = ActionOutput::stop(i);
     if i.stats.get(StatKind::Energy) >= until_energy {
         out.state = StepState::Success;

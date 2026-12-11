@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sim crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-11 · awaiting approval</span>
+<h1>sim: the headless pond</h1>
+<p class="lead">sim puts every crate together and runs the pond with no window. It reads one scenario file that holds everything you can change. The file has the world, the seed, the species (each one made from a mother DNA and a father DNA), the rocks and grass (spread and min/max size), and the tuning of every crate. It pins one total order for all systems. It also handles what no other crate owns: Corpse and Poop spawning, decay, algae regrowth and despawning the dead. The runner prints JSON metrics, the effective config and the real system order, so you can compare configs side by side.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> <code>SimPlugin</code> (all plugins plus the pinned set order); the scenario RON (world, seed, species, rocks, grass, tuning) with <code>--set key=value</code> overrides; world generation (rocks, algae, weed); founders built from mother + father DNA; Died → Corpse + despawn; SpawnRequest Poop → <code>dna::build_poop</code>; Corpse and Poop decay; algae regrowth; <code>SimMetrics</code>; the headless runner; the testbed tab.</li>
+<li><b>Out:</b> rendering, camera, interpolation (game); the log object and bank shape (later; v0 uses weed as the comfort/rest spot); grass growth by spreading (stretch).</li>
+<li><b>Depends:</b> <code>ln_core</code>, <code>maps</code>, <code>physics</code>, <code>pathfinding</code>, <code>vision</code>, <code>stats</code>, <code>needs</code>, <code>need_based_ai</code>, <code>actions</code>, <code>dna</code>, <code>bevy_ecs</code>, <code>bevy_app</code>, <code>bevy_time</code> (runner clock), <code>bevy_math</code>, <code>bevy_platform</code>, <code>serde</code>, <code>ron</code>, <code>serde_path_to_error</code>, <code>serde_json</code>.</li>
+<li><b>Bevy first:</b> time is <code>Time&lt;Virtual&gt;</code> plus <code>FixedUpdate</code> at 30 Hz from <code>CorePlugin</code>. The headless runner drives it with <code>TimeUpdateStrategy::ManualDuration(1/60 s)</code> per <code>app.update()</code>, so the speed changes the ticks per update exactly as in the browser. Ordering uses <code>configure_sets</code> only. The real order is read back from the built <code>FixedUpdate</code> schedule (<code>Schedule::systems()</code> after <code>initialize</code>), not written by hand. Messages (<code>Died</code>, <code>SpawnRequest</code>, <code>Born</code>) are Bevy messages. There is no custom clock, no scheduler and no reproducibility design.</li>
+</ul>
+
+<h2>2. File layout</h2>
+<pre>crates/sim/
+  Cargo.toml, README.md            contract: reads Died, SpawnRequest(Poop); writes Corpse, Poop, Algae, Weed, Rock
+  src/lib.rs                       SimPlugin, SimSet, re-exports
+  src/scenario.rs                  Scenario, SpeciesEntry, RockSpec, GrassSpec, load_scenario, apply_overrides
+  src/tuning.rs                    Tuning (every crate's config), insert_tuning
+  src/world_gen.rs                 spawn_rocks, spawn_grass (spread + size range)
+  src/founders.rs                  load_pair, spawn_founders
+  src/lifecycle.rs                 corpse_system, poop_system, decay_system, regrow_system
+  src/metrics.rs                   SimMetrics, metrics_system, to_json
+  src/runner.rs                    build_app(&Scenario), run(&mut App, seconds, speed, on_second)
+  scenarios/pond.ron               the default pond (5 species)
+  scenarios/test_pond.ron          small pond for cargo test
+  assets/species/&lt;name&gt;_mother.ron, &lt;name&gt;_father.ron   minnow, carp, pike, snail, crayfish
+  examples/run.rs                  JSON lines only
+  tests/i1_i7.rs</pre>
+
+<h2>3. Input: the scenario file</h2>
+<p>One RON file. Every section except <code>species</code> may be left out, and then it takes its default. <code>tuning</code> holds each crate's config resource, and only the fields you write are changed (<code>#[serde(default)]</code>). Paths are relative to the scenario file.</p>
+<pre>(
+  seed: 7,                                   // omitted → time-based
+  world: (w: 256, h: 160),                   // texels (0.1 m); multiples of 16
+  species: [
+    (name: "minnow",   mother: "../assets/species/minnow_mother.ron",   father: "../assets/species/minnow_father.ron",   count: 120),
+    (name: "carp",     mother: "../assets/species/carp_mother.ron",     father: "../assets/species/carp_father.ron",     count: 30),
+    (name: "pike",     mother: "../assets/species/pike_mother.ron",     father: "../assets/species/pike_father.ron",     count: 4),
+    (name: "snail",    mother: "../assets/species/snail_mother.ron",    father: "../assets/species/snail_father.ron",    count: 40),
+    (name: "crayfish", mother: "../assets/species/crayfish_mother.ron", father: "../assets/species/crayfish_father.ron", count: 8),
+  ],
+  rocks: (spread: 0.04, size: (6.0, 20.0)),
+  grass: (
+    algae: (spread: 0.15, size: (2.0, 6.0)),
+    weed:  (spread: 0.10, size: (4.0, 12.0)),
+  ),
+  tuning: ( needs: (every: 15), vision: (every: 15), physics: (push: 0.1) ),
+)</pre>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>species[].mother / father</code></td><td>Two dna species files (the existing <code>SpeciesFile</code> RON). They must have the same chain signature, or the load fails with an error that names the species and the missing chain. They may be the same file.</td></tr>
+<tr><td><code>species[].count</code></td><td>Founders. Each founder's DNA is <code>mix_founder(mother, father)</code>: the shared chains are lerped with the mother's anomaly settings, so every founder is a little different. There is no new-species roll. Sex is rolled from the mixed <code>male_ratio</code>, the age is random in [0, half the lifespan], the position is random, and Social is random in 30–70.</td></tr>
+<tr><td><code>species[].sex_ratio</code> (optional)</td><td>Overrides the DNA <code>male_ratio</code> for the founders only.</td></tr>
+<tr><td><code>spread</code></td><td>Share of the world area covered, 0–1. Items are placed uniformly at random, and overlap is allowed. Items are added until the sum of size² ≥ spread × w × h.</td></tr>
+<tr><td><code>size: (min, max)</code></td><td>Side in texels, uniform in [min, max].</td></tr>
+</table>
+<p>Each species is registered once by name in <code>SpeciesRegistry</code> (<code>add_loaded(name, signature)</code>). Hybrids and new species then appear only through play (dna's take/mix).</p>
+<p><b>Fixed object properties</b> live in <code>tuning.objects</code> (<code>ObjectsConfig</code>), so the world section stays short:</p>
+<pre>pub struct ObjectsConfig {
+    pub rock:   RockKind  { colour: Rgba8, density: f32 /*50*/, layers: CollisionMask /*BOTH*/ },
+    pub algae:  AlgaeKind { colour: Rgba8, nutrition_per_texel: f32 /*2*/, regen_per_s: f32 /*0.05 of max*/, regrow_after_s: f32 /*60*/ },
+    pub weed:   WeedKind  { colour: Rgba8, comfort: f32 /*0.6*/ },
+    pub corpse: Remains   { nutrition_per_texel: f32 /*4*/, life_s: f32 /*30*/ },
+    pub poop:   Remains   { life_s: f32 /*20*/ },    // nutrition and colour come from DnaPoopPrefabChain
+}</pre>
+
+<h3>Tuning: every config in one place</h3>
+<p>Each crate's config resource gets <code>#[derive(Serialize, Deserialize)] #[serde(default)]</code>. This is a one-line edit per crate, and serde is already a dependency of each one. <code>Tuning</code> is just those resources side by side, and <code>insert_tuning</code> writes them over the plugin defaults. The runner prints the effective <code>Tuning</code> as its first JSON line.</p>
+<table>
+<tr><th>Section</th><th>Resource</th><th>Fields (default)</th><th>What to tune for</th></tr>
+<tr><td><code>speed</code></td><td>runner</td><td>0.5 · 1 · 2 · 3 · 4 (x1)</td><td>The cap is 8 ticks per update; achieved speed is reported</td></tr>
+<tr><td><code>maps</code></td><td>MapsPlugin</td><td>comfort_every 15, comfort_offset 0</td><td>Cost of the comfort map</td></tr>
+<tr><td><code>physics</code></td><td>PhysicsConfig</td><td>push 0.1, max_push 3, move_gain 8, arrive 0.5, jitter 0.15, bank_density 100, stabilise 0.25, settle 0.02, edge_share 0.5</td><td>Crowding, shaking, rock firmness</td></tr>
+<tr><td><code>nav</code></td><td>NavConfig</td><td>block_density 20, budget 50, fast_path_cost 2, replan_dist 1, nav_every 15, check_every 10</td><td>Path latency against ms per tick</td></tr>
+<tr><td><code>vision</code></td><td>VisionConfig</td><td>every 15</td><td>The heaviest system: reaction time against cost</td></tr>
+<tr><td><code>needs</code></td><td>NeedsConfig</td><td>every 15, idle_threshold 0.05, stickiness 0.15, safety_drop 15</td><td>Decision rate, dithering</td></tr>
+<tr><td><code>need_ai</code></td><td>NeedAiConfig</td><td>cancel_margin 0.2, action_timeout 10</td><td>How readily a chain is interrupted</td></tr>
+<tr><td><code>actions</code></td><td>ActionsConfig</td><td>arrive 0.2, reach 0.3, wander_radius 4, flee_dist 6, cover_bonus 2, full_satiety 95, cancel_timeout 3, track_radius 1, track_every 5, step_time (move_to 5, path_to 15, bite 10, sleep 30, intercourse 10, drop_poop 3)</td><td>Hunting, fleeing to cover, eating</td></tr>
+<tr><td><code>stats</code></td><td>StatsConfig (every n ticks)</td><td>safety 15, comfort 15, social 15, toilet 15, nutrition 30, communication 30, health 15, comfort_ring 1</td><td>Cost only; rates are per sim second</td></tr>
+<tr><td><code>dna</code></td><td>DnaConfig</td><td>take_every_ticks 5, expire_every_ticks 30, age_every_ticks 15, age_speed 1</td><td>Generation speed</td></tr>
+<tr><td><code>objects</code></td><td>ObjectsConfig</td><td>above</td><td>Food supply, cover, decay</td></tr>
+</table>
+<p><b>Overrides:</b> <code>--set needs.every=10 --set rocks.spread=0.08</code>. The scenario is turned into a <code>ron::Value</code>, the dotted key is set, and the result is deserialized again. A wrong key fails with its path.</p>
+
+<h2>4. Systems execution order (one tick)</h2>
+<p><code>SimPlugin</code> adds the plugins in this order: Core, Maps, Physics, Pathfinding, Vision, Stats, Needs, Actions, NeedBasedAi, Dna, then sim's own systems. It also adds the set edges the crates leave open, so the whole tick is one total order. Of the open edges, the main one is that pathfinding was not ordered against vision and needs. Each frame runs <code>PreUpdate: apply_controls</code>, then FixedUpdate as many times as the virtual clock needs (at most 8), then <code>Last: measure_speed</code>.</p>
+<table>
+<tr><th>#</th><th>Set</th><th>Systems</th><th>Cadence</th><th>Edge added by sim</th></tr>
+<tr><td>0</td><td>FixedFirst</td><td>count_tick</td><td>every tick</td><td></td></tr>
+<tr><th colspan="5">TickSet::Physics</th></tr>
+<tr><td>1</td><td>MapsSet::Bake → PhysicsSet::Bake</td><td>static_bake_system, physics bake</td><td>when statics or config change</td><td></td></tr>
+<tr><td>2</td><td>MapsSet::Hash</td><td>position_hash_system</td><td>every tick</td><td></td></tr>
+<tr><td>3</td><td>PhysicsSet::Density → PushOut → Move → Dynamics</td><td>density_fill, push_out, move, dynamics</td><td>every tick</td><td></td></tr>
+<tr><th colspan="5">TickSet::Behaviour</th></tr>
+<tr><td>4</td><td>MapsSet::Color → Comfort → Nutrition</td><td>color_map_fill, comfort_map_fill, nutrition_map_fill</td><td>comfort every 15</td><td></td></tr>
+<tr><td>5</td><td>VisionSet::Scan</td><td>attach, scan_system</td><td>sliced, every 15</td><td></td></tr>
+<tr><td>6</td><td>NeedsSet::Attach → Interrupt → Score</td><td>attach, interrupt, score</td><td>sliced, every 15 (+ forced)</td><td></td></tr>
+<tr><td>7</td><td>NeedAiSet::Attach → Bridge</td><td>attach, bridge_system</td><td>every tick</td><td></td></tr>
+<tr><td>8</td><td>PathSet::Nav → Queue → Solve → Follow</td><td>build_nav, queue, solve (budget 50), follow</td><td>nav slice every tick</td><td><b>PathSet::Nav after NeedAiSet::Bridge</b></td></tr>
+<tr><td>9</td><td>ActionSet::Attach → Run → Stamp → Apply</td><td>attach, run_system, stamp, apply_creatures → apply_food → despawn_eaten → emit_spawns</td><td>every tick</td><td></td></tr>
+<tr><td>10</td><td>DnaSet::Spray → Take → Age</td><td>spray → expire, take, age_fetus → birth → age_creature</td><td>take 5, expire 30, age 15</td><td></td></tr>
+<tr><th colspan="5">TickSet::Post</th></tr>
+<tr><td>11</td><td>StatsSet::Attach → Update → Health</td><td>attach, begin_tick; safety → comfort → social → toilet → communication → nutrition; health</td><td>each every n (see stats)</td><td></td></tr>
+<tr><td>12</td><td>SimSet::Lifecycle</td><td>corpse_system → poop_system → decay_system → regrow_system</td><td>every tick; regrow every 30</td><td><b>after StatsSet::Health</b></td></tr>
+<tr><td>13</td><td>SimSet::Metrics</td><td>metrics_system</td><td>every tick (cheap counters)</td><td>after Lifecycle</td></tr>
+</table>
+<p>The per-set cadences are the defaults; <code>tuning</code> changes them. <code>examples/run.rs --print-order</code> prints the order the built schedule really runs, one JSON array of system names, so the table can be checked against the code.</p>
+
+<h2>5. Public API</h2>
+<pre>pub struct SimPlugin { pub scenario: Scenario }        // adds every plugin, tuning, world, founders
+#[derive(SystemSet)] pub enum SimSet { Lifecycle, Metrics }
+
+pub fn load_scenario(path: &amp;Path) -&gt; Result&lt;Scenario, SimError&gt;           // SimError { field, msg } like DnaError
+pub fn apply_overrides(s: Scenario, sets: &amp;[(String, String)]) -&gt; Result&lt;Scenario, SimError&gt;
+pub fn load_pair(e: &amp;SpeciesEntry, base: &amp;Path) -&gt; Result&lt;(Dna, Dna), SimError&gt;
+pub fn spawn_founders(world: &amp;mut World, e: &amp;SpeciesEntry, pair: &amp;(Dna, Dna), rng: &amp;mut SimRng);
+pub fn spawn_rocks(world: &amp;mut World, spec: &amp;RockSpec, k: &amp;RockKind, rng: &amp;mut SimRng) -&gt; u32;
+pub fn spawn_grass(world: &amp;mut World, spec: &amp;GrassSpec, kind: GrassKind, cfg: &amp;ObjectsConfig, rng: &amp;mut SimRng) -&gt; u32;
+pub fn build_app(s: &amp;Scenario) -&gt; App;                                        // headless, MinimalPlugins-free
+pub fn run(app: &amp;mut App, seconds: f64, speed: SimSpeed, on_second: impl FnMut(&amp;World));
+
+#[derive(Component)] pub struct Corpse { pub left_s: f32 }
+#[derive(Component)] pub struct Poop   { pub left_s: f32 }
+#[derive(Component)] pub struct Algae  { pub max: f32, pub empty_s: f32 }
+#[derive(Component)] pub struct Weed;
+#[derive(Component)] pub struct Rock;
+
+// added to dna/src/mix.rs (small, same rules as mix, no new-species roll, no registry):
+pub fn mix_founder(mother: &amp;Dna, father: &amp;Dna, rng: &amp;mut SimRng) -&gt; (Dna, Sex);</pre>
+
+<h2>6. How it works</h2>
+<ul>
+<li><b>World generation</b> (Startup, single thread): rocks are <code>Transform2 (Ground) + RigidBody { density 50, BOTH } + Render + MapStatic + Rock</code>. Algae is <code>LowerGrass + Edible { size² × nutrition_per_texel } + Render + MapStatic + Algae</code>. Weed is <code>HigherGrass + ComfortSource(comfort) + Render + MapStatic + Weed</code>. Statics are baked once by maps and physics.</li>
+<li><b>Founders:</b> they are built with <code>dna::build_creature</code> after the world, at random positions. A founder that lands inside a rock is pushed out by physics in the first ticks. Each founder gets the <code>Species</code> id of its entry.</li>
+<li><b>Death:</b> <code>corpse_system</code> reads <code>Died</code>, spawns a Corpse at <code>pos</code> on Ground (size = the creature's size, <code>Edible = size² × corpse nutrition_per_texel</code>, colour = the creature's colour darkened) and despawns the creature, whose DNA and fetus go with it.</li>
+<li><b>Poop:</b> <code>poop_system</code> reads <code>SpawnRequest { kind: Poop }</code> and spawns <code>dna::build_poop(parent's Dna, pos)</code> plus <code>Poop</code>. If the parent is already gone, the request is dropped and counted. <code>SpawnKind::Dna</code> is left to dna.</li>
+<li><b>Decay:</b> Corpse and Poop lose <code>Edible</code> linearly over <code>life_s</code> and are despawned at 0. When actions eats them to 0 first, its <code>despawn_eaten_system</code> already removes them.</li>
+<li><b>Regrowth:</b> every 30 ticks, live algae gains <code>regen_per_s × max × dt</code> up to <code>max</code>. Algae eaten to 0 is despawned by actions. sim keeps a <code>RegrowQueue</code> of (pos, size, due tick) and respawns it after <code>regrow_after_s</code>, which re-bakes the statics. That bake is rare, but it is the price of algae being static. See decision 3.</li>
+<li><b>Threading:</b> lifecycle runs on a single thread with Commands; regen is a <code>par_iter_mut</code> over <code>Algae</code>. Every other parallel rule comes from the crates themselves.</li>
+<li><b>Not deterministic:</b> tests check rates and tolerances, never identical runs.</li>
+</ul>
+
+<h2>7. Output: metrics</h2>
+<p><code>SimMetrics</code> holds the population per species, births, deaths by cause (Health, Starved), corpses and poop alive, poop dropped and eaten, total food on the map, food eaten per species, the species count and the achieved speed. <code>examples/run.rs</code> prints:</p>
+<pre>cargo run -p sim --release --example run -- scenarios/pond.ron --seconds 600 --speed 4 [--seed 9] [--set key=value]... [--print-order]
+{"config": {...effective Tuning + world + species counts...}}
+{"t":1,"tick":30,"pop":{"minnow":120,...},"births":0,"deaths":{"health":0,"starved":0},"food":5120.0,"corpses":0,"poop":0,"speed":4.0,"ms":{"physics":0.4,"vision":0.9,"needs":0.2,"paths":0.3,"actions":0.6,"stats":0.1,"dna":0.1}}
+... one line per sim second ...
+{"final": {...totals, mean ms per crate, NaN count, leaked entities...}}</pre>
+<p>The <code>ms</code> object comes from each crate's Metrics resource. It is the number to watch when you trade a cadence (<code>every</code>) against reaction time. There is no ASCII output anywhere.</p>
+
+<h2>8. Testbed tab (<code>testbed/src/sim_host.rs</code>)</h2>
+<ul>
+<li><b>Controls:</b> scenario (pond, test_pond), seed, a population scale (×0.25–×4 on every count), rock and grass spread and size sliders, speed 0.5–4, Run, Pause, Step, Reset.</li>
+<li><b>Views:</b> a Canvas2D map with a layer picker (colour, density, comfort, nutrition, DNA samples), and a population-over-time line per species.</li>
+<li><b>Metrics:</b> the JSON line above as a table, plus the system order list (the same output as <code>--print-order</code>).</li>
+<li><b>Log:</b> deaths (cause, species), births, new species, regrowth, dropped poop requests.</li>
+</ul>
+
+<h2>9. Tests (crates page I1–I7)</h2>
+<p>They run on <code>scenarios/test_pond.ron</code> (about 100 creatures) through <code>build_app</code> + <code>run</code>. Use <code>cargo test -p sim --release</code>, because debug builds are too slow for 10 sim minutes.</p>
+<table>
+<tr><th>Id</th><th>Test</th><th>How</th></tr>
+<tr><td>I1</td><td>Default pond 10 sim min: no NaN, no leaked entities</td><td>600 s at x4. Every Transform2, Stats and Edible is finite. The entity count equals creatures + DNA + fetuses + statics + algae + corpses + poop + samples (nothing else).</td></tr>
+<tr><td>I2</td><td>Speeds match</td><td>120 s at x0.5 and x4, 3 seeds each. The mean final population per species, the deaths and the food eaten match within 20%.</td></tr>
+<tr><td>I3</td><td>Predation</td><td>One pike and 20 minnows in range, with weed present. Within 10 s, ≥ 80% of the minnows have run Flee, and ≥ 1 minnow is alive under weed after 60 s.</td></tr>
+<tr><td>I4</td><td>Food web</td><td>A pike plus minnows, then snails and crayfish near the kill. A Corpse appears, and its Edible falls through bites (food eaten by snail/crayfish &gt; 0) before decay ends it.</td></tr>
+<tr><td>I5</td><td>Rest</td><td>Creatures start at Energy 10 with rocks between them and a weed patch. Within 60 s, ≥ 70% have run PathTo and Sleep on a comfort &gt; 0 cell. In v0 the weed stands in for the log.</td></tr>
+<tr><td>I6</td><td>Toilet</td><td>Toilet starts near 100. Poop appears within 10 s, and some poop loses nutrition to snail or crayfish bites within 60 s.</td></tr>
+<tr><td>I7</td><td>Population</td><td>Default pond, 60 s: every species count &gt; 0.</td></tr>
+<tr><td>I8 new</td><td>Scenario errors</td><td>Unit tests. A bad field, a wrong <code>--set</code> key and a mother/father signature mismatch each give an error that names the field or species.</td></tr>
+<tr><td>I9 new</td><td>Spread and size</td><td>Unit test. With spread 0.1 and size (2, 6), the covered area is within 0.1 ± 0.01 of the world and every size is in [2, 6].</td></tr>
+</table>
+
+<h2>10. Decisions for you</h2>
+<ol>
+<li><b>Founders from mother + father:</b> each founder is <code>mix_founder(mother, father)</code>, so the founders vary. <i>Recommended.</i> The alternative is exact copies: females get the mother file and males the father file.</li>
+<li><b>Mother/father signature mismatch:</b> make it a load error. <i>Recommended:</i> hybrid species then come only from play. The alternative is to allow it and register the founders' signature as the species.</li>
+<li><b>Algae regrowth:</b> regen while alive, plus a respawn after <code>regrow_after_s</code>. <i>Recommended:</i> food never runs out, and the rare re-bake is cheap. The alternative is no regrowth, and food is finite.</li>
+<li><b>Spread:</b> meaning the covered share of the world with uniform placement. <i>Recommended for now.</i> Clumped patches (a patch count and radius) can be added later without breaking files.</li>
+<li><b>Snail and crayfish species files:</b> add them, since I4 and I6 need them. <i>Recommended.</i> The father files start as copies of the mother files with small changes to size and colour.</li>
+<li><b>serde on every crate config:</b> add the derive in each crate. <i>Recommended</i> over mirror structs in sim, which would drift.</li>
+<li><b>New tests I8, I9:</b> add them?</li>
+</ol>
+
+<h2>11. Definition of done</h2>
+<ul>
+<li><code>cargo test -p sim --release</code> passes I1–I7 (plus I8 and I9 if approved), and the other crates' tests still pass after the serde and <code>mix_founder</code> edits.</li>
+<li><code>examples/run.rs</code> runs pond.ron for 600 s at x4 and prints only JSON. <code>--print-order</code> matches section 4.</li>
+<li>The testbed sim tab runs the pond with the map, population chart, metrics and log.</li>
+<li>The README lists the scenario format, the tuning keys and the contract.</li>
+</ul>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>need_based_ai crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved 2026-12-11</span>
+<h1>need_based_ai: needs drive the action chain</h1>
+<p class="lead">Needs scores what a creature wants and writes a <code>Decision</code>. Actions runs an action chain. Neither knows the other. This crate is the only place that joins them: on every fresh <code>Decision</code> it either leaves the chain alone, or forces the new action because its priority beats the running one by a margin. Anything weaker is dropped, not queued; needs re-scores every 0.5 s anyway. An action that runs longer than 10 s is cancelled so needs can look again. Actions does the rest itself: it follows a moving target, sets <code>Decision.finished</code> when its chain runs dry, and stops on a cancel token when it can.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> the bridge rules (4.1), the per-creature priority of the running action, the 10 s action timeout, <code>NeedAiParams</code> (cancel margin from DNA), <code>NeedAiConfig</code>, the AI tab.</li>
+<li><b>Out:</b> scoring (needs); running, tracking and cancelling actions, and setting <code>Decision.finished</code> (actions); building <code>NeedAiParams</code> from DNA (dna).</li>
+<li><b>Depends:</b> ln_core (Decision, ActionId, ColorMask, SimTick, TickSet), needs (NeedsSet, NeedsState), actions (ActionChain, Order, Target, ActionSet, ids), bevy_ecs, bevy_app, bevy_platform (Instant), serde. Dev: everything below it, for the full-loop tests.</li>
+<li><b>Bevy first:</b> one <code>par_iter_mut</code> system in FixedUpdate, TickSet::Behaviour, between NeedsSet::Score and ActionSet::Attach. Each creature reads and writes only its own components. Nothing custom beyond the rules.</li>
+</ul>
+
+<h3>Changes to other crates</h3>
+<table>
+<tr><th>Crate</th><th>Change</th></tr>
+<tr><td>core</td><td><code>Decision</code> gains <code>pub forced: bool</code>. <code>finished</code> stays as it is: set by actions, cleared by needs.</td></tr>
+<tr><td>needs</td><td>Writes <code>forced</code> (its <code>decide</code> already knows it) and clears it with <code>finished</code> on every new decision.</td></tr>
+<tr><td>actions</td><td><b>Cancel token.</b> <code>ActionInput</code> gains <code>cancel: bool</code>; <code>StepState</code> gains <code>Canceled</code>. <code>force(o)</code> and <code>cancel()</code> clear the queue at once and raise the token on the running action. The chain keeps updating that action with <code>cancel = true</code>; when it returns Canceled (or Success / Fail), its disable runs, <code>last</code> is written, and the forced order (if any) starts in the same tick. Each sub-action decides: MoveTo, PathTo, Bite, Sleep, Intercourse and Idle return Canceled at once; DropPoop finishes its drop first. Safety net: after <code>ActionsConfig.cancel_timeout</code> (3 s) the chain stops the action anyway and counts it.<br>
+<b>Target tracking.</b> <code>Target</code> gains <code>mask: ColorMask</code> (EMPTY for a self-action). While MoveTo(Target), PathTo and Bite run, the sub-action looks for the target's colour in the <code>ColorMap</code> around its last known position, within <code>ActionsConfig.track_radius</code> (1 m), every <code>track_every</code> ticks (5), and moves the target to the nearest match. PathTo asks for a new route when the target moved more than 1 m. Nothing found: the target stays where it was seen last (MoveTo then arrives, Bite fails Gone).<br>
+<b>Step timers.</b> Every sub-action has its own time limit in <code>ActionsConfig.step_time</code> (sim s): MoveTo 5, PathTo 15, Bite 10, Sleep 30, Intercourse 10, DropPoop 3, Idle none. The chain checks <code>in_step</code> against it; when it runs out the step is <b>skipped</b>: its disable runs and the next step starts, as after a success (the last step skipped ends the action with Success). The next step judges for itself (Bite out of reach fails Unreachable). This replaces MoveTo's computed timeout and FailCode::Timeout is kept only for Attack's bite count. Skips are counted per sub-action.<br>
+<b>Decision.finished.</b> When a chain runs dry (nothing running, nothing queued) and the creature has a <code>Decision</code>, actions sets <code>finished = true</code>. Actions reads nothing else of it.</td></tr>
+<tr><td>dna</td><td>One more chain kind, <code>NeedAi</code> (tag 0): element 0 = cancel_margin, the rest reserved. Builds <code>NeedAiParams</code>; mixed like every other chain.</td></tr>
+</table>
+
+<h2>2. Files</h2>
+<pre>crates/need_based_ai/
+  src/lib.rs          re-exports, NeedAiSet
+  src/rules.rs        bridge(): the rules of 4.1 as one pure function, unit-tested
+  src/components.rs   NeedAiParams, NeedAiState
+  src/plugin.rs       NeedBasedAiPlugin, NeedAiConfig, NeedAiMetrics, attach_system, bridge_system
+  tests/b1_b9.rs
+  examples/run.rs     JSON only
+  README.md           contract: reads Decision, NeedsState, ActionChain; writes ActionChain (push / force /
+                      cancel), NeedAiState
+crates/testbed/src/ai_host.rs        the AI tab</pre>
+
+<h2>3. Types</h2>
+<pre>/// Per creature, from DNA. Missing: NeedAiConfig.cancel_margin is used.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct NeedAiParams { pub cancel_margin: f32 }
+
+/// Added by the plugin. The priority of the running action = the needs score it was ordered with,
+/// refreshed on every re-score that picks the same action. Follow-ups the chain pushes itself
+/// (Attack → Eat) inherit it.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct NeedAiState { pub priority: f32, pub ordered_tick: u64 /* when the running action was ordered */ }
+
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct NeedAiConfig {
+    pub cancel_margin: f32,   // default 0.2; NeedAiParams overrides it per creature
+    pub action_timeout: f32,  // sim s: an action ordered here and still running after this is cancelled. Default 10
+}
+
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct NeedAiMetrics {
+    pub started: u32, pub preempted: u32, pub forced: u32, pub timed_out: u32,
+    pub dropped: u32, pub kept: u32, pub ms: f64,   // this tick
+}
+
+/// What to do with one fresh Decision. Pure.
+pub enum Verdict { Start, Keep, Preempt, Force, Drop }
+pub fn bridge(d: &amp;Decision, running: Option&lt;ActionId&gt;, idle: bool, priority: f32, margin: f32) -&gt; Verdict;
+pub fn order_of(d: &amp;Decision) -&gt; Order;   // target None when target_mask is EMPTY (a self-action); else pos, layer, mask</pre>
+<p>A creature needs <code>Decision</code> (needs adds it) and <code>ActionChain</code> (actions adds it). The plugin adds <code>NeedAiState</code> when both are present. Dead creatures are skipped.</p>
+
+<h2>4. How it works</h2>
+<h3>4.1 The rules</h3>
+<p>A decision is <b>fresh</b> when needs scored the creature this tick (<code>NeedsState.last_tick == SimTick</code>). Fresh decisions go through <code>bridge</code>, first match wins:</p>
+<table>
+<tr><th>#</th><th>When</th><th>Verdict</th><th>Does</th></tr>
+<tr><td>1</td><td>The chain is idle</td><td>Start</td><td><code>push(order_of(d))</code>; priority = score</td></tr>
+<tr><td>2</td><td>Same action as running</td><td>Keep</td><td>priority = score (it falls as the need is met)</td></tr>
+<tr><td>3</td><td><code>d.forced</code></td><td>Force</td><td><code>force(order_of(d))</code>, whatever the priority</td></tr>
+<tr><td>4</td><td><code>d.score ≥ priority + margin</code></td><td>Preempt</td><td><code>force(order_of(d))</code>; priority = score</td></tr>
+<tr><td>5</td><td>Otherwise</td><td>Drop</td><td>nothing; the next re-score asks again</td></tr>
+</table>
+<p>"Running" is the chain's current action, so a follow-up the chain pushed itself (Eat after a kill) counts as running: when needs also says Eat, it is kept, not restarted. "Margin" is <code>NeedAiParams.cancel_margin</code>, else the config value.</p>
+<p><b>A need that is met lets go by itself.</b> Rule 2 refreshes the priority on every re-score. A creature eating at Satiety 95 has a low Eat score, so a modest Socialize score beats it by the margin and preempts it: no extra "stop when satisfied" logic is needed. The force raises the cancel token, and Eat's Bite stops at once.</p>
+<p><b>Running dry</b> is actions' job: it sets <code>Decision.finished</code>, needs re-scores the creature on the next tick (needs NE9), and rule 1 starts the result. <b>A moving target</b> is actions' job too: the running action tracks its target's colour, so a same-action re-score never restarts it.</p>
+<p><b>Action timeout.</b> Every tick, not only on fresh decisions: if the action this crate ordered (or its follow-up) has run longer than <code>action_timeout</code> (10 s) since <code>ordered_tick</code>, call <code>cancel()</code>. The action stops when it can (actions' own 3 s cancel timeout still applies), the chain runs dry, finished is set, and needs decides again; if the same action still wins, it starts fresh. Ordering anything resets <code>ordered_tick</code>; Keep does not.</p>
+
+<h3>4.2 Order and threads</h3>
+<pre>TickSet::Behaviour: VisionSet::Scan → NeedsSet (Attach, Interrupt, Score)
+                    → NeedAiSet::Attach → NeedAiSet::Bridge
+                    → PathSet … → ActionSet (Attach, Run, Stamp, Apply)</pre>
+<p>Bridge runs after Score, so a fresh decision reaches the chain in the same tick, and before ActionSet::Run, so a force raises the token that same tick. One <code>par_iter_mut</code> over (Decision, NeedsState, ActionChain, NeedAiState, Option&lt;NeedAiParams&gt;): every write is to the creature itself. No allocation, no RNG. Cost: one compare chain per scored creature, a bool check for the rest.</p>
+
+<h2>5. Plugin</h2>
+<p><code>NeedBasedAiPlugin</code> needs NeedsPlugin and ActionsPlugin (asserts their configs). It inserts <code>NeedAiConfig::default()</code> and <code>NeedAiMetrics</code>, configures <code>NeedAiSet::{Attach, Bridge}</code> chained in TickSet::Behaviour after NeedsSet::Score and before ActionSet::Attach, and adds attach_system and bridge_system. Sim adds this plugin; nothing else orders needs against actions.</p>
+
+<h2>6. Test page: an AI tab</h2>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>The full loop: core, maps, physics, pathfinding, vision, stats, needs, actions, need_based_ai. N creatures (default 150, seed adjustable) in 3 random species as in the Needs tab (species 0 hunts the others), random NeedAiParams margin 0.1–0.3 when "per-creature margin" is on. Food dots with Edible respawn at a rate slider. 3 logs, 4 weed patches.</td></tr>
+<tr><td>Stand-ins (sim's job)</td><td>On <code>Died</code>: a corpse with Edible, decaying in 30 s; the creature despawns. On <code>SpawnRequest</code> Poop: brown Poop with Edible, decaying in 20 s.</td></tr>
+<tr><td>Views</td><td>Colour by species or by running action (legend). Selected creature: vision circle, its path and its tracked target, the score table per advertiser (as in the Needs tab), its chain (action, steps with cursor, queue, cancel token), its priority and margin, 7 stat bars, a 30 s strip of actions coloured by how each started (start, preempt, force) and ended (success, fail, canceled, timed out).</td></tr>
+<tr><td>Config</td><td>Sliders: cancel margin, action timeout, track radius, needs every, idle threshold, food rate, N, seed. Run, Step, speed 0.5–4.</td></tr>
+<tr><td>Metrics</td><td>Creatures per action; per sim s: started, kept, preempted, forced, dropped, timed out; average priority of running actions; deaths by cause; ms per tick for needs, bridge and actions; µs per creature.</td></tr>
+<tr><td>Log</td><td>Every preempt and force (tick, entity, old → new action, old priority, new score); for the selected creature every verdict.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p need_based_ai --release --example run -- --creatures 2000 --seconds 60</pre>
+<p>The full loop headless on a testkit world. One JSON line per 10 sim seconds: <code>{"t":10,"alive":…,"running":{"0":…},"started":…,"preempted":…,"forced":…,"dropped":…,"timed_out":…,"deaths":…,"us_per_creature":…,"ms_per_tick":…}</code>.</p>
+
+<h2>8. Tests</h2>
+<p>B1–B6, B8 and B9 are unit tests of <code>bridge</code> plus a headless App with core, maps (testkit), physics, pathfinding, stats, actions and this crate, writing <code>Decision</code> and <code>NeedsState.last_tick</code> by hand. B7 adds needs. All new: they need your approval. Actions gains A12–A15, and A1 (MoveTo timeout) and A4 change.</p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>B1</td><td>Idle starts</td><td>Idle chain, fresh Decision Eat 0.4: Eat runs that tick, priority 0.4.</td></tr>
+<tr><td>B2</td><td>Same action is kept</td><td>Eat running at 0.6; fresh Eat 0.3 with the target 0.5 m away: not restarted (same step, same cursor), priority 0.3.</td></tr>
+<tr><td>B3</td><td>Preempt</td><td>Eat running at 0.4, margin 0.2: Rest 0.65 forces Rest (the token reaches Eat's step, it returns Canceled, Rest runs that tick); Rest 0.55 is dropped and Eat runs on.</td></tr>
+<tr><td>B4</td><td>Forced</td><td>Eat running at 0.9 with a pushed follow-up queued; forced Toilet 0.1: Toilet runs, queue empty.</td></tr>
+<tr><td>B5</td><td>Follow-up counts as running</td><td>After a kill the chain runs Eat (pushed by Attack); fresh Eat 0.3: kept, not restarted.</td></tr>
+<tr><td>B6</td><td>Need met lets go</td><td>Eat at Satiety 30 (priority high), feed until Satiety 95 with re-scores each 0.5 s writing the falling Eat score: once Socialize at a fixed 0.35 beats it by the margin, Socialize preempts; never before.</td></tr>
+<tr><td>B7</td><td>Running dry, full loop</td><td>With needs: a Wander that arrives leaves the chain idle; actions sets finished that tick; needs scores the creature on the next tick (not 15 ticks later) and this crate starts the new action.</td></tr>
+<tr><td>B8</td><td>Margin per creature</td><td>Two creatures, same chain and decisions: config margin 0.2 drops a +0.15 challenger, NeedAiParams 0.1 preempts it.</td></tr>
+<tr><td>B9</td><td>Action timeout</td><td>Sleep ordered with Energy gain 0: after 10 s it gets cancelled (timed_out 1), the chain runs dry and needs is asked again; a Keep at 5 s does not reset the clock.</td></tr>
+<tr><td>A4</td><td>Cancel (actions, changed)</td><td>cancel() mid-MoveTo: Canceled and stopped in the same tick, queue empty. cancel() 0.2 s into DropPoop: the drop still happens at 1 s, then Canceled is not written (it ended Success), queue empty.</td></tr>
+<tr><td>A12</td><td>Cancel timeout (actions, new)</td><td>A test sub-action that never returns Canceled: after cancel_timeout (3 s) it is stopped anyway and counted.</td></tr>
+<tr><td>A13</td><td>Tracking (actions, new)</td><td>Attack on a minnow that swims away at 0.3 m/s: the pike's target follows it and the bite lands; a target that vanishes stays at its last position and Bite fails Gone.</td></tr>
+<tr><td>A15</td><td>Step timers (actions, new)</td><td>A MoveTo to an unreachable point (inside a rock): after 5 s it is skipped and the next step starts; Wander's only MoveTo skipped ends the action with Success; each sub-action's limit comes from step_time.</td></tr>
+<tr><td>A14</td><td>Finished (actions, new)</td><td>A creature with a Decision: finished is false while the chain runs and set on the tick the chain runs dry; without a Decision nothing breaks.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>AI1</td><td>A separate crate, need_based_ai, joins needs and actions; they stay unaware of each other.</td><td>decided by you</td></tr>
+<tr><td>AI2</td><td>Cancel margin in config (0.2) and per creature from DNA (<code>NeedAiParams</code>, new chain kind NeedAi).</td><td>decided by you</td></tr>
+<tr><td>AI3</td><td>Weaker decisions are dropped, never queued. The queue is left to actions' own follow-ups.</td><td>decided by you</td></tr>
+<tr><td>AI4</td><td>Cancel token: force and cancel ask the running sub-action to stop; it returns Canceled when it can. DropPoop finishes first; everything else stops at once. Actions stops a sub-action that never answers after 3 s.</td><td>decided by you</td></tr>
+<tr><td>AI5</td><td>Priority lives in this crate (<code>NeedAiState</code>), not in <code>Order</code>. It is refreshed on each same-action re-score, which also makes a met need let go (B6).</td><td>decided by you</td></tr>
+<tr><td>AI6</td><td><code>Decision.forced</code> in core, written by needs.</td><td>decided by you</td></tr>
+<tr><td>AI7</td><td>A moving target is tracked by the action itself: <code>Target</code> carries its colour mask, and MoveTo, PathTo and Bite follow the nearest match within 1 m.</td><td>decided by you (tracking method recommended)</td></tr>
+<tr><td>AI8</td><td>Actions sets <code>Decision.finished</code> when its chain runs dry.</td><td>decided by you</td></tr>
+<tr><td>AI9</td><td>This crate cancels an action it ordered that is still running after 10 s (config <code>action_timeout</code>), so needs looks again; actions keeps its own 3 s cancel timeout.</td><td>decided by you</td></tr>
+<tr><td>AI10</td><td>Every sub-action has its own time limit (MoveTo 5 s, …); when it runs out the step is skipped and the chain moves on.</td><td>decided by you (limits recommended)</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>B1–B9 pass in <code>cargo test -p need_based_ai --release</code>; A1, A4 and A12–A15 pass in actions; needs and dna tests still pass with <code>forced</code> and the NeedAi chain.</li>
+<li>The AI tab shows a living pond: prey grazing then breaking off to flee, resting, schooling, pooping when forced; the predator chasing, killing and eating; the selected creature's score table, priority and chain explain every switch.</li>
+<li><code>examples/run.rs</code> prints JSON lines with verdict counts, deaths and timing.</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

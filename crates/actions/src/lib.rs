@@ -13,9 +13,9 @@ pub mod subs;
 use bevy_ecs::schedule::SystemSet;
 
 pub use bite::{Bite, BiteMap, Gathered, SpawnKind, SpawnRequest};
-pub use chain::{ActionChain, Order, Pending, Running, Target, MAX_QUEUE, MAX_STEPS};
+pub use chain::{ActionChain, Order, Running, Target, MAX_QUEUE, MAX_STEPS};
 pub use io::{ActionInput, ActionOutput, FailCode, Outcome, StepState};
-pub use plugin::{ActionsConfig, ActionsMetrics, ActionsPlugin};
+pub use plugin::{ActionsConfig, ActionsMetrics, ActionsPlugin, StepTime};
 pub use rates::ActionRates;
 pub use sub::{Gait, Goal, Sub};
 

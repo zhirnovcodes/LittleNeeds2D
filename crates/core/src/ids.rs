@@ -26,6 +26,8 @@ pub struct Decision {
     pub score: f32,
     /// Set by actions when the current action succeeds or fails; needs clears it when it writes a new decision.
     pub finished: bool,
+    /// Set by needs: the winner was forced (its urgency reached force_at).
+    pub forced: bool,
 }
 
 impl Default for Decision {
@@ -37,6 +39,7 @@ impl Default for Decision {
             target_mask: ColorMask::EMPTY,
             score: 0.0,
             finished: false,
+            forced: false,
         }
     }
 }

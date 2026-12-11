@@ -7,6 +7,9 @@ use crate::io::{add_idle_cost, ActionInput, ActionOutput, StepState};
 const EPS: f32 = 1e-3;
 
 pub fn update(left: &mut Option<f32>, i: &ActionInput) -> ActionOutput {
+    if i.cancel {
+        return ActionOutput::canceled(i);
+    }
     let mut out = ActionOutput::stop(i);
     add_idle_cost(&mut out.stat_rate, i.rates);
     if let Some(l) = left {

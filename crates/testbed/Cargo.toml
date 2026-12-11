@@ -13,6 +13,8 @@ vision = { path = "../vision" }
 stats = { path = "../stats" }
 needs = { path = "../needs" }
 actions = { path = "../actions" }
+need_based_ai = { path = "../need_based_ai" }
+dna = { path = "../dna" }
 # "web" (bevy_app) selects the browser task-pool path that matches bevy_platform's "web" below.
 bevy_app = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }

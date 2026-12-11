@@ -15,16 +15,16 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 </style>
 </head>
 <body>
-<span class="tag">draft 2026-12-11 · rev 3</span>
+<span class="tag">draft 2026-12-11 · rev 4 (shared DNA, growth, maturity)</span>
 <h1>dna: chains, the creature builder, reproduction and ageing</h1>
-<p class="lead">A creature's DNA is one buffer of chains. Each chain is a kind, a tag and a 4×4 matrix of floats. Every component of a creature built from DNA is made from one chain's matrix and can be turned back into one. A male that socialises until his Social is high sprays a copy of his DNA onto the cells in front of him, without knowing who is there. The female reproduction system picks up a sample from under any fertile female, including a female of the wrong species. The match compares which chains the two DNAs have. If it passes, every chain both parents share is lerped element by element. A chain only one parent has is either inherited or dropped. Anomalies apply on top, and there is a small chance of a new species. A fetus ages from below zero and is born as an adult at age 0, and ageing then keeps changing the creature's settings. This brings forward the reproduction and ageing that the crates page left for v0.1.</p>
+<p class="lead">A creature's DNA is one buffer of chains. Each chain is a kind, a tag and a 4×4 matrix of floats. Every component of a creature built from DNA is made from one chain's matrix and can be turned back into one. A male that socialises until his Social is high sprays a copy of his DNA onto the cells in front of him, without knowing who is there. The female reproduction system picks up a sample from under any fertile female, including a female of the wrong species. The match compares which chains the two DNAs have. If it passes, every chain both parents share is lerped element by element. A chain only one parent has is either inherited or dropped. Anomalies apply on top, and there is a small chance of a new species. DNA is stored once and shared: creatures, fetuses and samples hold a reference, and a DNA nobody references is despawned. A fetus ages from below zero and is born at age 0, small. It grows toward its DNA's maximum size and can only reproduce after its maturity age. This brings forward the reproduction and ageing that the crates page left for v0.1.</p>
 
 <h2>1. Scope</h2>
 <ul>
 <li><b>In:</b> <code>Dna</code> (the chain buffer), <code>ChainKind</code> and the conversion between components and matrices; loading species from RON; <code>build_creature</code>, <code>read_back</code> and <code>build_poop</code>; the world DNA map and samples; the female reproduction system (take, match, mix with anomaly, new species, pregnancy, birth); ageing.</li>
 <li><b>Out:</b> deciding to socialise (needs); the Intercourse sub-action (actions); spawning Poop and Corpse (sim); death (stats; old age never kills directly).</li>
 <li><b>Depends:</b> <code>ln_core</code> (<code>Transform2</code>, <code>Render</code>, <code>Rgba8</code>, <code>ColorRange</code>, <code>Curve</code>, <code>SimRng</code>, <code>in_slice</code>, <code>TickSet</code>), <code>maps</code> (<code>WorldSize</code>, <code>LayerGrid</code>, <code>TexRect</code>, <code>footprint</code>, <code>CollisionLayer</code>), <code>physics</code>, <code>vision</code>, <code>stats</code>, <code>needs</code>, <code>actions</code> (their component types; <code>SpawnRequest</code>), <code>bevy_ecs</code>, <code>bevy_app</code>, <code>bevy_math</code> (<code>Mat4</code>), <code>bevy_utils</code> (Parallel), <code>bevy_platform</code>, <code>serde</code>, <code>ron</code>, <code>serde_path_to_error</code> (D5).</li>
-<li><b>Bevy first:</b> the DNA entity is a child through <code>ChildOf</code>/<code>Children</code>, so despawning a creature takes its DNA and any fetus with it (D3). The matrix is <code>bevy_math::Mat4</code>, accessed through <code>to_cols_array</code>/<code>from_cols_array</code>. Sprays travel as <code>actions::SpawnRequest</code> messages. Cadence uses <code>in_slice</code>, dt comes from <code>Time&lt;Fixed&gt;</code>, and per-thread buffers use <code>bevy_utils::Parallel</code>. Components that come and go (<code>Pregnant</code>, <code>Fetus</code>) use <code>#[component(storage = "SparseSet")]</code>, so adding or removing them doesn't move the whole entity between tables. Not <code>bevy_asset</code>: RON text is read directly, which is simpler for a few small files. Mixing is ours.</li>
+<li><b>Bevy first:</b> sharing uses a Bevy relationship: <code>UsesDna(dna)</code> on every user, and Bevy keeps the reverse list <code>DnaUsers</code> on the DNA entity, removing it when the last user goes. One system despawns DNA entities that have no <code>DnaUsers</code>, so no reference counting is ours (D3, D17). A fetus is still <code>ChildOf</code> its mother, so it dies with her. The matrix is <code>bevy_math::Mat4</code>, accessed through <code>to_cols_array</code>/<code>from_cols_array</code>. Sprays travel as <code>actions::SpawnRequest</code> messages. Cadence uses <code>in_slice</code>, dt comes from <code>Time&lt;Fixed&gt;</code>, and per-thread buffers use <code>bevy_utils::Parallel</code>. Components that come and go (<code>Pregnant</code>, <code>Fetus</code>) use <code>#[component(storage = "SparseSet")]</code>, so adding or removing them doesn't move the whole entity between tables. Not <code>bevy_asset</code>: RON text is read directly, which is simpler for a few small files. Mixing is ours.</li>
 </ul>
 
 <h3>Where Intercourse lives</h3>
@@ -36,7 +36,7 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 </ul>
 
 <h3>Do different DNA component sets slow things down? (your question)</h3>
-<p>Yes, a little, and only where it doesn't matter. In Bevy every distinct set of components is its own archetype (a table). Queries iterate archetype by archetype, and inserting or removing a component moves the entity to another table. DNA entities are never touched by per-tick systems, only at build, spray and conception, so their archetypes cost almost nothing. The real costs would be many archetypes on <i>hot</i> queries, and frequent inserts and removes on creatures. Your buffer design removes the question altogether: every DNA entity is <code>{Dna, ChildOf}</code>, so there is one archetype, whatever chains a species has. Copying a DNA becomes a <code>Vec</code> clone, so no entity cloner is needed. Creatures of different species still differ a little (for example only females have <code>Fertile</code>), which gives a handful of archetypes. That is normal and cheap.</p>
+<p>Yes, a little, and only where it doesn't matter. In Bevy every distinct set of components is its own archetype (a table). Queries iterate archetype by archetype, and inserting or removing a component moves the entity to another table. DNA entities are never touched by per-tick systems, only at build, spray and conception, so their archetypes cost almost nothing. The real costs would be many archetypes on <i>hot</i> queries, and frequent inserts and removes on creatures. Your buffer design removes the question altogether: every DNA entity is <code>{Dna, DnaUsers}</code>, so there is one archetype, whatever chains a species has. With shared DNA (see 4), nothing is copied at all. Creatures of different species still differ a little (for example only females have <code>Fertile</code>), which gives a handful of archetypes. That is normal and cheap.</p>
 
 <h2>2. Files</h2>
 <pre>crates/dna/
@@ -63,7 +63,14 @@ pub enum ChainKind { Bio, Body, Vision, Render, StatRates, StartStats, StarveCur
 pub struct DnaChain { pub kind: ChainKind, pub tag: u16, pub value: Mat4 }   // 80 B (Mat4 is 16-byte aligned)
 
 #[derive(Component, Clone)]
-pub struct Dna { pub species: SpeciesId, pub chains: Vec&lt;DnaChain&gt; }      // sorted by (kind, tag), one per key
+pub struct Dna { pub species: SpeciesId, pub chains: Vec&lt;DnaChain&gt; }      // sorted by (kind, tag); never changed after spawn
+
+// Shared DNA: one entity per distinct DNA, referenced by everything that carries it.
+#[derive(Component)] #[relationship(relationship_target = DnaUsers)]
+pub struct UsesDna(pub Entity);                                            // on a creature, a fetus or a sample
+#[derive(Component)] #[relationship_target(relationship = UsesDna)]
+pub struct DnaUsers(Vec&lt;Entity&gt;);                                      // on the Dna entity, kept by Bevy
+#[derive(Component)] pub struct Sample { pub rect: TexRect, pub layer: CollisionLayer, pub expires: f32 }
 
 /// How one of the 16 floats mixes.
 pub enum Elem { Real { min: f32, max: f32 }, Pick { n: u16 }, Unused }    // Pick: enum, bool, id, bitmask
@@ -77,15 +84,17 @@ pub trait Gene: Sized {
     fn repair(_m: &mut Mat4) {}   // after mixing: sort curve x, swap min &gt; max, …
 }
 
-#[derive(Component)] pub struct Fetus;                                      // SparseSet
+#[derive(Component)] pub struct Fetus;                                      // SparseSet; a fetus is (Fetus, Age, Sex, UsesDna, ChildOf mother)
 #[derive(Component)] pub struct Fertile { pub ready_in: f32 }              // females
 #[derive(Component)] pub struct Pregnant { pub fetus: Entity }             // SparseSet
 #[derive(Component)] pub struct Age(pub f32);                               // s; &lt; 0 on a fetus
-#[derive(Component)] pub struct Aging { pub lifespan: f32, pub curves: [Curve; 5], pub base: AgedBase }
+#[derive(Component)] pub struct Aging { pub lifespan: f32, pub mature_age: f32, pub birth_size: f32, pub curves: [Curve; 5], pub base: AgedBase }
+// AgedBase gains max_size (= the Bio size gene) and spray_social (the male's adult value)
 #[derive(Component)] pub struct Species(pub SpeciesId);
 
 pub fn load_species(text: &str) -> Result&lt;Dna, DnaError&gt;;              // DnaError { field, msg }
-pub fn build_creature(cmd: &mut Commands, dna: Dna, sex: Sex, pos: Vec2, age: f32) -> Entity;
+pub fn spawn_dna(cmd: &mut Commands, dna: Dna) -> Entity;                // only for new DNA: a species file or a mix
+pub fn build_creature(cmd: &mut Commands, dna: Entity, chains: &Dna, sex: Sex, pos: Vec2, age: f32) -> Entity;
 pub fn read_back(world: &World, creature: Entity) -> Dna;
 pub fn build_poop(dna: &Dna, pos: Vec2) -> impl Bundle;
 pub fn match_score(a: &Dna, b: &Dna) -> f32;                              // 0..1
@@ -106,28 +115,32 @@ pub fn aged(a: &Aging, age: f32) -> AgedValues;</pre>
 <tr><td>Poop</td><td>0</td><td>size, r, g, b, a, nutrition, comfort</td></tr>
 <tr><td>Genetics</td><td>0</td><td>match_min, anomaly_chance, anomaly_scale, new_species_chance, species_jump, male_ratio</td></tr>
 <tr><td>Male / Female</td><td>0</td><td>Male: spray_social, spray_every, spray_size, sample_life, size_mul, tint rgba, tint_w. Female: cooldown, size_mul, tint rgba, tint_w</td></tr>
-<tr><td>Aging</td><td>0</td><td>gestation, lifespan</td></tr></table>
+<tr><td>Aging</td><td>0</td><td>gestation, lifespan, mature_age (s), birth_size (share of max size). The max size is the Bio <code>size</code> gene.</td></tr></table>
 <p>The RON species file uses readable fields (for example <code>bio: (max_speed: 1.2, …)</code> and <code>advertisers: [ … ]</code>), and <code>load_species</code> converts each one with <code>to_mat</code>. Nobody writes matrices by hand.</p>
 
 <h2>4. How it works</h2>
-<pre>male: Intercourse, Social ≥ spray_social ── SpawnRequest{Dna} ──► spray_system: copy Dna → Sample, stamp DnaMap
-reproduction (females): Fertile, not Pregnant ── newest sample under footprint ──► claim (one sample → one female)
-   match_score(mother, sample) ≥ mother.match_min ? mix → Fetus (ChildOf mother, Age = −gestation) + Pregnant : rejected
-age_fetus_system: Age ≥ 0 → build_creature(fetus, age 0) as an adult at the mother's position, fetus DNA moves to the child
-age_creature_system: Age += dt; every n ticks re-express size, Bio, health_regen from the age curves</pre>
+<pre>male: Intercourse, Social ≥ spray_social ── SpawnRequest{Dna} ──► spray_system: Sample entity + UsesDna(father's DNA), stamp DnaMap
+reproduction (females): Fertile, Age ≥ mature_age, not Pregnant ── newest sample under footprint ──► claim (one sample → one female)
+   match_score(mother, sample) ≥ mother.match_min ? mix → new Dna entity; Fetus (UsesDna, ChildOf mother, Age = −gestation) + Pregnant : rejected
+   sample despawned either way → its UsesDna goes; cleanup_system despawns any Dna with no DnaUsers
+age_fetus_system: Age ≥ 0 → build_creature(fetus's DNA, age 0) at the mother's position (birth_size), fetus despawned
+age_creature_system: Age += dt; every n ticks: size grows toward max, Bio and health_regen follow curves, spray on after mature_age</pre>
 
 <h3>Building and sex (point 4)</h3>
-<p><code>build_creature</code> walks the chains in order and calls <code>from_mat</code> for each one. It inserts the components, gathers the Advertiser chains into <code>Advertisers</code>, the NeedCurves into <code>NeedCurves</code>, and the Dangers into <code>Dangers</code> plus <code>VisionTargets</code>, then spawns <code>Dna</code> with <code>ChildOf(creature)</code>. Male and female DNA hold the same chains with the same data, because everyone carries both the Male and the Female chain. Sex only chooses which one is expressed. A <b>male</b> gets the spray fields in <code>ActionRates</code>, his size × <code>size_mul</code> and his colour lerped toward <code>tint</code>. A <b>female</b> gets <code>Fertile</code> and her own size and tint. Because both parents pass on both chains, a son's spray rate is a mix of the mother's and the father's Male chains.</p>
+<p><code>build_creature</code> walks the chains in order and calls <code>from_mat</code> for each one. It inserts the components, gathers the Advertiser chains into <code>Advertisers</code>, the NeedCurves into <code>NeedCurves</code>, and the Dangers into <code>Dangers</code> plus <code>VisionTargets</code>, and gives the creature <code>UsesDna(dna)</code>. Creatures of one species file all share a single DNA entity. Male and female DNA hold the same chains with the same data, because everyone carries both the Male and the Female chain. Sex only chooses which one is expressed. A <b>male</b> gets the spray fields in <code>ActionRates</code>, his size × <code>size_mul</code> and his colour lerped toward <code>tint</code>. A <b>female</b> gets <code>Fertile</code> and her own size and tint. Because both parents pass on both chains, a son's spray rate is a mix of the mother's and the father's Male chains.</p>
 
 <h3>World DNA map (points 2, 3)</h3>
-<p><code>DnaMap</code> holds two <code>LayerGrid&lt;[u32; 3]&gt;</code>, one per collision layer. That gives 3 slots per cell (GDD), each storing a sample index + 1, about 1 MB in all. <code>Sample { dna: Dna, rect, layer, expires }</code> sits in a free-list slab, so samples are plain data and not entities. <code>spray_system</code> runs on one thread (sprays are rare). It clones the father's <code>Dna</code> (found through <code>Children</code>) and writes the index into every cell of a <code>spray_size</code> square, replacing the oldest slot when a cell is full. It is blind: it never looks at who is in the cell. <code>expire_system</code> frees samples past <code>sample_life</code>.</p>
+<p><code>DnaMap</code> holds two <code>LayerGrid&lt;[u32; 3]&gt;</code>, one per collision layer. That gives 3 slots per cell (GDD), each storing a sample index + 1, about 1 MB in all. A sample is a small entity <code>(Sample, UsesDna(father's DNA))</code>, and the slots hold its index in a free-list of sample entities. <code>spray_system</code> runs on one thread (sprays are rare). It copies no DNA: it spawns the sample with the father's <code>UsesDna</code> target and writes the index into every cell of a <code>spray_size</code> square, replacing the oldest slot when a cell is full. It is blind: it never looks at who is in the cell. <code>expire_system</code> despawns samples past <code>sample_life</code>. A sample keeps the father's DNA alive after he dies, until it is taken or expires.</p>
+
+<h3>Shared DNA</h3>
+<p>One <code>Dna</code> entity exists per distinct DNA, and it is never changed after it is spawned. Users: each creature, each fetus and each sample has <code>UsesDna</code>. New DNA is spawned only by <code>load_species</code> (once per species file, shared by every scenario creature of that species) and by <code>mix</code> (one per conception). <code>cleanup_system</code> runs last in <code>DnaSet</code>: <code>Query&lt;Entity, (With&lt;Dna&gt;, Without&lt;DnaUsers&gt;)&gt;</code> → despawn. A DNA spawned this tick gets its first user in the same command batch, so it is never collected early. Size: a DNA of about 30 chains is about 2.4 KB. Before this change every creature and every sample had its own copy. Now the 200 starting creatures share 3 DNAs, and a spray costs one small entity. Reads stay parallel: systems look up <code>&amp;Dna</code> through the <code>UsesDna</code> target with a read-only query.</p>
 
 <h3>Reproduction system: taking and matching (points 3, 4)</h3>
-<p>The female's reproduction system takes the sample; there is no female action. <code>take_system</code> runs on the <code>in_slice</code> cadence with <code>par_iter</code> over creatures that have <code>Fertile</code>, <code>ready_in ≤ 0</code>, no <code>Pregnant</code> and no <code>Dead</code>. It picks the newest sample in the slots under her footprint. Species is not checked, and other entities in the cell are never looked at. Candidates go to a <code>Parallel</code> buffer. A single-thread claim step shuffles them, gives each sample to one female only and removes it from the map. Then:</p>
-<pre>keys(d)      = set of (kind, tag) in d.chains
+<p>The female's reproduction system takes the sample; there is no female action. <code>take_system</code> runs on the <code>in_slice</code> cadence with <code>par_iter</code> over creatures that have <code>Fertile</code>, <code>Age ≥ mature_age</code>, <code>ready_in ≤ 0</code>, no <code>Pregnant</code> and no <code>Dead</code>. It picks the newest sample in the slots under her footprint. Species is not checked, and other entities in the cell are never looked at. Candidates go to a <code>Parallel</code> buffer. A single-thread claim step shuffles them, gives each sample to one female only and removes it from the map. Then:</p>
+<pre>keys(d)      = set of (kind, tag) in d.chains whose kind is optional (Advertiser, Danger): decided, see 8.1
 match_score  = |keys(mother) ∩ keys(sample)| / |keys(mother) ∪ keys(sample)|   // same chains → 1.0, values don't matter
 pass         = match_score ≥ mother's Genetics.match_min                        // the X%</pre>
-<p>Fail: the sample is dropped, <code>ready_in = cooldown / 4</code>, and <code>rejected</code> is counted. Pass: the fetus <code>Dna</code> from <code>mix</code> is spawned with <code>Fetus</code>, <code>Age(−gestation)</code> and <code>ChildOf(mother)</code>, and the mother gets <code>Pregnant { fetus }</code>.</p>
+<p>Fail: the sample is dropped, <code>ready_in = cooldown / 4</code>, and <code>rejected</code> is counted. Pass: <code>mix</code> spawns a new <code>Dna</code> entity, and the fetus <code>(Fetus, Age(−gestation), Sex, UsesDna, ChildOf(mother))</code> is spawned, and the mother gets <code>Pregnant { fetus }</code>.</p>
 
 <h3>Mixing, anomaly, new species (points 5, 6)</h3>
 <pre>for each key in keys(mother) ∪ keys(father):
@@ -143,22 +156,28 @@ child sex = rng &lt; male_ratio; anomaly settings are the mother's Genetics (the
 <p><b>New species:</b> once the match has passed, there is a <code>new_species_chance</code> roll. On success the mix runs with <code>anomaly_scale × species_jump</code>, the Render chain always mutates, and one <i>structural</i> anomaly is applied: either a copy of an Advertiser or Danger chain with a new tag, or one optional chain dropped. <b>Species of the child:</b> its key set is its signature. If it equals the mother's, the child is the mother's species; if it equals the father's, the father's. Otherwise <code>SpeciesRegistry</code> creates a new <code>SpeciesId</code> recording both parents and sends <code>SpeciesBorn</code>. A chain inherited from only one parent can therefore produce a new species too.</p>
 
 <h3>Pregnancy, birth and ageing</h3>
-<p><code>age_fetus_system</code> uses <code>par_iter</code> over <code>Fetus</code> to add dt to <code>Age</code>, and it also lowers <code>Fertile.ready_in</code>. At age ≥ 0 a single-thread step builds the creature as an <b>adult</b> at age 0 at the mother's position. The fetus entity becomes the child's DNA (<code>ChildOf</code> the child, <code>Fetus</code> removed). The step also removes <code>Pregnant</code>, sets <code>ready_in = cooldown</code> and sends <code>Born</code>. If the mother dies, the fetus is despawned with her. There are only two stages: fetus, then adult until death.</p>
-<p>Ageing lives here, because it writes size, <code>Bio</code> and <code>StatRates</code>, which belong to different crates, and its curves come from DNA. The builder copies the expressed adult values and the 5 AgeCurves into <code>Aging</code>, so DNA is not read again. <code>age_creature_system</code> adds dt every tick. Every n ticks it writes <code>aged()</code>: with <code>x = clamp(age / lifespan, 0, 1)</code>, size, max_speed, metabolism, recovery and health_regen each equal their base × their curve at x. Old age never kills directly. Scenario creatures start at a random age.</p>
+<p><code>age_fetus_system</code> uses <code>par_iter</code> over <code>Fetus</code> to add dt to <code>Age</code>, and it also lowers <code>Fertile.ready_in</code>. At age ≥ 0 a single-thread step builds the creature at age 0 at the mother's position, using the fetus's DNA entity (<code>UsesDna</code> now on the child), and despawns the fetus. The step also removes <code>Pregnant</code>, sets <code>ready_in = cooldown</code> and sends <code>Born</code>. If the mother dies, the fetus is despawned with her and its DNA is collected. Stages: fetus, then a creature that grows, and that can reproduce once <code>Age ≥ mature_age</code>.</p>
+<p>Ageing lives here, because it writes size, <code>Bio</code> and <code>StatRates</code>, which belong to different crates, and its curves come from DNA. The builder copies the expressed adult values and the 5 AgeCurves into <code>Aging</code>, so DNA is not read again. <code>age_creature_system</code> adds dt every tick. Every n ticks it writes <code>aged()</code>, with <code>x = clamp(age / lifespan, 0, 1)</code>:</p>
+<pre>size         = max_size × lerp(birth_size, 1, size_curve(x))   // max_size: the Bio size gene; the curve rises 0 → 1 and stays
+max_speed, metabolism, recovery, health_regen = base × their curve(x)
+mature       = age ≥ mature_age                                  // males: spray_social = base value if mature, else 0
+                                                                 // females: take_system skips them until mature</pre>
+<p>Both <code>mature_age</code> and the max size are static genes: ageing reads them and never changes them. Old age never kills directly. Scenario creatures start at a random age.</p>
 <p>Threading: parallel loops write only their own entity, and the map, the claims and the births run on one thread. The simulation is not deterministic, and every roll uses a <code>SimRng</code> owned by its system.</p>
 
 <h2>5. Plugin</h2>
 <table><tr><th>System</th><th>FixedUpdate, <code>TickSet::Behaviour</code></th><th>Threads</th></tr>
 <tr><td><code>spray_system</code>, <code>expire_system</code></td><td><code>DnaSet::Spray</code>, after <code>ActionSet::Apply</code>; expire every n ticks</td><td>single</td></tr>
 <tr><td><code>take_system</code> + claim + conceive</td><td><code>DnaSet::Take</code>, <code>in_slice</code></td><td>par, then single</td></tr>
-<tr><td><code>age_fetus_system</code> + births, <code>age_creature_system</code></td><td><code>DnaSet::Age</code></td><td>par, then single</td></tr></table>
-<p>Inserts <code>DnaMap</code>, <code>SpeciesRegistry</code>, <code>DnaConfig { take_every_ticks, expire_every_ticks, age_every_ticks, age_speed }</code> and <code>DnaMetrics { sprays, samples_alive, takes, rejected, conceptions, births, new_species, match_sum, ms }</code>. Adds the messages <code>Born</code> and <code>SpeciesBorn</code>.</p>
+<tr><td><code>age_fetus_system</code> + births, <code>age_creature_system</code></td><td><code>DnaSet::Age</code></td><td>par, then single</td></tr>
+<tr><td><code>cleanup_system</code></td><td><code>DnaSet::Cleanup</code>, last</td><td>single</td></tr></table>
+<p>Inserts <code>DnaMap</code>, <code>SpeciesRegistry</code>, <code>DnaConfig { take_every_ticks, expire_every_ticks, age_every_ticks, age_speed }</code> and <code>DnaMetrics { sprays, samples_alive, takes, rejected, conceptions, births, new_species, match_sum, dna_alive, dna_freed, ms }</code>. Adds the messages <code>Born</code> and <code>SpeciesBorn</code>.</p>
 
 <h2>6. Host page (DNA tab) and example</h2>
 <ul>
 <li><b>Setup:</b> N creatures (default 200) and a seed, both adjustable, spread across minnow, carp and pike from <code>assets/*.ron</code>, with random positions, sexes, ages and Social values. Each creature runs a simple loop: Wander, or Socialize toward its own kind.</li>
 <li><b>Controls:</b> N, seed, speed, plus overrides for <code>match_min</code>, <code>anomaly_chance</code>, <code>anomaly_scale</code>, <code>new_species_chance</code> and age speed. "Force socialize", and "Drop sample here" (a chosen male's DNA on any cell).</li>
-<li><b>Views:</b> creatures in their colours at their aged size, ♀ ringed, pregnant females filled, and the DNA overlay (slot count per cell). Clicking a creature shows its age, its chain list (kind, tag, 16 values) next to its parents' with the match, and its aged values against its base.</li>
+<li><b>Views:</b> creatures in their colours at their aged size, ♀ ringed, pregnant females filled, and the DNA overlay (slot count per cell). Metrics also show DNA entities alive (and users per DNA). Clicking a creature shows its age, whether it is mature, its DNA entity id, its chain list (kind, tag, 16 values) next to its parents' with the match, and its aged values against its base.</li>
 <li><b>Metrics:</b> the DnaMetrics fields, mean match, mean age, population per species and the species count. <b>Log:</b> conceptions, rejections (which sample, which female), births and new species with their signature changes.</li>
 <li><code>examples/run.rs</code>: the same scenario headless, one JSON line of metrics per sim second.</li>
 </ul>
@@ -167,31 +186,34 @@ child sex = rng &lt; male_ratio; anomaly settings are the mother's Genetics (the
 <table><tr><th>Id</th><th>Test</th><th>How</th></tr>
 <tr><td>D1</td><td>Build: every component equals its DNA value</td><td>Build a hand-made <code>Dna</code> with flat age curves, then check each component equals <code>from_mat</code> of its chain (sex parts applied).</td></tr>
 <tr><td>D2</td><td>Round trip</td><td>RON → <code>Dna</code> → creature → <code>read_back</code>: the same chains, bit for bit; also <code>to_mat(from_mat(m)) == m</code> for every kind.</td></tr>
-<tr><td>D3</td><td>Despawn cleans up</td><td>Despawn a creature and a pregnant mother; their DNA and fetus entities are gone.</td></tr>
+<tr><td>D3</td><td>Despawn cleans up</td><td>Despawn a pregnant mother: the fetus is gone, and her DNA and the fetus's DNA are despawned once nothing uses them.</td></tr>
 <tr><td>D4</td><td>Poop from prefab</td><td><code>build_poop</code> equals the Poop chain.</td></tr>
 <tr><td>D5</td><td>Bad file names the field</td><td>Broken <code>bio.max_speed</code> gives <code>field == "bio.max_speed"</code>; a file missing a required kind names that kind.</td></tr>
 <tr><td>D6 new</td><td>Spray only from males at high Social</td><td>Intercourse below and above <code>spray_social</code>, then for a female: count the Dna requests and the samples.</td></tr>
 <tr><td>D7 new</td><td>Blind take, one sample to one female</td><td>A cell with a male, another fish and two females, plus one sample: exactly one female is pregnant.</td></tr>
 <tr><td>D8 new</td><td>Wrong female rejects</td><td>A pike female on a minnow sample (match below <code>match_min</code>): the sample is gone, <code>rejected</code> = 1, no Pregnant.</td></tr>
-<tr><td>D9 new</td><td>Match score</td><td>Pure: the same key set gives 1.0 even with different values, it is symmetric, and one extra chain out of n gives n/(n+1).</td></tr>
+<tr><td>D9 new</td><td>Match score</td><td>Pure: the same key set gives 1.0 even with different values, it is symmetric, one extra optional chain out of n gives n/(n+1), and required chains never change the score.</td></tr>
 <tr><td>D10 new</td><td>Sex expression</td><td>One <code>Dna</code> built as a male and as a female: male has spray &gt; 0 and no Fertile; female has Fertile and spray 0; sizes and tints differ.</td></tr>
 <tr><td>D11 new</td><td>Mix and anomaly</td><td>With anomaly 0 over 1,000 mixes: Real elements lie between the parents, Pick elements equal one parent, and a chain only one parent has appears about 50% of the time. With anomaly 1: some values are outside, all within bounds, and every curve is valid.</td></tr>
 <tr><td>D12 new</td><td>New species</td><td>With chance 1: the signature differs, there is a new SpeciesId with both parents recorded, and SpeciesBorn is sent. With chance 0 and the same key sets: the mother's species.</td></tr>
 <tr><td>D13 new</td><td>Pregnancy and birth</td><td>The fetus starts at <code>Age(−gestation)</code>; after <code>gestation</code> s an adult of age 0 is at the mother's position, its <code>Dna</code> is the fetus's, the mother has a cooldown and Born is sent.</td></tr>
 <tr><td>D14 new</td><td>Expiry and 3 slots</td><td>A fourth spray replaces the oldest slot; an expired sample is cleared from every cell it covered.</td></tr>
-<tr><td>D15 new</td><td>Ageing changes settings</td><td><code>aged()</code> at x = 0, 0.5 and 1 equals base × curve; in the app, size and speed follow the curves.</td></tr>
-<tr><td>D16 new</td><td>Old age never kills</td><td>Past <code>lifespan</code> with full stats, the creature is still alive.</td></tr></table>
+<tr><td>D15 new</td><td>Ageing changes settings</td><td><code>aged()</code>: at age 0 size = max × birth_size; it rises with the curve and never exceeds max; speed etc. = base × curve. In the app, a newborn grows.</td></tr>
+<tr><td>D16 new</td><td>Old age never kills</td><td>Past <code>lifespan</code> with full stats, the creature is still alive.</td></tr>
+<tr><td>D17 new</td><td>Shared DNA and cleanup</td><td>N creatures from one species file use one DNA entity. A spray adds a user, not a DNA. The father dies, his sample lives and keeps his DNA; the sample expires and the DNA is despawned. A rejected mix leaves no DNA behind.</td></tr>
+<tr><td>D18 new</td><td>Maturity</td><td>A female with <code>Age &lt; mature_age</code> standing on a sample never takes it, and a young male in Intercourse never sprays; both do once <code>Age ≥ mature_age</code>.</td></tr></table>
 
-<h2>8. Decisions for you</h2>
+<h2>8. Decisions (approved 2026-12-11: all recommendations taken)</h2>
 <ol>
 <li><b>Required chains in the match.</b> Every species has the ~25 required chains (Bio, the curves, Male, Female…), so counting them pushes every pair toward 100%. Minnow and pike might score ~0.89 only because their Advertiser and Danger tags differ. <i>Recommended:</i> score only the optional, tagged chains (Advertiser, Danger), so the X% means "how alike their behaviours are". The alternative is to count everything and set <code>match_min</code> around 0.95.</li>
 <li><b>Advertiser tag = action id.</b> This makes "eats" and "attacks" different chains, but two species that both Eat share the key even if they eat different colours. <i>Recommended:</i> action id is enough for now.</li>
 <li><b>Litter size.</b> <i>Recommended:</i> one fetus per conception.</li>
-<li><b>Tests D6–D16</b> are new. Approve or remove them.</li>
+<li><b>Tests D6–D18</b> are new (D17 and D18 in rev 4). Approve or remove them.</li>
+<li><b>Max size and maturity age as genes</b> (static DNA values, per species, inherited and mutated), not Rust <code>const</code>s. <i>Recommended:</i> genes, so species differ and they evolve.</li>
 <li><b>Crates page and GDD:</b> update the dna card (buffer of Mat4 chains instead of one component per chain), reproduction and ageing moving from v0.1, and the GDD line "data-only chain components". <i>Recommended:</i> update them when this is approved.</li>
 </ol>
 
 <h2>9. Done when</h2>
-<p>D1–D16 pass with <code>cargo test -p dna</code>, and the changed actions tests (A1 Intercourse, plus D6's actions half) pass. The DNA tab shows sprays, takes, rejections, births, settings changing with age, and a new species within a few sim minutes when the chance is raised. <code>examples/run.rs</code> prints JSON only. The actions README lists <code>SpawnKind::Dna</code> and the two new <code>ActionRates</code> fields.</p>
+<p>D1–D18 pass with <code>cargo test -p dna</code>, and the changed actions tests (A1 Intercourse, plus D6's actions half) pass. The DNA tab shows sprays, takes, rejections, births, settings changing with age, and a new species within a few sim minutes when the chance is raised. <code>examples/run.rs</code> prints JSON only. The actions README lists <code>SpawnKind::Dna</code> and the two new <code>ActionRates</code> fields.</p>
 </body>
 </html>
