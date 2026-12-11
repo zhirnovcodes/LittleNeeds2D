@@ -404,7 +404,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-dna" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Creatures: species colour; pregnant females filled pink; other females ringed; sample map under the bodies</h3>
+      <h3>Creatures: own colour; pregnant females ringed pink; other females ringed purple; sample map under the bodies</h3>
       <div class="range">
         Overlay <select id="dn_view"><option value="0">none</option><option value="1">sample count</option></select>
         N <input id="dn_n" type="number" min="10" max="1000" value="150"> seed <input id="dn_seed" type="number" value="1">
@@ -1517,7 +1517,7 @@ function drawDnaMetrics(s) {
     `alive ${s.alive}   males ${s.males}   females ${s.females}   pregnant ${s.pregnant}   mean age ${f(s.mean_age_s)} s\n` +
     `alive by species: ${sp || 'none'}   (${s.species_count} in the registry)\n` +
     `sprays ${s.sprays}   samples on the map ${s.samples}   takes ${s.takes}   rejected ${s.rejected}\n` +
-    `conceptions ${s.conceptions}   births ${s.births}   new species ${s.new_species}   mean match ${f(s.mean_match)}\n` +
+    `conceptions ${s.conceptions}   births ${s.births}   old-age deaths ${s.old_age_deaths}   new species ${s.new_species}   mean match ${f(s.mean_match)}\n` +
     `ms per tick ${f(s.ms)}`;
 }
 function drawDnaSelected() {

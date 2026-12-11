@@ -145,15 +145,19 @@ pass         = match_score ≥ mother's Genetics.match_min                      
 <h3>Mixing, anomaly, new species (points 5, 6)</h3>
 <pre>for each key in keys(mother) ∪ keys(father):
     both have it     → child chain = per element:
-                         Real: v = lerp(a, b, rng)                 // own t per element
+                         t = rng (0..1), drawn once per chain, new for every chain of every fetus
+                         Real: v = lerp(a, b, t)
                                if rng &lt; anomaly_chance: v += |v|.max(ε) × anomaly_scale × rng(−1..1)
                                v = clamp(v, min, max)
-                         Pick: a or b (50/50); if rng &lt; anomaly_chance: random 0..n
+                         Pick: t &lt; 0.5 → a, else b; if rng &lt; anomaly_chance: random 0..n
                        then Gene::repair (curve x sorted and deduplicated, ranges ordered)
     only one has it  → 50/50: copy it (with anomaly) or leave it out
 required kinds (Bio, Body, Render, StatRates, StartStats, ActionRates, Genetics, Male, Female, Aging) are never dropped
 child sex = rng &lt; male_ratio; anomaly settings are the mother's Genetics (themselves mixed, so they evolve)</pre>
 <p><b>New species:</b> once the match has passed, there is a <code>new_species_chance</code> roll. On success the mix runs with <code>anomaly_scale × species_jump</code>, the Render chain always mutates, and one <i>structural</i> anomaly is applied: either a copy of an Advertiser or Danger chain with a new tag, or one optional chain dropped. <b>Species of the child:</b> its key set is its signature. If it equals the mother's, the child is the mother's species; if it equals the father's, the father's. Otherwise <code>SpeciesRegistry</code> creates a new <code>SpeciesId</code> recording both parents and sends <code>SpeciesBorn</code>. A chain inherited from only one parent can therefore produce a new species too.</p>
+
+<h3>Founders: the first creatures of a world</h3>
+<p>Each species file gives one DNA. <code>GodParents::from_species(dna, GOD_SPREAD, rng)</code> makes a god mother and a god father from it: two variants in which every real gene is moved by up to ±15% (<code>vary</code>), while enums and the chain set stay the same, so the species does too. Every starting creature is their child. <code>GodParents::child</code> mixes the two with <code>blend</code> (one random lerp factor per chain, the usual anomaly) but never rolls a new species. <code>spawn_grown(cmd, gods, pos, rng)</code> builds that child already grown, at a random age in <code>0..FOUNDER_MAX_AGE × lifespan</code> (0.5). The test scene uses this now, and the game's start will too. Founders of one species vary between their two god parents instead of all being identical.</p>
 
 <h3>Pregnancy, birth and ageing</h3>
 <p><code>age_fetus_system</code> uses <code>par_iter</code> over <code>Fetus</code> to add dt to <code>Age</code>, and it also lowers <code>Fertile.ready_in</code>. At age ≥ 0 a single-thread step builds the creature at age 0 at the mother's position, using the fetus's DNA entity (<code>UsesDna</code> now on the child), and despawns the fetus. The step also removes <code>Pregnant</code>, sets <code>ready_in = cooldown</code> and sends <code>Born</code>. If the mother dies, the fetus is despawned with her and its DNA is collected. Stages: fetus, then a creature that grows, and that can reproduce once <code>Age ≥ mature_age</code>.</p>

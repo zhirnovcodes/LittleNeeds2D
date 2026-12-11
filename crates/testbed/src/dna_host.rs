@@ -17,7 +17,8 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::world::CommandQueue;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use dna::aging::{aged, Age, Aging};
-use dna::build::{build_creature, decode, Species};
+use dna::build::Species;
+use dna::founders::{spawn_grown, GodParents, GOD_SPREAD};
 use dna::chain::{signature, ChainKind, Dna, Gene};
 use dna::genes::{GeneticsGene, MaleGene};
 use dna::repro::{Fetus, Fertile, Pregnant};
@@ -72,6 +73,20 @@ struct OrderRng(SimRng);
 #[derive(Resource, Default)]
 struct Snap(Vec<(Entity, SpeciesId, Vec2)>);
 
+/// This scene only: sudden death that grows with age, so old creatures make room. The sim has no such system.
+/// Death rate per age-second = OLD_AGE_K / lifespan × x^OLD_AGE_POW, x = age / lifespan (not clamped).
+/// With K = 4 and POW = 3 the cumulative hazard is x⁴: about 37% reach their lifespan, under 1% reach 1.5×.
+const OLD_AGE_K: f32 = 4.0;
+const OLD_AGE_POW: i32 = 3;
+const OLD_AGE_EVERY: u64 = 15;
+
+#[derive(Resource)]
+struct OldAge {
+    rng: SimRng,
+    deaths: u64,
+    seen: u64,
+}
+
 pub struct DnaHost {
     pub app: App,
     pub resumed: bool,
@@ -95,6 +110,8 @@ impl DnaHost {
             .init_resource::<Seen>()
             .init_resource::<Snap>()
             .insert_resource(OrderRng(SimRng::from_seed(seed ^ 0xD9A)))
+            .insert_resource(OldAge { rng: SimRng::from_seed(seed ^ 0x01D), deaths: 0, seen: 0 })
+            .add_systems(FixedUpdate, old_age_system.in_set(TickSet::Behaviour).after(ActionSet::Apply))
             .add_systems(FixedUpdate, orders_system.in_set(TickSet::Behaviour).before(ActionSet::Attach))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(33_333_334)));
         let mut host = DnaHost { app, resumed: true, n, seed };
@@ -116,6 +133,7 @@ impl DnaHost {
         *world.resource_mut::<DnaMetrics>() = DnaMetrics::default();
         *world.resource_mut::<Seen>() = Seen::default();
         *world.resource_mut::<OrderRng>() = OrderRng(SimRng::from_seed(seed ^ 0xD9A));
+        *world.resource_mut::<OldAge>() = OldAge { rng: SimRng::from_seed(seed ^ 0x01D), deaths: 0, seen: 0 };
         apply_overrides(world, *world.resource::<Overrides>());
         spawn_creatures(world, n, seed);
         log::push("info", format!("dna: {n} creatures, seed {seed}"));
@@ -158,6 +176,11 @@ impl DnaHost {
             log::push("warn", format!("new species: {}", names.join(", ")));
         }
         world.resource_mut::<Seen>().0 = now;
+        let mut old = world.resource_mut::<OldAge>();
+        if old.deaths > old.seen {
+            log::push("info", format!("died of old age x{}", old.deaths - old.seen));
+            old.seen = old.deaths;
+        }
     }
 
     pub fn select(&mut self, x: f32, y: f32) {
@@ -270,6 +293,7 @@ impl DnaHost {
             "sprays": m.sprays, "samples": m.samples_alive, "takes": m.takes, "rejected": m.rejected,
             "conceptions": m.conceptions, "births": m.births, "new_species": m.new_species,
             "mean_match": mean_match, "mean_age_s": mean_age, "ms": m.ms,
+            "old_age_deaths": w.resource::<OldAge>().deaths,
             "sim_s": w.resource::<SimTick>().0 as f64 / TICK_HZ,
         })
     }
@@ -358,19 +382,21 @@ impl DnaHost {
             rows.push((female, t.pos, t.size, [c.r, c.g, c.b, 255], female && preg, female && !preg));
         }
         rows.sort_by_key(|r| r.0);
-        for (_, pos, size, colour, filled, ringed) in rows {
+        for (_, pos, size, colour, pregnant, ringed) in rows {
             let fp = footprint(pos, size, ws);
-            let paint = if filled { PREGNANT_PX } else { colour };
+            // Always the creature's own colour; the ring says female (purple) or pregnant (pink).
+            let paint = colour;
+            let ring = if pregnant { Some(PREGNANT_PX) } else if ringed { Some(RING_PX) } else { None };
             for (x, y) in fp.cells() {
                 let i = (y as usize * ws.w as usize + x as usize) * 4;
                 pic[i..i + 4].copy_from_slice(&paint);
             }
-            if ringed {
+            if let Some(ring_px) = ring {
                 for (x, y) in fp.cells() {
                     let edge = x == fp.x0 || x == fp.x1 - 1 || y == fp.y0 || y == fp.y1 - 1;
                     if edge {
                         let i = (y as usize * ws.w as usize + x as usize) * 4;
-                        pic[i..i + 4].copy_from_slice(&RING_PX);
+                        pic[i..i + 4].copy_from_slice(&ring_px);
                     }
                 }
             }
@@ -411,6 +437,33 @@ fn apply_overrides(world: &mut World, ov: Overrides) {
     }
 }
 
+/// Every OLD_AGE_EVERY ticks each living creature rolls 1 − exp(−rate × dt) and is despawned on a hit.
+/// Its DNA child and any fetus go with it. dt is in age-seconds, so the page's age speed speeds dying up too.
+fn old_age_system(
+    mut commands: Commands,
+    tick: Res<SimTick>,
+    cfg: Res<DnaConfig>,
+    mut old: ResMut<OldAge>,
+    q: Query<(Entity, &Age, &Aging), Without<Dead>>,
+) {
+    if tick.0 % OLD_AGE_EVERY != 0 {
+        return;
+    }
+    let dt = OLD_AGE_EVERY as f32 / TICK_HZ as f32 * cfg.age_speed;
+    let old = &mut *old;
+    for (e, age, aging) in &q {
+        if aging.lifespan <= 0.0 || age.0 <= 0.0 {
+            continue;
+        }
+        let x = age.0 / aging.lifespan;
+        let rate = OLD_AGE_K / aging.lifespan * x.powi(OLD_AGE_POW);
+        if old.rng.next_f32() < 1.0 - (-rate * dt).exp() {
+            commands.entity(e).despawn();
+            old.deaths += 1;
+        }
+    }
+}
+
 /// Idle creatures: 80% socialise towards a same-species creature (its position at the last snapshot), else wander.
 fn orders_system(
     tick: Res<SimTick>,
@@ -439,27 +492,25 @@ fn orders_system(
     }
 }
 
-/// Loads the three species into the registry, then spawns N creatures by turns, with random positions, sexes,
-/// ages (up to half a lifespan) and Social.
+/// Loads the three species into the registry and makes a god mother and god father for each, then spawns N
+/// grown founders by turns (children of their species' god parents) with random positions and Social.
 fn spawn_creatures(world: &mut World, n: u32, seed: u64) {
-    let mut dnas: Vec<Dna> = Vec::new();
+    // One god mother and god father per species; every starting creature is their grown child.
+    let mut rng = SimRng::from_seed(seed ^ 0xC0DE);
+    let mut gods: Vec<GodParents> = Vec::new();
     for (name, text) in SPECIES {
         let d = load_species(text).expect("species file loads");
         let id = world.resource_mut::<SpeciesRegistry>().add_loaded(name, signature(&d));
-        dnas.push(d.with_species(id));
+        gods.push(GodParents::from_species(&d.with_species(id), GOD_SPREAD, &mut rng));
     }
-    let mut rng = SimRng::from_seed(seed ^ 0xC0DE);
     for k in 0..n {
-        let dna = dnas[(k as usize) % dnas.len()].clone();
-        let sex = if rng.next_f32() < 0.5 { Sex::Male } else { Sex::Female };
+        let g = &gods[(k as usize) % gods.len()];
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
-        let lifespan = decode(&dna).aging.lifespan;
-        let age = rng.range_f32(0.0, lifespan * 0.5);
         let social = rng.range_f32(30.0, 100.0);
         let mut queue = CommandQueue::default();
         let e = {
             let mut cmd = Commands::new(&mut queue, world);
-            build_creature(&mut cmd, dna, sex, pos, age)
+            spawn_grown(&mut cmd, g, pos, &mut rng)
         };
         queue.apply(world);
         if let Some(mut s) = world.get_mut::<Stats>(e) {

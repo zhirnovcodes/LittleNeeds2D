@@ -46,17 +46,19 @@ pub fn anomaly_real(v: f32, min: f32, max: f32, scale: f32, rng: &mut SimRng) ->
     (v + v.abs().max(ANOMALY_EPS) * scale * rng.range_f32(-1.0, 1.0)).clamp(min, max)
 }
 
-fn mix_elem(a: f32, b: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
+/// t is the chain's lerp factor: Real = lerp(a, b, t); Pick takes b when t >= 0.5, so a chain's discrete values
+/// come from the parent its reals lean to.
+fn mix_elem(a: f32, b: f32, t: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
     match e {
         Elem::Real { min, max } => {
-            let mut v = a + (b - a) * rng.next_f32();
+            let mut v = a + (b - a) * t;
             if rng.next_f32() < mu.chance {
                 v = anomaly_real(v, min, max, mu.scale, rng);
             }
             v.clamp(min, max)
         }
         Elem::Pick { n } => {
-            let mut v = if rng.next_f32() < 0.5 { a } else { b };
+            let mut v = if t < 0.5 { a } else { b };
             if rng.next_f32() < mu.chance {
                 v = rng.range_u32(0, n as u32) as f32;
             }
@@ -86,13 +88,15 @@ fn copy_elem(a: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
     }
 }
 
-/// A chain both parents have: per element, then the kind's repair.
+/// A chain both parents have: one random lerp factor for the whole chain (new for every chain of every fetus),
+/// applied to each element, then the kind's repair.
 fn mix_pair(kind: ChainKind, a: &Mat4, b: &Mat4, mu: Mutation, rng: &mut SimRng) -> Mat4 {
     let (fa, fb) = (a.to_cols_array(), b.to_cols_array());
+    let t = rng.next_f32();
     let lay = genes::layout(kind);
     let mut out = [0.0f32; 16];
     for i in 0..16 {
-        out[i] = mix_elem(fa[i], fb[i], lay[i], mu, rng);
+        out[i] = mix_elem(fa[i], fb[i], t, lay[i], mu, rng);
     }
     let mut m = Mat4::from_cols_array(&out);
     genes::repair(kind, &mut m);
@@ -144,23 +148,7 @@ pub fn mix(mother: &Dna, father: &Dna, rng: &mut SimRng, reg: &mut SpeciesRegist
     let new_species = rng.next_f32() < gene.new_species_chance;
     let scale = if new_species { gene.anomaly_scale * gene.species_jump } else { gene.anomaly_scale };
     let mu = Mutation { chance: gene.anomaly_chance, scale };
-
-    let keys: BTreeSet<Key> = mother.chains.iter().chain(father.chains.iter()).map(|c| c.key()).collect();
-    let mut out: Vec<DnaChain> = Vec::with_capacity(keys.len());
-    for (kind, tag) in keys {
-        let value = match (mother.get(kind, tag), father.get(kind, tag)) {
-            (Some(a), Some(b)) => mix_pair(kind, &a.value, &b.value, mu, rng),
-            (Some(x), None) | (None, Some(x)) => {
-                // Required chains are never dropped; an optional one is inherited or left out, 50/50.
-                if kind.is_optional() && rng.next_f32() >= 0.5 {
-                    continue;
-                }
-                copy_chain(kind, &x.value, mu, rng)
-            }
-            (None, None) => continue,
-        };
-        out.push(DnaChain { kind, tag, value });
-    }
+    let mut out = blend(mother, father, mu, rng);
 
     if new_species {
         // Render always mutates; then one structural anomaly.
@@ -183,6 +171,50 @@ pub fn mix(mother: &Dna, father: &Dna, rng: &mut SimRng, reg: &mut SpeciesRegist
     child.species = species;
     let sex = if rng.next_f32() < gene.male_ratio { Sex::Male } else { Sex::Female };
     (child, sex, created)
+}
+
+/// The chains of a child of two DNAs: shared chains lerped (one random t per chain), a chain only one parent has
+/// inherited or (optional only) left out 50/50, anomalies applied. No species logic.
+pub fn blend(mother: &Dna, father: &Dna, mu: Mutation, rng: &mut SimRng) -> Vec<DnaChain> {
+    let keys: BTreeSet<Key> = mother.chains.iter().chain(father.chains.iter()).map(|c| c.key()).collect();
+    let mut out: Vec<DnaChain> = Vec::with_capacity(keys.len());
+    for (kind, tag) in keys {
+        let value = match (mother.get(kind, tag), father.get(kind, tag)) {
+            (Some(a), Some(b)) => mix_pair(kind, &a.value, &b.value, mu, rng),
+            (Some(x), None) | (None, Some(x)) => {
+                // Required chains are never dropped; an optional one is inherited or left out, 50/50.
+                if kind.is_optional() && rng.next_f32() >= 0.5 {
+                    continue;
+                }
+                copy_chain(kind, &x.value, mu, rng)
+            }
+            (None, None) => continue,
+        };
+        out.push(DnaChain { kind, tag, value });
+    }
+    out
+}
+
+/// A variant of one DNA: every Real element moved by up to ±spread of its value (at least ANOMALY_EPS), clamped;
+/// Pick elements and the chain set unchanged, so the species stays the same. Used for the god parents.
+pub fn vary(d: &Dna, spread: f32, rng: &mut SimRng) -> Dna {
+    let chains = d
+        .chains
+        .iter()
+        .map(|c| {
+            let mut f = c.value.to_cols_array();
+            let lay = genes::layout(c.kind);
+            for i in 0..16 {
+                if let Elem::Real { min, max } = lay[i] {
+                    f[i] = anomaly_real(f[i], min, max, spread, rng);
+                }
+            }
+            let mut m = Mat4::from_cols_array(&f);
+            genes::repair(c.kind, &mut m);
+            DnaChain { kind: c.kind, tag: c.tag, value: m }
+        })
+        .collect();
+    Dna::new(d.species, chains)
 }
 
 #[cfg(test)]

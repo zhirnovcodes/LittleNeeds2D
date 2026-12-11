@@ -4,6 +4,7 @@
 pub mod aging;
 pub mod build;
 pub mod chain;
+pub mod founders;
 pub mod genes;
 pub mod mix;
 pub mod plugin;
@@ -15,7 +16,8 @@ pub mod world;
 pub use aging::{aged, Age, AgedBase, AgedValues, Aging};
 pub use build::{build_creature, build_poop, read_back, Species};
 pub use chain::{signature, ChainKind, Dna, DnaChain, Elem, Gene, Key, REQUIRED};
-pub use mix::{anomaly_real, match_score, mix, structural_anomaly};
+pub use founders::{spawn_grown, GodParents, FOUNDER_MAX_AGE, GOD_SPREAD};
+pub use mix::{anomaly_real, blend, match_score, mix, structural_anomaly, vary};
 pub use plugin::{DnaConfig, DnaMetrics, DnaPlugin, DnaSet};
 pub use repro::{Born, Fertile, Fetus, Pregnant};
 pub use species::{load_species, parse_species, DnaError, SpeciesBorn, SpeciesId, SpeciesRegistry};
