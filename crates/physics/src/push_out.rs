@@ -7,7 +7,8 @@ use crate::plugin::PhysicsMetrics;
 
 /// Every tick, for every texel of both layers (a gather: each cell writes only itself):
 /// g = central-difference gradient of density, outside the world = bank_density;
-/// PushOut = [-g.x, -g.y, |g|], pointing from dense to sparse.
+/// PushOut = [-g.x, -g.y, |g|], pointing from dense to sparse. Bodies deposit a pyramid (see
+/// Coverage::deposit), so the gradient is non-zero inside them too, pointing to the nearest edge.
 pub fn push_out_system(
     cfg: Res<PhysicsConfig>,
     ws: Res<WorldSize>,
@@ -81,6 +82,8 @@ pub fn mean_density(density: &DensityMap, cl: CollisionLayer, fp: TexRect) -> f3
 pub struct Coverage {
     lo: Vec2,
     hi: Vec2,
+    centre: Vec2,
+    half: f32,
     /// Texels touched, clipped to the world.
     pub rect: TexRect,
 }
@@ -97,7 +100,7 @@ impl Coverage {
             x1: (hi.x.ceil() as i32).min(ws.w as i32),
             y1: (hi.y.ceil() as i32).min(ws.h as i32),
         };
-        Self { lo, hi, rect }
+        Self { lo, hi, centre: c, half: side * 0.5, rect }
     }
 
     /// Covered share of texel (x, y), 0..1.
@@ -108,13 +111,28 @@ impl Coverage {
         wx.max(0.0) * wy.max(0.0)
     }
 
-    /// The weighted mean of the body's own deposit under its own square, per unit of density:
-    /// sum(w^2) / sum(w). 1 for a texel-aligned square, a little less otherwise.
-    pub fn self_share(&self) -> f32 {
+    /// The pyramid profile at texel (x, y): 1 at the centre, falling linearly to `edge_share` at the
+    /// square's edge (square distance, so the slope points straight to the nearest edge).
+    #[inline]
+    pub fn shape(&self, x: i32, y: i32, edge_share: f32) -> f32 {
+        let e = edge_share.clamp(0.0, 1.0);
+        let d = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - self.centre).abs().max_element();
+        let t = if self.half > 0.0 { (d / self.half).min(1.0) } else { 0.0 };
+        1.0 - (1.0 - e) * t
+    }
+
+    /// Share of the body's density deposited on texel (x, y): covered area times the pyramid profile.
+    #[inline]
+    pub fn deposit(&self, x: i32, y: i32, edge_share: f32) -> f32 {
+        self.weight(x, y) * self.shape(x, y, edge_share)
+    }
+
+    /// The weighted mean of the body's own deposit under its own square, per unit of density.
+    pub fn self_share(&self, edge_share: f32) -> f32 {
         let (mut a, mut b) = (0.0f32, 0.0f32);
         for (x, y) in self.rect.cells() {
             let w = self.weight(x, y);
-            a += w * w;
+            a += w * self.deposit(x, y, edge_share);
             b += w;
         }
         if b > 0.0 { a / b } else { 0.0 }

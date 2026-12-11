@@ -142,9 +142,9 @@ footer{color:var(--mute);font-size:14px}
    <div class="done"><b>Done when</b> a minnow under weed is invisible to the pike, the nearest hit is exact, and the cost per creature scales with range².</div></div>
 
   <div class="card" id="stats"><h3>stats</h3><div class="what">The seven stats and the systems that change them</div><dl>
-   <dt>Components</dt><dd><code>Stats</code> (Satiety, Energy, Safety, Health, Comfort, Social, Toilet), <code>StatRates</code> (per sim second), <code>Bio</code>, <code>Sex</code>, <code>Safety</code> with DangerFlags buffer</dd>
-   <dt>Systems</dt><dd>StatDecay, Safety (from VisionResult), Comfort (map average), Nutrition (death chance), Energy (sleep chance), Communication (males lose Health), Toilet (forced drop at 100), Health (death)</dd>
-   <dt>Emits</dt><dd><code>Died</code>, <code>ForceSleep</code>, <code>ForcePoop</code> messages</dd>
+   <dt>Components</dt><dd><code>Stats</code> (Satiety, Energy, Safety, Health, Comfort, Social, Toilet), <code>StatRates</code> (per sim second), <code>Bio</code>, <code>Sex</code>, <code>Dangers</code> (DangerFlags buffer)</dd>
+   <dt>Systems</dt><dd>Safety (from VisionResult), Comfort (map average), Social (decay), Toilet (fill), Nutrition (death chance), Communication (males lose Health), Health (regen, death). Effort costs and gains come from sub-actions; Sleep and Toilet are self-advertised force actions in needs/actions.</dd>
+   <dt>Emits</dt><dd><code>Died</code> message</dd>
    <dt>Depends</dt><dd>core, maps (reads <code>VisionResult</code>, defined in core)</dd></dl>
    <div class="done"><b>Done when</b> the death chance at a given Satiety is the same per sim second at every speed and every “every n”.</div></div>
 
@@ -157,7 +157,7 @@ footer{color:var(--mute);font-size:14px}
 
   <div class="card" id="actions"><h3>actions</h3><div class="what">Turns decisions into chains of sub-actions</div><dl>
    <dt>Components</dt><dd><code>ActionChain</code> (current ActionId, fixed array of sub-actions, cursor, cancel), <code>ActionOutput</code></dd>
-   <dt>Systems</dt><dd>The 8 chained ActionStep sets; InteractionResolve (Bite by target cell, sorted); turns ForceSleep and ForcePoop into chains</dd>
+   <dt>Systems</dt><dd>The 8 chained ActionStep sets; InteractionResolve (Bite by target cell, sorted); runs force_action actions (cancel the chain, clear the queue, take over)</dd>
    <dt>Emits</dt><dd><code>Bite</code> signals, <code>SpawnRequest</code> (Poop)</dd>
    <dt>Design</dt><dd>See <a href="#chaining">Action chaining</a> <span class="tag">decide</span></dd>
    <dt>Depends</dt><dd>core, maps, physics (MoveIntent), pathfinding, stats</dd></dl>
@@ -242,13 +242,12 @@ footer{color:var(--mute);font-size:14px}
    <tr><td class="id">V6</td><td>Count</td><td>The texel count equals the number of matching texels</td></tr>
    <tr><td class="id">V7</td><td>Bench</td><td>Cost per creature versus range (logged)</td></tr>
    <tr class="grp"><td colspan="3"><code>stats</code></td></tr>
-   <tr><td class="id">S1</td><td>Decay</td><td>The same decay per sim second at every speed and every “every n”</td></tr>
+   <tr><td class="id">S1</td><td>Rates</td><td>Social decay, Toilet fill and Health regen are the same per sim second at every speed and every “every n”</td></tr>
    <tr><td class="id">S2</td><td>Safety</td><td>Drops with danger in view by distance attenuation and danger factor; recovers when danger is gone</td></tr>
    <tr><td class="id">S3</td><td>Comfort</td><td>Equals the average of the comfort map square around the creature</td></tr>
    <tr><td class="id">S4</td><td>Starvation chance</td><td>Observed death rate per sim second at Satiety 5, 10, 20 matches the curve (large sample)</td></tr>
-   <tr><td class="id">S5</td><td>Falling asleep</td><td>Below minimum Energy, ForceSleep fires at the expected rate</td></tr>
    <tr><td class="id">S6</td><td>Communication</td><td>A male with low Social loses Health; a female doesn't</td></tr>
-   <tr><td class="id">S7</td><td>Toilet</td><td>Fills with time and bites; at 100 sends ForcePoop once</td></tr>
+   <tr><td class="id">S7</td><td>Toilet</td><td>Fills with time and bites; stops at 100</td></tr>
    <tr><td class="id">S8</td><td>Death</td><td>Health 0 sends Died exactly once</td></tr>
    <tr class="grp"><td colspan="3"><code>needs</code></td></tr>
    <tr><td class="id">N1</td><td>Hungry</td><td>A hungry minnow with algae in view picks Eat</td></tr>
@@ -258,6 +257,7 @@ footer{color:var(--mute);font-size:14px}
    <tr><td class="id">N5</td><td>Near and urgent</td><td>A small near target that is badly needed beats a big far one</td></tr>
    <tr><td class="id">N6</td><td>Safety interrupt</td><td>A Safety drop forces an immediate re-score</td></tr>
    <tr><td class="id">N7</td><td>Ties</td><td>Equal scores still give a decision, and the creature doesn't flip between the tied actions every re-score</td></tr>
+   <tr><td class="id">N8</td><td>Falling asleep</td><td>Below minimum Energy, the self-advertised Sleep with force_action wins and cancels the current chain (moved from stats S5)</td></tr>
    <tr class="grp"><td colspan="3"><code>actions</code></td></tr>
    <tr><td class="id">A1</td><td>Each sub-action</td><td>MoveTo, PathTo, Bite, Sleep, Hold, DropPoop, PickAway: Running, Success and Fail cases from hand-built inputs</td></tr>
    <tr><td class="id">A2</td><td>Eat chain</td><td>PathTo → MoveTo → Bite until full, ending in Success</td></tr>
@@ -267,7 +267,7 @@ footer{color:var(--mute);font-size:14px}
    <tr><td class="id">A6</td><td>Bite targets</td><td>Only entities matching the colour are hit, never the actor</td></tr>
    <tr><td class="id">A7</td><td>Two biters</td><td>Two creatures biting one target in the same tick: both bites apply and the target dies at most once</td></tr>
    <tr><td class="id">A8</td><td>Flee</td><td>Moves away from danger each step and prefers cover</td></tr>
-   <tr><td class="id">A9</td><td>Forced</td><td>ForceSleep interrupts the chain; ForcePoop drops Poop on Ground</td></tr>
+   <tr><td class="id">A9</td><td>Forced</td><td>A force_action action (Sleep, Toilet) cancels the chain and clears the queue; Toilet drops Poop on Ground</td></tr>
    <tr><td class="id">A10</td><td>Step order</td><td>The 8 ActionStep sets run in order (schedule check)</td></tr>
    <tr class="grp"><td colspan="3"><code>dna</code></td></tr>
    <tr><td class="id">D1</td><td>Build</td><td>Every creature component equals its DNA value</td></tr>

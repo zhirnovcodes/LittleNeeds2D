@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>stats crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-11, rev 2</span>
+<h1>stats: the seven stats and the systems that change them</h1>
+<p class="lead">Every creature carries seven values from 0 to 100: Satiety, Energy, Safety, Health, Comfort, Social, Toilet. Stats owns the values and the few things that change them on their own: Safety and Comfort from the world, Social and Toilet over time, Health regen and loss, and death. Everything driven by what a creature does (effort draining Satiety and Energy, eating, sleeping, socialising, pooping) belongs to the sub-actions in actions. Stats forces no action: Sleep and Toilet are actions the creature advertises to itself, and needs and actions interrupt with a ForceAction flag (section 4.4).</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> the <code>Stats</code>, <code>StatRates</code>, <code>Bio</code>, <code>Sex</code>, <code>Dangers</code> components; the systems Safety, Comfort, Social, Toilet, Nutrition, Communication, Health; the <code>Died</code> message; helpers actions will call (<code>Stats::add</code>, <code>on_bite</code>).</li>
+<li><b>Out:</b> Satiety and Energy cost of effort, and every gain (actions' sub-actions); speed (set by actions); choosing Sleep and Toilet, and forcing them (needs and actions, 4.4); spawning the Corpse and despawning (sim); building from DNA (dna); ageing (v0.1).</li>
+<li><b>Depends:</b> <code>ln_core</code> (<code>VisionResult</code>, <code>Transform2</code>, <code>Curve</code>, <code>SimRng</code>, <code>ChancePerSec</code>, <code>SimTick</code>, <code>in_slice</code>, <code>DT</code>, <code>TickSet</code>), <code>maps</code> (reads <code>ComfortMap</code>, <code>WorldSize</code>, <code>footprint</code>, <code>collision_of</code>), <code>bevy_ecs</code>, <code>bevy_app</code>, <code>bevy_math</code>, <code>arrayvec</code>, <code>serde</code>. Not vision, physics or pathfinding. Dev: <code>bevy_time</code>, <code>maps</code> with <code>testkit</code>.</li>
+<li><b>Bevy first:</b> systems run in <code>FixedUpdate</code> inside core's <code>TickSet::Post</code>, after vision, needs and actions, without importing them. <code>Died</code> is a Bevy message (<code>#[derive(Message)]</code>, <code>app.add_message</code>, <code>MessageWriter</code>). Cadence uses core's <code>in_slice</code>; the starvation chance uses core's <code>ChancePerSec</code>. Loops are <code>par_iter_mut</code> wherever nothing is sent or rolled. The only custom code is the stat rules.</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/stats/
+  src/lib.rs          re-exports, StatsSet, StatKind
+  src/components.rs   Stats, StatRates, Bio, Sex, Dangers, DangerFlag, StatsState, Dead
+  src/messages.rs     Died, DeathCause
+  src/rules.rs        pure functions per system (safety_target, comfort_avg, ...): no ECS, unit-tested
+  src/systems.rs      the ECS systems, thin wrappers over rules.rs
+  src/plugin.rs       StatsPlugin, StatsConfig, StatsMetrics
+  tests/s1_s8.rs
+  examples/run.rs     JSON only
+  README.md           contract: reads Transform2, VisionResult, ComfortMap; writes Stats; sends Died
+crates/testbed/src/stats_host.rs   the Stats tab</pre>
+
+<h2>3. Types</h2>
+<pre>#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum StatKind { Satiety, Energy, Safety, Health, Comfort, Social, Toilet }   // index 0..7
+
+/// Seven values, each clamped to 0..=100. An array so needs and actions can index by StatKind.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stats(pub [f32; 7]);
+impl Stats {
+    pub fn get(&amp;self, k: StatKind) -&gt; f32;
+    pub fn set(&amp;mut self, k: StatKind, v: f32);          // clamps
+    pub fn add(&amp;mut self, k: StatKind, d: f32);          // clamps; actions' ApplyStats uses this
+}
+/// Eating one bite: Satiety += food, Toilet += rates.toilet_per_bite × bio.metabolism.
+pub fn on_bite(s: &amp;mut Stats, r: &amp;StatRates, b: &amp;Bio, food: f32);
+
+/// Per species (from DNA). Rates and chances per sim second.
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+pub struct StatRates {
+    pub safety_recover: f32,     // per s towards the target when danger shrinks
+    pub social_decay: f32,       // per s, always (0 for solitary species)
+    pub toilet_fill: f32,        // per s
+    pub toilet_per_bite: f32,
+    pub health_regen: f32,       // per s while Satiety and Energy &gt; 50
+    pub starve_below: f32,       // Satiety threshold for death rolls
+    pub starve_curve: Curve,     // Satiety -&gt; death chance per s (y 0..=1)
+    pub lonely_below: f32,       // Social threshold for Communication
+    pub lonely_health_loss: f32, // per s, males only
+}
+
+/// Bio characteristics. Speeds are read by actions; metabolism and recovery by stats. Ageing changes them in v0.1.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Bio { pub max_speed: f32 /* m/s */, pub metabolism: f32 /* × toilet */, pub recovery: f32 /* × health regen */ }
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Sex { Male, Female }
+
+/// One danger: an index into the creature's VisionTargets (so into VisionResult.hits).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DangerFlag { pub target: u8, pub value: f32 /* Safety drop at 0 m */, pub atten: f32 /* m where the weight is 0 */ }
+#[derive(Component, Clone, Debug, Default)] pub struct Dangers(pub ArrayVec&lt;DangerFlag, 4&gt;);
+
+/// Added by the plugin. dead is set the moment Died is sent, so it is sent once even before Dead lands.
+#[derive(Component, Clone, Copy, Debug, Default)] pub struct StatsState { pub dead: bool }
+/// Inserted with Died. Every stat system skips Dead creatures.
+#[derive(Component)] pub struct Dead;
+
+#[derive(Message, Clone, Copy, Debug)] pub struct Died { pub entity: Entity, pub pos: Vec2, pub cause: DeathCause }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum DeathCause { Health, Starved }
+
+#[derive(Resource, Clone, Copy, Debug)] pub struct StatsConfig {
+    pub safety: u32, pub comfort: u32, pub social: u32, pub toilet: u32,   // every n ticks; default 15
+    pub nutrition: u32, pub communication: u32, pub health: u32,           // default 30, 30, 15
+    pub comfort_ring: i32,                                                  // texels around the footprint; default 1
+}
+#[derive(Resource, Default, Clone, Copy, Debug)] pub struct StatsMetrics {
+    pub updated: u32, pub died: u32, pub starved: u32, pub ms: f64,   // this tick
+}</pre>
+<p>A creature needs <code>Transform2</code>, <code>Stats</code>, <code>StatRates</code>, <code>Bio</code>, <code>Sex</code>. <code>Dangers</code> is optional and needs a <code>VisionResult</code>. The plugin adds <code>StatsState</code> on <code>Added&lt;Stats&gt;</code>, as vision does with its result.</p>
+
+<h2>4. How it works</h2>
+<h3>4.1 Cadence</h3>
+<p>Each system with interval n touches creature <code>e</code> when <code>in_slice(e.index(), n, tick)</code> and uses <code>dt = n × DT</code>. Each creature is touched exactly once per n ticks, and the work spreads evenly over them. A rate r becomes <code>r × dt</code>; a chance P becomes <code>ChancePerSec::new(P, n)</code>. Totals per sim second do not depend on n, and speed only changes how many ticks run per real second (S1, S4).</p>
+
+<h3>4.2 The systems</h3>
+<table>
+<tr><th>System</th><th>n</th><th>Rule</th></tr>
+<tr><td>Safety</td><td>15</td><td>For each flag with a hit: <code>w = max(0, 1 − dist/atten)</code>, <code>drop = value·w</code>. <code>target = 100 − max(drop)</code>. If <code>target &lt; Safety</code>, Safety = target at once; otherwise Safety rises towards it by <code>safety_recover·dt</code>. Hiding works for free: vision does not see a creature under grass. With the same n as vision, the slice is read on the tick it was scanned.</td></tr>
+<tr><td>Comfort</td><td>15</td><td>The footprint expanded by <code>comfort_ring</code>, clipped to the world, on the creature's collision layer: <code>Comfort = (mean of ComfortMap::read + 1) × 50</code>. So −1 maps to 0, 0 to 50, +1 to 100.</td></tr>
+<tr><td>Social</td><td>15</td><td>Social −= <code>social_decay·dt</code>. Nothing else: Social only rises through the Socialize sub-action (Hold).</td></tr>
+<tr><td>Toilet</td><td>15</td><td>Toilet += <code>toilet_fill·metabolism·dt</code>, clamped at 100. Bites add through <code>on_bite</code>. No message: at high Toilet the creature's own Toilet advertiser wins (4.4).</td></tr>
+<tr><td>Nutrition</td><td>30</td><td>If Satiety &lt; <code>starve_below</code>: roll <code>ChancePerSec::new(starve_curve.sample(Satiety), n)</code>. On success the creature dies at once with cause Starved. Health is not touched.</td></tr>
+<tr><td>Communication</td><td>30</td><td>Males with Social &lt; <code>lonely_below</code>: Health −= <code>lonely_health_loss·dt</code>. Females: nothing. The rest of the system is for later.</td></tr>
+<tr><td>Health</td><td>15</td><td>Regen: Health += <code>health_regen·recovery·dt</code> while Satiety &gt; 50 and Energy &gt; 50. Death: on every tick, not sliced, any creature with Health ≤ 0 dies with cause Health.</td></tr>
+</table>
+<p><b>Dying</b> is one helper used by Nutrition and Health: if <code>state.dead</code> is false, set it, send <code>Died</code> and insert <code>Dead</code> through Commands. So a creature dies once even if both fire on the same tick. Stats never despawns.</p>
+
+<h3>4.3 Order and threads</h3>
+<pre>TickSet::Post: StatsSet::Attach → StatsSet::Update (Safety → Comfort → Social → Toilet
+               → Communication → Nutrition) → StatsSet::Health</pre>
+<p>Chained, because they all write <code>Stats</code>. Each writes only the creature's own components, so Safety, Comfort, Social, Toilet and Communication use <code>par_iter_mut</code>. Nutrition and Health send messages (and Nutrition rolls), so they are plain loops; Nutrition owns one <code>Local&lt;SimRng&gt;</code>. Not deterministic, and not meant to be. Nothing allocates per tick.</p>
+
+<h3>4.4 Forced actions (not in this crate, for needs and actions)</h3>
+<p>As in LittleZOO and The Sims: each creature advertises Sleep and Toilet to itself. They are ordinary advertisers with no colour, scored on its own Energy and Toilet, so low Energy picks Sleep and high Toilet picks Toilet through normal scoring. Some actions carry a <code>force_action: bool</code>. When such an action is picked above its threshold (Sleep at minimum Energy, Toilet at 100), it replaces the current action at once (needs keeps one current action, no chains). Stats only keeps the values right; the crates page's <code>ForceSleep</code> and <code>ForcePoop</code> messages, and the "Energy system" chance to fall asleep, go away. This goes into the needs and actions documents.</p>
+
+<h2>5. Plugin</h2>
+<p><code>StatsPlugin</code> needs <code>CorePlugin</code> and <code>MapsPlugin</code> (asserts <code>ComfortMap</code>). It inserts <code>StatsConfig::default()</code> and <code>StatsMetrics</code>, adds the <code>Died</code> message, configures <code>StatsSet</code> chained inside <code>TickSet::Post</code>, and adds the systems of 4.2 there.</p>
+
+<h2>6. Test page: a Stats tab</h2>
+<p>A tab on the testbed page running core, maps, physics, vision and stats. There are no actions yet, so the page plays their part in a few lines, clearly marked as stand-ins, just enough to watch every stat move.</p>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>N creatures (default 200, seed adjustable): random colour, Ground or Crowd, size 1–3, random sex, random <code>StatRates</code> around sane defaults (slider "rate scale" 0.25–4×), start stats random 40–100. Each gets 1–2 danger flags pointing at random other creatures' colours. Static comfort patches: 3 logs (+0.8), 4 weed patches (+0.4), 2 bad spots (−0.6).</td></tr>
+<tr><td>Stand-in actions</td><td>Wander at a random speed, draining Satiety and Energy by speed (effort). Danger in view: run away. Shift-click: drop food; creatures within 1 m take a bite (<code>on_bite</code>). Energy under 15: sleep 5 s, Energy +10/s. Kin within 2 m: Social +5/s. Toilet at 100: drop a brown dot (comfort −0.6, fades after 20 s), Toilet = 0. <code>Died</code>: drawn grey for 2 s, then despawned by the page.</td></tr>
+<tr><td>Views</td><td>Colour by: species colour, or one chosen stat (red 0 → green 100). Comfort map overlay. Selected creature: 7 bars, lines to its dangers, a 30 s sparkline per stat.</td></tr>
+<tr><td>Config</td><td>Sliders for each n of <code>StatsConfig</code>, rate scale, N, seed. Run, Step, speed 0.5–4.</td></tr>
+<tr><td>Metrics</td><td>Alive, deaths per sim minute by cause, average of each stat, creatures updated per tick, stats ms per tick, µs per creature.</td></tr>
+<tr><td>Log</td><td>Every <code>Died</code> (tick, entity, cause) and every stand-in sleep and poop; for the selected creature one line per update.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p stats --release --example run -- --creatures 2000 --seconds 60</pre>
+<p>A testkit world with drifting bodies carrying stats (no physics, no vision, no stand-ins). One JSON line per 10 sim seconds: <code>{"t":10,"alive":…,"died":…,"starved":…,"avg":{"satiety":…,…},"us_per_creature":…,"ms_per_tick":…}</code>.</p>
+
+<h2>8. Tests</h2>
+<p>Headless App with core, maps (testkit) and stats; time driven by <code>TimeUpdateStrategy::ManualDuration</code> at the chosen speed. Large-sample tests use many creatures and loose statistical bounds (about 4 standard deviations), so they don't flake. <b>S1, S5 and S7 change with this revision and need your approval.</b></p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>S1</td><td>Rates <i>(changed: was Decay)</i></td><td>Speeds x0.5 and x4, every n = 1, 5, 15, 30, run 9,000 ticks (300 sim s, divisible by every n). Social decay, Toilet fill and Health regen each equal <code>rate × 300</code> within 1e-3 in every case.</td></tr>
+<tr><td>S2</td><td>Safety</td><td>Hand-written <code>VisionResult</code>: one danger hit at 0, atten/2 and beyond atten gives Safety 100 − value, 100 − value/2, 100. Two flags: the larger drop wins. Hit removed: Safety climbs by <code>safety_recover</code> per s back to 100, not faster.</td></tr>
+<tr><td>S3</td><td>Comfort</td><td>Known <code>ComfortSource</code>s around creatures of size 1 and 3, near the world edge too. Comfort equals the brute-force mean over the expanded, clipped square, mapped as in 4.2, within 1e-4.</td></tr>
+<tr><td>S4</td><td>Starvation chance</td><td>10,000 creatures with Satiety held at 5, 10, 20, nutrition n = 1 and 30, 60 sim s each. The observed death rate per sim second among survivors matches <code>P = starve_curve(Satiety)</code> within bounds, the same for both n. Health of the starved is unchanged.</td></tr>
+<tr><td>S5</td><td>Falling asleep <i>(proposed: move to needs)</i></td><td>No longer a stats rule. Becomes a needs test: below minimum Energy, the self-advertised Sleep with <code>force_action</code> wins and cancels the current chain.</td></tr>
+<tr><td>S6</td><td>Communication</td><td>Male and female, both with Social below <code>lonely_below</code> and regen off: the male loses <code>lonely_health_loss × t</code> Health, the female none. Male with Social above: none.</td></tr>
+<tr><td>S7</td><td>Toilet <i>(changed)</i></td><td>Toilet rises by <code>toilet_fill × metabolism × t</code>, and by <code>toilet_per_bite</code> per <code>on_bite</code>; it stops at 100 and sends nothing. (The forced drop at 100 becomes a needs/actions test.)</td></tr>
+<tr><td>S8</td><td>Death</td><td>Health set to 0, a starvation success, and both on the same tick: exactly one Died over 300 ticks each time, with the right cause; the creature gets <code>Dead</code> and its stats stop changing.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>ST1</td><td>No StatDecay system. Satiety and Energy are spent by sub-actions according to effort; speed is set by actions.</td><td>decided by you</td></tr>
+<tr><td>ST2</td><td>Social: the system only decays it over time; it rises only through a sub-action.</td><td>decided by you</td></tr>
+<tr><td>ST3</td><td>Health regen lives in the Health system.</td><td>decided by you</td></tr>
+<tr><td>ST4</td><td>Starvation kills directly (cause Starved) without changing Health.</td><td>decided by you</td></tr>
+<tr><td>ST5</td><td>No forced messages. Sleep and Toilet are self-advertised actions, and <code>force_action</code> actions cancel the chain, clear the queue and take over (4.4). ForceSleep, ForcePoop and the Energy system are dropped; the crates page is updated to match after approval.</td><td>decided by you</td></tr>
+<tr><td>ST6</td><td>Stat systems run in <code>TickSet::Post</code>, after all behaviour, so stats imports neither vision nor actions. Needs reads the new stats on the next tick.</td><td>recommended</td></tr>
+<tr><td>ST7</td><td><code>DangerFlag</code> points at an index of the creature's vision targets instead of carrying its own colour range. DNA adds the matching <code>VisionTarget</code>.</td><td>recommended</td></tr>
+<tr><td>ST8</td><td>Safety takes the strongest danger (max, not sum), drops at once and recovers at a rate. The GDD's separate "danger factor" is folded into <code>value</code>.</td><td>recommended</td></tr>
+<tr><td>ST9</td><td>Stats never despawns. It marks <code>Dead</code> and sends <code>Died</code>; sim spawns the Corpse and despawns the creature and its DNA.</td><td>recommended</td></tr>
+<tr><td>ST10</td><td>Default intervals: 15 ticks for Safety, Comfort, Social, Toilet, Health regen; 30 for Nutrition and Communication; the death check every tick.</td><td>recommended</td></tr>
+<tr><td>ST11</td><td>Component name <code>Dangers</code> instead of the crates page's <code>Safety</code> component, so it doesn't clash with the Safety stat.</td><td>recommended</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>The approved S-tests pass in <code>cargo test -p stats --release</code>.</li>
+<li>The Stats tab shows stats moving: Safety drops near danger and recovers, Comfort is high on logs and low on bad spots, Social and Toilet change over time, males alone lose Health, starved creatures die; deaths are counted by cause.</li>
+<li><code>examples/run.rs</code> prints JSON lines with averages, death counts and timing.</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

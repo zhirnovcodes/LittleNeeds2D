@@ -78,7 +78,7 @@ pub fn dynamics_system(
         let cov = Coverage::new(t.pos, t.size, *ws);
         let sample = sample_push_at(&push, cl, cov);
         let mut p = sample * cfg.push;
-        let overlap = (mean_density_at(&density, cl, cov) - rb.density * cov.self_share()).max(0.0);
+        let overlap = (mean_density_at(&density, cl, cov) - rb.density * cov.self_share(cfg.edge_share)).max(0.0);
         // 4.3 stacked bodies: a push weaker than the jitter itself is "nearly 0", so the jitter replaces it.
         let jit = cfg.jitter * overlap;
         if overlap > MIN_OVERLAP && p.length() < jit {

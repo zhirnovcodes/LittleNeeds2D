@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>actions crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved 2026-12-11, rev 3</span>
+<h1>actions: action chains made of sub-actions</h1>
+<p class="lead">Every creature has an action chain: the action it is running now and a queue of actions waiting. Whoever owns the creature (the game, a test, the test page) adds actions to the chain with three calls: push, force, cancel. A stronger need does not edit the running action: the system that turns needs into orders (the game) forces a new one, which cancels the current. Actions knows nothing about needs or why an action was chosen; connecting needs to actions is the game's job. Each action is a short template of sub-actions. Each sub-action is an enum variant with its own data and three pure methods, as in LittleZOO: <b>enable</b> when it starts, <b>update</b> every tick while it runs, <b>disable</b> when it stops for any reason. One system runs every chain. Bites are stamped into a bite map, and every creature and every piece of food applies what landed on its own footprint to itself: no entity lookups, no writes to anyone else.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> <code>ActionChain</code> and its calls; the action table (ids and templates); sub-actions MoveTo, PathTo, Bite, Sleep, Hold, DropPoop, Idle; effort costs and gains on the actor's own stats; the bite map and bite application; the <code>SpawnRequest</code> message (Poop); <code>ActionRates</code>.</li>
+<li><b>Out:</b> choosing actions and their targets (needs, the game); moving bodies (physics reads <code>MoveIntent</code>); routes (pathfinding reads <code>PathRequest</code>); death and <code>Died</code> (stats); spawning Poop and corpses (sim); <code>ActionRates</code> from DNA (dna).</li>
+<li><b>Depends:</b> ln_core (ActionId, Transform2, Layer, SimRng, SimTick, DT, TickSet, texel helpers), maps (NutritionMap, ColorMap, Edible, LayerGrid, TexRect, WorldSize, footprint helpers, collision_of), physics (MoveIntent), pathfinding (PathRequest, Path, PathStatus, PathSet), stats (Stats, StatKind, StatRates, Bio, Dead, on_bite), bevy_ecs, bevy_app, bevy_math, bevy_utils (Parallel), bevy_platform (Instant), arrayvec, serde. Not needs, not vision. Dev: bevy_time, maps with testkit.</li>
+<li><b>Maps change: the nutrition map.</b> <code>Edible { nutrition }</code> on algae, corpses and poop. <code>NutritionMap</code> holds one f32 per texel on Ground and Crowd. A fill system in a new <code>MapsSet::Nutrition</code> (after Comfort) rebuilds it every tick like the comfort map: each Edible adds <code>nutrition / footprint texels</code> to every texel of its footprint, so the map sums to the food in the world. Needs and vision can read it later.</li>
+<li><b>Bevy first:</b> FixedUpdate inside core's TickSet::Behaviour; the chain loop is <code>par_iter_mut</code>; bites and spawns are gathered per thread in <code>bevy_utils::Parallel</code>; Poop is a Bevy message. Bevy has no behaviour runner, so the chain and the sub-actions are ours.</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/actions/
+  src/lib.rs          re-exports, ActionSet
+  src/ids.rs          ActionId constants and the template table
+  src/chain.rs        ActionChain, Order, Running, the calls, advance: pure, unit-tested
+  src/sub.rs          Sub enum, Goal, Gait, enable / update / disable dispatch
+  src/subs/           move_to.rs path_to.rs bite.rs sleep.rs hold.rs drop_poop.rs idle.rs: pure
+  src/io.rs           ActionInput, ActionOutput, StepState, FailCode, Outcome
+  src/rates.rs        ActionRates
+  src/bite.rs         Bite, BiteMap, stamp_system, apply_creatures_system, apply_food_system,
+                      despawn_eaten_system, SpawnRequest; pure helpers damage(), food_loss(), gain()
+  src/plugin.rs       ActionsPlugin, ActionsConfig, ActionsMetrics, attach_system, run_system
+  tests/a1_a11.rs
+  examples/run.rs     JSON only
+  README.md           contract: reads Transform2, Path, NutritionMap, ColorMap, BiteMap;
+                      writes ActionChain, own Stats, MoveIntent, PathRequest, BiteMap (Stamp),
+                      own Edible (Apply); sends SpawnRequest
+crates/maps/src/nutrition.rs          Edible, NutritionMap, nutrition_map_fill_system
+crates/testbed/src/actions_host.rs    the Actions tab</pre>
+
+<h2>3. Types</h2>
+<pre>// ids.rs: actions owns the meaning of every id (WANDER = 0 is core's)
+pub const IDLE: ActionId = ActionId(1);   pub const EAT: ActionId = ActionId(2);
+pub const ATTACK: ActionId = ActionId(3); pub const FLEE: ActionId = ActionId(4);
+pub const REST: ActionId = ActionId(5);   pub const SOCIALIZE: ActionId = ActionId(6);
+pub const TOILET: ActionId = ActionId(7); pub const SLEEP: ActionId = ActionId(8);
+pub fn template(id: ActionId, c: &amp;ActionsConfig) -&gt; ArrayVec&lt;Sub, MAX_STEPS&gt;;
+
+// chain.rs
+pub struct Target { pub pos: Vec2, pub layer: Layer }
+pub struct Order { pub action: ActionId, pub target: Option&lt;Target&gt; }  // None: a self-action
+pub enum Outcome { Success, Fail(FailCode), Canceled }
+pub const MAX_STEPS: usize = 4; pub const MAX_QUEUE: usize = 4;
+#[derive(Component, Default)]
+pub struct ActionChain {
+    pub current: Option&lt;Running&gt;,                 // None: idle, standing still
+    pub queue: ArrayVec&lt;Order, MAX_QUEUE&gt;,
+    pub pending: Option&lt;Pending&gt;,                 // Force / Cancel, applied in step 2
+    pub last: Option&lt;(ActionId, Outcome)&gt;,       // the last action that ended, for the caller
+    pub my_bite: Option&lt;Bite&gt;,                   // this tick's own bite, so Apply can skip self-damage
+}
+pub struct Running { pub order: Order, pub steps: ArrayVec&lt;Sub, MAX_STEPS&gt;, pub cursor: u8,
+                     pub in_step: f32 /* sim s */ }
+impl ActionChain {
+    pub fn push(&amp;mut self, o: Order) -&gt; bool;   // to the back of the queue; false when full
+    pub fn force(&amp;mut self, o: Order);         // stop the current action, clear the queue, run o
+    pub fn cancel(&amp;mut self);                  // stop the current action, clear the queue: idle
+    pub fn current_action(&amp;self) -&gt; Option&lt;ActionId&gt;;
+    pub fn is_idle(&amp;self) -&gt; bool;              // nothing running and nothing queued
+}
+
+// sub.rs
+pub enum Goal { Target, Random { radius: f32 }, Away { dist: f32 } }  // fixed to a point on enable
+pub enum Gait { Walk, Run }                    // walk_frac × max_speed, or max_speed
+pub enum Sub {                                 // each variant carries only its own data
+    MoveTo   { goal: Goal, gait: Gait, point: Vec2, timeout: f32 },
+    PathTo   { point: Vec2 },
+    Bite     { bites_left: u8, done: u8, next_in: f32, attack: bool },
+    Sleep    { until_energy: f32 },
+    Hold     { until_social: f32 },
+    DropPoop { left: f32 },                    // seconds standing still before the drop
+    Idle     { left: Option&lt;f32&gt; },            // None: until something else is ordered
+}
+impl Sub {
+    pub fn enable(&amp;mut self, i: &amp;ActionInput, rng: &amp;mut SimRng) -&gt; ActionOutput;
+    pub fn update(&amp;mut self, i: &amp;ActionInput) -&gt; ActionOutput;
+    pub fn disable(&amp;mut self, i: &amp;ActionInput) -&gt; ActionOutput;   // after success, fail or cancel
+}
+
+// io.rs
+pub struct ActionInput&lt;'a&gt; {                   // only what every creature has
+    pub pos: Vec2, pub size: f32, pub layer: Layer, pub target: Option&lt;Target&gt;,
+    pub stats: &amp;'a Stats, pub bio: &amp;'a Bio, pub rates: &amp;'a ActionRates, pub cfg: &amp;'a ActionsConfig,
+    pub in_step: f32, pub path: &amp;'a Path,
+    pub food: &amp;'a NutritionMap, pub color: &amp;'a ColorMap,
+}
+pub enum StepState { Running, Success, Fail(FailCode) }
+pub enum FailCode { Gone, NoPath, Timeout, Unreachable }
+pub struct ActionOutput {
+    pub state: StepState,
+    pub move_to: Option&lt;MoveIntent&gt;,          // None: leave as is; speed 0: stop
+    pub path_goal: Option&lt;Vec2&gt;,              // sets PathRequest.goal (only when it differs)
+    pub stat_rate: [f32; 7],                  // per sim s, × DT by the runner
+    pub stat_once: [f32; 7],                  // applied once (Toilet −100)
+    pub bite: Option&lt;Bite&gt;,                   // a signal, never a write to another entity
+    pub spawn: Option&lt;SpawnRequest&gt;,
+    pub next: Option&lt;Order&gt;,                  // put at the front of the queue (Attack → Eat)
+}
+
+// rates.rs: per species, from DNA
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+pub struct ActionRates {
+    pub walk_frac: f32,                        // 0.4
+    pub satiety_base: f32, pub satiety_move: f32,  // per s; the move part × (speed / max_speed)²
+    pub energy_base: f32,  pub energy_move: f32,
+    pub sleep_gain: f32,                       // Energy per s × (0.5 + Comfort / 100)
+    pub hold_gain: f32,                        // Social per s
+    pub bite_power: f32,                       // Health from a body fully inside the bite; max nutrition per bite
+    pub bite_size: u8,                         // texels per side of the bite square (odd): 1 minnow, 3 pike
+    pub bite_interval: f32,                    // s between bites: 0.5
+}
+
+// interact.rs
+// bite.rs
+pub struct Bite { pub cell: IVec2, pub layer: CollisionLayer, pub power: f32, pub size: u8 }
+impl Bite { pub fn rect(&amp;self, ws: WorldSize) -&gt; TexRect; }   // size × size centred on cell, clipped
+#[derive(Resource)] pub struct BiteMap {
+    pub hurt: [LayerGrid&lt;f32&gt;; 2],   // Σ power of bites covering the texel (Health per fully covered body)
+    pub want: [LayerGrid&lt;f32&gt;; 2],   // Σ power / bite texels: food asked for at the texel
+    pub dirty: Vec&lt;(CollisionLayer, TexRect)&gt;,   // squares stamped this tick, cleared next tick
+}
+pub fn damage(hurt_sum_over_fp: f32, own_overlap: f32, fp_texels: u32) -&gt; f32;
+pub fn taken(nutrition: f32, want: f32) -&gt; f32;  // min(nutrition, want) for one texel
+#[derive(Message)] pub struct SpawnRequest { pub kind: SpawnKind /* Poop */, pub parent: Entity, pub pos: Vec2, pub layer: Layer }
+
+#[derive(Resource)] pub struct ActionsConfig {
+    pub arrive: f32,        // m past the footprint edge: MoveTo success, 0.2
+    pub reach: f32,         // m past the footprint edge: bite reach, 0.3
+    pub wander_radius: f32, pub flee_dist: f32, pub cover_bonus: f32,  // 4 m, 6 m, 2 m
+    pub full_satiety: f32,  // Eat stops here: 95
+}
+#[derive(Resource, Default)] pub struct ActionsMetrics {
+    pub running: [u32; 9], pub started: u32, pub forced: u32, pub canceled: u32,
+    pub success: u32, pub fail: [u32; 4], pub bites: u32, pub kills: u32, pub ms_run: f64, pub ms_bite: f64,
+}</pre>
+<p>A creature needs <code>Transform2</code>, <code>Stats</code>, <code>Bio</code> and <code>ActionRates</code>. On <code>Added&lt;ActionRates&gt;</code>, attach_system inserts <code>ActionChain</code>, <code>MoveIntent</code> (own position, speed 0), <code>PathRequest</code> (own position, its collision layer) and <code>Path</code>, so the run loop never makes structural changes. Dead creatures are skipped.</p>
+
+<h2>4. How it works</h2>
+<h3>4.1 Templates</h3>
+<p>Self-actions take no target: Wander, Idle, Sleep, Toilet. The others need one.</p>
+<table>
+<tr><th>Action</th><th>Steps</th><th>Ends</th></tr>
+<tr><td>Idle</td><td>Idle(None)</td><td>never on its own: it stands still until something is ordered</td></tr>
+<tr><td>Wander</td><td>MoveTo(Random 4 m, Walk)</td><td>arrived</td></tr>
+<tr><td>Eat</td><td>PathTo → MoveTo(Target, Walk) → Bite(×n)</td><td>Satiety ≥ full_satiety, bites used up, or no food left after ≥ 1 bite</td></tr>
+<tr><td>Attack</td><td>MoveTo(Target, Run) → Bite(attack)</td><td>after ≥ 1 bite, the victim's colour is gone from the cell or food appears there (a corpse): Success, and Eat on the same cell goes to the front of the queue</td></tr>
+<tr><td>Flee</td><td>MoveTo(Away 6 m, Run)</td><td>arrived</td></tr>
+<tr><td>Rest</td><td>PathTo → Sleep(90)</td><td>Energy ≥ 90</td></tr>
+<tr><td>Socialize</td><td>MoveTo(Target, Walk) → Hold(90)</td><td>Social ≥ 90</td></tr>
+<tr><td>Toilet</td><td>DropPoop(1 s)</td><td>Poop sent, Toilet −100</td></tr>
+<tr><td>Sleep</td><td>Sleep(90) on the spot</td><td>Energy ≥ 90</td></tr>
+</table>
+
+<h3>4.2 The sub-actions (pure)</h3>
+<table>
+<tr><th>Sub</th><th>enable</th><th>update</th><th>disable</th></tr>
+<tr><td>MoveTo</td><td>Fix the point. Target: the target position. Random: a random point within radius, clamped to the world (Wander). Away: 8 candidates at dist in a ±60° cone away from the target, each scored by distance from the target + cover_bonus if grass covers it; the best wins (Flee).</td><td>move_to = point at the gait's speed. Success within arrive; Fail(Timeout) after 2 × dist / speed + 2 s</td><td>stop</td></tr>
+<tr><td>PathTo</td><td>path_goal = target</td><td>move_to = Path.current() at Walk. Success on Arrived or within arrive; Fail(NoPath) on Failed</td><td>stop</td></tr>
+<tr><td>Bite</td><td>stop, next_in = 0</td><td>Out of reach: Fail(Unreachable). Before the first bite, an empty cell (Eat: NutritionMap 0 there; Attack: no colour there on that layer) is Fail(Gone). Eat: food gone after ≥ 1 bite is Success. Every bite_interval: emit a Bite on the target cell, done += 1. Eat: Success at full_satiety or bites_left = 0. Attack: after ≥ 1 bite, Success when the cell's colour is gone on that layer or the NutritionMap there is &gt; 0 (a corpse), with <code>next</code> = Eat on that cell. Each emitted Bite is also kept in <code>my_bite</code> for this tick</td><td>—</td></tr>
+<tr><td>Sleep</td><td>stop</td><td>stat_rate Energy = sleep_gain × (0.5 + Comfort/100); Success at until_energy</td><td>—</td></tr>
+<tr><td>Hold</td><td>stop</td><td>stat_rate Social = hold_gain; Success at until_social</td><td>—</td></tr>
+<tr><td>DropPoop</td><td>stop</td><td>after left s: spawn Poop at pos on Ground, stat_once Toilet −100, Success</td><td>—</td></tr>
+<tr><td>Idle</td><td>stop</td><td>Running; Success when left runs out</td><td>—</td></tr>
+</table>
+<p>The runner adds effort every tick from the speed it wrote: Satiety −= (satiety_base + satiety_move·r²)·DT and Energy −= (energy_base + energy_move·r²)·DT, r = speed / max_speed. Randomness is <code>SimRng::derive(tick, entity index)</code>: no shared state, safe in parallel.</p>
+
+<h3>4.3 The chain</h3>
+<p>The caller only ever touches the chain through the calls in section 3. push appends to the queue. force and cancel are stored in <code>pending</code> and applied by the run system at its step 2, so the old action's disable always runs. A call made before ActionSet::Run takes effect in the same tick.</p>
+<p>Starting an action = build its template, enable step 0. When a step succeeds: disable it, move the cursor on, and enable the next step in the same tick (its first update is the next tick). When the last step succeeds, or any step fails: disable it, write <code>last</code>, put <code>next</code> at the front of the queue if there is one, then start the queue's front. Nothing left: <code>current = None</code>, standing still (idle). The run loop writes <code>PathRequest</code> and <code>MoveIntent</code> only when the value changes, so pathfinding's <code>Changed</code> queue is not flooded.</p>
+
+<h3>4.4 One tick, one system</h3>
+<pre>run_system, par_iter_mut per creature, in the GDD's order (step 1 is now the pending call):
+ 1 Pending        force / cancel                  5 ApplyStats        Stats.add(rate·DT + once + effort)
+ 2 AddToChain     disable old, enable new         6 WriteMove         MoveIntent, PathRequest
+ 3 CollectInput   ActionInput from own data       7 EmitInteractions  bites, spawns → Parallel buffers
+ 4 RunAction      update the current Sub          8 UpdateChain       success / fail / next / queue
+stamp_system, single thread (a few hundred bites per tick at most):
+ clear last tick's dirty squares; for each bite, over its square on its layer:
+   hurt[t] += power          want[t] += power / square texels
+apply_creatures_system, par_iter_mut per creature (writes only its own Stats):
+   fp     = its footprint texels on its collision layer
+   damage = (Σ hurt over fp − own: my_bite's power × texels of my_bite's square inside fp) / |fp|
+   Health −= damage; kills metric if it went from &gt; 0 to ≤ 0 (stats sends Died in Post)
+   if it bit (my_bite): gain = Σ over its square of taken(N[t], want[t]) × (power/area) / want[t]
+                        on_bite(gain)                     N = NutritionMap, filled this tick
+apply_food_system, par_iter_mut per Edible (writes only its own Edible):
+   share[t] = (nutrition / |fp|) / N[t]                     its part of the food on texel t
+   nutrition −= Σ over fp of taken(N[t], want[t]) × share[t]
+despawn_eaten_system: Edible with nutrition ≤ 0 is despawned (Commands).
+Then the SpawnRequests are sent.</pre>
+<h3>4.5 Bite impact</h3>
+<p>A bite covers a square of <code>bite_size</code> texels per side (species data: 1 for a minnow, 3 for a pike) centred on the target cell. Nobody looks up who is there. Bites are stamped into the bite map, and each body reads its own footprint from it. <b>Creatures</b> lose <code>bite_power</code> × the fraction of their footprint under the bite. A 1-texel minnow inside a pike's bite loses the full power; a 16-texel pike bitten over 2 texels loses 2/16. Bites from several biters add up on a texel. <b>Food</b>: a bite asks for <code>bite_power</code> spread over its square. Each texel gives <code>min(food there, food asked)</code>, which is shared between the biters by how much each asked and between the foods by how much each holds. So a bite never gives more than <code>bite_power</code>, and two snails never get more than the dot held. A biter never hurts itself: it subtracts its own bite from its footprint. Kills are not reported to the biter: the victim's colour goes and a corpse (food) appears, which is what Attack watches.</p>
+<p>TickSet::Behaviour: … → PathSet::Follow → ActionSet::Attach → ActionSet::Run → ActionSet::Stamp → ActionSet::Apply (creatures, food, despawn). Stats (Post) then sees Health ≤ 0 and sends <code>Died</code> once. Physics reads <code>MoveIntent</code> on the next tick. Every entity writes only its own components, in Run and in Apply. The only shared write is the bite map in Stamp, one writer, ready to split per tile later. No allocation per tick: fixed ArrayVecs, buffers reused.</p>
+
+<h2>5. Plugin</h2>
+<p><code>ActionsPlugin</code> needs CorePlugin, MapsPlugin, PhysicsPlugin and PathfindingPlugin (asserts their resources). It inserts <code>ActionsConfig::default()</code>, <code>ActionsMetrics</code> and the buffers, adds the <code>SpawnRequest</code> message, configures <code>ActionSet::{Attach, Run, Stamp, Apply}</code> chained in TickSet::Behaviour after PathSet::Follow, and adds the systems of 4.4 and the <code>BiteMap</code> resource (sized from <code>WorldSize</code>). It does not need StatsPlugin: tests set <code>Stats</code> by hand. MapsPlugin gains the nutrition map and its fill system.</p>
+
+<h2>6. Test page: an Actions tab</h2>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>core, maps, physics, pathfinding, stats, actions. No needs, no vision. N creatures (default 150, seed adjustable): random colour, layer, size 1–3, random ActionRates ±20%. Food dots with Edible (nutrition slider) respawn at a rate slider. 3 logs, 4 weed patches, a rock wall. Nutrition map overlay.</td></tr>
+<tr><td>Random orders</td><td>Every creature keeps getting random actions: when its queue has fewer than k (slider, 1–4), a random action is pushed. Its target: the nearest food dot (Eat), a random creature within 10 m (Attack, Socialize, Flee from it), the nearest log (Rest), none for self-actions. Now and then (sliders, per sim s) force or cancel instead. A target is a position fixed when ordered; a moving victim is followed by forcing a new Attack.</td></tr>
+<tr><td>Stand-ins (sim's job)</td><td>On <code>Died</code>: a grey corpse with Edible at the death position, decaying in 30 s; the creature despawns. On <code>SpawnRequest</code>: brown Poop with Edible, decaying in 20 s.</td></tr>
+<tr><td>Manual</td><td>Select a creature, choose an action, click a target, then Push, Force or Cancel. Random orders pause for it until released.</td></tr>
+<tr><td>Views</td><td>Colour by species or by running action (legend). Selected creature: path, a line to its target, the chain (current action, its steps with the cursor, the queue), last outcome, 7 stat bars, a 30 s strip of actions.</td></tr>
+<tr><td>Config</td><td>The sliders above, bite interval, power scale, N, seed. Run, Step, speed 0.5–4.</td></tr>
+<tr><td>Metrics</td><td>Creatures per action, started / forced / canceled per sim s, success and fail by code, bites and kills per sim s, food in the world, ms per tick for Run and the bite systems; a bite map overlay, µs per creature.</td></tr>
+<tr><td>Log</td><td>Every kill, force and fail (tick, entity, action, code); for the selected creature every enable and disable.</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p actions --release --example run -- --creatures 2000 --seconds 60</pre>
+<p>A testkit world with food and creatures receiving random orders as on the page. One JSON line per 10 sim seconds: <code>{"t":10,"running":{"0":…},"success":…,"fail":{"gone":…},"bites":…,"kills":…,"food":…,"us_per_creature":…,"ms_per_tick":…}</code>.</p>
+
+<h2>8. Tests</h2>
+<p>A1 is unit tests on the pure methods. The others are headless Apps with core, maps (testkit), physics, pathfinding, stats and actions; orders are given through the chain calls. A3 adds a tiny test system that spawns a corpse with Edible on <code>Died</code>, as sim will. A1, A4, A5, A6, A9 and A10 change and A11 is new: they need your approval.</p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>A1</td><td>Each sub-action (changed)</td><td>MoveTo (Target, Random, Away), PathTo, Bite, Sleep, Hold, DropPoop, Idle: a hand-built ActionInput gives Running, Success and Fail (where one exists), and enable / disable outputs as in 4.2. PickAway is gone: it is MoveTo's Away goal.</td></tr>
+<tr><td>A2</td><td>Eat chain</td><td>Satiety 20, food behind a rock 5 m away, push Eat. PathTo → MoveTo → Bite run in order; Satiety reaches full_satiety; <code>last</code> = (Eat, Success), the chain is idle.</td></tr>
+<tr><td>A3</td><td>Attack chain</td><td>A pike attacks a minnow held in place. Bites until the minnow dies (one Died), the test spawns a corpse; Attack ends Success, Eat on that cell runs next with no new order and raises the pike's Satiety.</td></tr>
+<tr><td>A4</td><td>Cancel (changed)</td><td>Mid-MoveTo with two actions queued, cancel(): in the same tick disable runs, MoveIntent speed is 0, the queue is empty, <code>last</code> = Canceled.</td></tr>
+<tr><td>A5</td><td>Empty bite (changed)</td><td>Eat bite where the nutrition map is 0, and Attack bite on a cell with nothing on that layer: Fail(Gone), no Bite signal.</td></tr>
+<tr><td>A6</td><td>Bite hits the cell (changed)</td><td>A size-3 bite over the actor's edge, a 1-texel creature, a 3×3 creature with 3 texels inside, and one food: they lose power and power × 3/9 Health; the actor loses nothing; the food loses exactly what the actor gains, at most power. An entity just outside the square and one on the other layer are untouched. Two snails on one dot: together they get no more than it held.</tr>
+<tr><td>A7</td><td>Two biters</td><td>Two pikes bite one minnow in the same tick, power ≥ Health / 2: both bites apply (Health −2 × power), exactly one Died.</td></tr>
+<tr><td>A8</td><td>Flee</td><td>Flee from a fixed point: every arrival is farther from it than the start. With weed on one side of the cone, the point is under weed in ≥ 80% of 100 seeds.</td></tr>
+<tr><td>A9</td><td>Forced (changed)</td><td>Eat running, two actions queued; force(Toilet): Eat disabled, queue cleared; after 1 s one SpawnRequest Poop on Ground at the position, Toilet = 0.</td></tr>
+<tr><td>A10</td><td>Step order (changed)</td><td>Schedule check: Attach → Run → Stamp → Apply in Behaviour after PathSet::Follow. One-tick trace: a step that succeeds enables the next in the same tick; a bite emitted at tick t is applied at t and the bite map is clear of it at t + 1; its stat changes happen at t.</td></tr>
+<tr><td>A11</td><td>Queue order (new)</td><td>Push Wander, Sleep, Wander: they run one after another in that order. force(Idle) during Sleep: Sleep stops, the queue is cleared, Idle runs. A fifth push to a full queue returns false.</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>AC1</td><td>Sub-actions are one enum; each variant has pure enable / update / disable, as LittleZOO's actions. Templates per ActionId are data in <code>ids.rs</code>.</td><td>decided by you</td></tr>
+<tr><td>AC2</td><td>One system runs every chain in the 8-step order; bites are stamped into a bite map and applied by each entity to itself (4.4, 4.5).</td><td>decided by you</td></tr>
+<tr><td>AC3</td><td>Actions knows nothing about needs. Callers use push / force / cancel and read <code>last</code> and <code>is_idle</code>. Wiring needs to actions is the game's job. No core change.</td><td>decided by you</td></tr>
+<tr><td>AC4</td><td>An Idle action (standing still). An empty chain also stands still.</td><td>decided by you</td></tr>
+<tr><td>AC5</td><td>Self-actions (Wander, Idle, Sleep, Toilet) take no target. Wander and Flee choose their point in MoveTo's enable (Random / Away goal), so there is no separate Pick sub-action.</td><td>recommended</td></tr>
+<tr><td>AC6</td><td>A bite hits a cell: everything on that cell and layer except the actor. Food loses nutrition and the actor gains it; creatures lose Health. No colour filter, no entity ids.</td><td>decided by you</td></tr>
+<tr><td>AC7</td><td><code>Edible { nutrition }</code> and <code>NutritionMap</code> go into maps, refilled every tick like the comfort map; each texel gets nutrition / footprint texels. Eat's bite checks the map.</td><td>recommended</td></tr>
+<tr><td>AC8</td><td>Bite map (option B): creatures lose <code>bite_power</code> × the part of their footprint under the bite; food gives at most <code>bite_power</code> per bite, shared fairly between biters and foods; no kill feedback, Attack watches the cell. <code>BiteMap</code> lives in actions.</td><td>decided by you</td></tr>
+<tr><td>AC9</td><td>Effort costs use the speed the action wrote, squared; Sleep gain is scaled by Comfort. Typed fail codes: Gone, NoPath, Timeout, Unreachable.</td><td>recommended</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>The approved A-tests pass in <code>cargo test -p actions --release</code>, and maps' tests pass with the nutrition map.</li>
+<li>The Actions tab shows creatures running random chains: grazing until full, fleeing into weed, resting on logs, pooping, attacking, killing and eating the corpse; the selected creature's chain and queue are visible step by step.</li>
+<li><code>examples/run.rs</code> prints JSON lines with actions, outcomes, bites and timing.</li>
+<li>Every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

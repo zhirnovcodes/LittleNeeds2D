@@ -1,0 +1,20 @@
+[package]
+name = "stats"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ln_core = { path = "../core" }
+maps = { path = "../maps" }
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
+# Metrics clock. "web" gives bevy_platform's Instant a performance.now() backend for the browser.
+bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
+arrayvec = "0.7"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# The clock for tests and the example. Also turns on maps' testkit for the example.
+bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
+maps = { path = "../maps", features = ["testkit"] }

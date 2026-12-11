@@ -79,10 +79,11 @@ impl RigidBody {
     pub max_push: f32,     // cap on the push shift, m/s: 3.0
     pub move_gain: f32,    // how fast velocity reaches the wanted velocity, 1/s, before inertia: 8.0
     pub arrive: f32,       // slow down inside this distance of the target, m: 0.5
-    pub jitter: f32,       // see 4.3, m/s per unit of overlapping density: 0.1
+    pub jitter: f32,       // see 4.3, m/s per unit of overlapping density: 0.15
     pub bank_density: f32, // density of everything outside the world, the pond bank: 100
     pub stabilise: f32,    // stabiliser: share of the new push taken each tick, 0..1 (1 = off): 0.25
     pub settle: f32,       // stabiliser dead zone, m/s: a smoothed push below this is 0: 0.02
+    pub edge_share: f32,   // density profile: share of a body's density at its footprint edge vs its centre: 0.5 (1 = flat)
 }
 
 #[derive(Resource, Default, Clone)] pub struct PhysicsMetrics {
@@ -103,6 +104,7 @@ impl RigidBody {
 PushOut[x,y] = [-g.x, -g.y, |g|]                                     // points from dense to sparse</pre>
 <p>This is pure maths: a step from 0 to density d gives a push of d/2 at the edge, so a rock of density 50 pushes 25 times harder than a minnow of density 1. Every texel beyond the map edge counts as <code>bank_density</code>, the densest thing in the pond, so the whole border pushes inward like a bank.</p>
 
+<p><b>Density profile (PH11).</b> A flat footprint has a flat inside, and the gradient there is 0, so a rock would only push along its edge. Instead each body deposits a pyramid: full <code>density</code> at the centre, falling linearly to <code>edge_share · density</code> at the footprint edge (square distance <code>max(|dx|,|dy|)/half</code>), times the covered area (4.1b). The push is still the plain <code>-grad D</code>, but inside a rock the density now slopes down to every edge, so a body inside is pushed toward the nearest way out, harder for denser rocks. A body's own share is subtracted with the same profile (<code>self_share</code>), so its own density still cancels. The static bake re-runs when the config changes.</p>
 <h3>4.3 Sampling the push for one body</h3>
 <p>A body sums <code>PushOut</code> over its own footprint and divides by the footprint area. Its own density cancels exactly: with central differences, the sum of the gradient over a box telescopes to the box's edges, where its own step contributes <code>+d</code> and <code>−d</code>. So a body is pushed only by others.</p>
 <p><b>Stacked bodies.</b> Bodies stacked on exactly the same footprint also cancel each other, so a pile would never spread. When the density under a body minus its own (the overlap) is above 0 and the summed push is nearly 0, the body gets a push in a random direction of size <code>jitter · overlap</code>. The direction is drawn once per body from its own <code>SimRng</code> stream and kept while it overlaps, so the pile splits instead of shaking. The simulation is not deterministic, and this is fine.</p>
@@ -170,6 +172,7 @@ cargo run -p physics --release --example run -- --bench          # P8: 1k, 10k, 
 <tr><td>PH1</td><td>Walls are density only. A fast body may tunnel through a rock.</td><td>decided by you</td></tr>
 <tr><td>PH2</td><td>Push-out shifts position, divided by inertia; it never enters velocity.</td><td>decided by you</td></tr>
 <tr><td>PH3</td><td>P2 reworded as above.</td><td>needs your approval</td></tr>
+<tr><td>PH11</td><td>Density profile: bodies deposit a pyramid (centre full, edge <code>edge_share</code> 0.5) instead of a blurred extra term, so push reaches inside rocks. A lone body 0.5 m from a size-30 rock's centre is out in 23 ticks (0.8 s); a 1 m/s walker aimed at the centre never enters (stops 0.06 m outside), 0 direction flips. <code>jitter</code> 0.1 → 0.15 so P1 still spreads; P5 checks fully covered rock texels for at least half the density.</td><td>decided by you</td></tr>
 <tr><td>PH10</td><td>Density is added and push is read by exact covered area (4.1b), so the push is continuous in position. Walkers at a rock wall: 0 direction flips per second after 20 s (was a flip every tick). <code>jitter</code> default 0.05 → 0.1 so P1 still spreads in 2 s. P5 checks the texels a rock covers fully.</td><td>decided by you</td></tr>
 <tr><td>PH9</td><td>Stabiliser pass: each body smooths its push over ticks (<code>stabilise</code> 0.25) with a dead zone (<code>settle</code> 0.02 m/s), so bodies between others stop shaking.</td><td>decided by you</td></tr>
 <tr><td>PH8</td><td><code>RigidBody.layers</code> is a <code>CollisionMask</code> bit mask (GROUND, CROWD, BOTH), defined in maps beside <code>CollisionLayer</code>. Small rocks block Ground only; high rocks block both.</td><td>decided by you</td></tr>

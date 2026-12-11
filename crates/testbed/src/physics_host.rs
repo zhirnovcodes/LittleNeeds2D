@@ -85,9 +85,9 @@ impl PhysicsHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn set_config(&mut self, push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32) {
+    pub fn set_config(&mut self, push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32, edge_share: f32) {
         let mut cfg = self.app.world_mut().resource_mut::<PhysicsConfig>();
-        *cfg = PhysicsConfig { push, max_push, move_gain, arrive, jitter, bank_density: bank, stabilise, settle };
+        *cfg = PhysicsConfig { push, max_push, move_gain, arrive, jitter, bank_density: bank, stabilise, settle, edge_share };
     }
 
     pub fn update(&mut self) {

@@ -6,8 +6,10 @@
 mod core_host;
 mod log;
 mod maps_host;
+mod needs_host;
 mod paths_host;
 mod physics_host;
+mod stats_host;
 mod vision_host;
 
 use std::cell::RefCell;
@@ -16,8 +18,10 @@ use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
 use maps::CollisionLayer;
 use maps_host::MapsHost;
+use needs_host::NeedsHost;
 use paths_host::PathsHost;
 use physics_host::PhysicsHost;
+use stats_host::StatsHost;
 use vision_host::VisionHost;
 use wasm_bindgen::prelude::*;
 use bevy_ecs::prelude::*;
@@ -35,6 +39,8 @@ enum Tab {
     Physics,
     Paths,
     Vision,
+    Stats,
+    Needs,
 }
 
 struct Host {
@@ -46,6 +52,8 @@ struct Host {
     physics: PhysicsHost,
     paths: PathsHost,
     vision: VisionHost,
+    stats: StatsHost,
+    needs: NeedsHost,
 }
 
 thread_local! {
@@ -129,6 +137,8 @@ pub fn start() {
         physics: PhysicsHost::new(DEFAULT_N, DEFAULT_SEED),
         paths: PathsHost::new(DEFAULT_N, DEFAULT_SEED),
         vision: VisionHost::new(DEFAULT_N, DEFAULT_SEED),
+        stats: StatsHost::new(200, DEFAULT_SEED),
+        needs: NeedsHost::new(150, DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -143,6 +153,8 @@ pub fn set_tab(tab: &str) {
             "physics" => Tab::Physics,
             "paths" => Tab::Paths,
             "vision" => Tab::Vision,
+            "stats" => Tab::Stats,
+            "needs" => Tab::Needs,
             _ => return,
         };
         if t != h.tab {
@@ -153,6 +165,8 @@ pub fn set_tab(tab: &str) {
             h.physics.resumed = true;
             h.paths.resumed = true;
             h.vision.resumed = true;
+            h.stats.resumed = true;
+            h.needs.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -182,6 +196,14 @@ pub fn frame(lag_ms: f64) {
             h.vision.update();
             true
         }
+        Tab::Stats => {
+            h.stats.update();
+            true
+        }
+        Tab::Needs => {
+            h.needs.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -193,7 +215,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -203,7 +225,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -220,6 +242,8 @@ pub fn step() {
             Tab::Physics => &mut h.physics.app,
             Tab::Paths => &mut h.paths.app,
             Tab::Vision => &mut h.vision.app,
+            Tab::Stats => &mut h.stats.app,
+            Tab::Needs => &mut h.needs.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -236,7 +260,7 @@ pub fn respawn(n: u32, seed: u64) {
         h.maps.respawn(n, seed);
         h.physics.respawn(n, seed);
         h.paths.respawn(n, seed);
-        // Vision: no cap; a large N shows the scan cost in the metrics.
+        // Vision: no cap; a large N shows the scan cost in the metrics. Paths and Stats keep their own N.
         h.vision.respawn(n, seed);
     });
 }
@@ -252,6 +276,8 @@ pub fn status() -> String {
             Tab::Physics => (h.physics.entities(), "physics"),
             Tab::Paths => (h.paths.entities(), "paths"),
             Tab::Vision => (h.vision.entities(), "vision"),
+            Tab::Stats => (h.stats.entities(), "stats"),
+            Tab::Needs => (h.needs.entities(), "needs"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -259,6 +285,8 @@ pub fn status() -> String {
             Tab::Physics => &h.physics.app,
             Tab::Paths => &h.paths.app,
             Tab::Vision => &h.vision.app,
+            Tab::Stats => &h.stats.app,
+            Tab::Needs => &h.needs.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -300,6 +328,18 @@ pub fn status() -> String {
                 base.extend(extra);
             }
         }
+        if h.tab == Tab::Stats {
+            let m = h.stats.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Needs {
+            let m = h.needs.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
         v.to_string()
     })
 }
@@ -319,8 +359,8 @@ pub fn physics_arrows(opt: u32) -> Vec<f32> {
 /// Applies all six PhysicsConfig fields at once.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
-pub fn physics_set_config(push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32) {
-    with(|h| h.physics.set_config(push, max_push, move_gain, arrive, jitter, bank, stabilise, settle));
+pub fn physics_set_config(push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32, edge_share: f32) {
+    with(|h| h.physics.set_config(push, max_push, move_gain, arrive, jitter, bank, stabilise, settle, edge_share));
 }
 
 /// "random", "pileup" or "wall".
@@ -470,6 +510,56 @@ pub fn vision_view(view: &str, opt: u32) -> Vec<u8> {
     with(|h| h.vision.view(view, opt))
 }
 
+/// Stats tab. Own count and seed; the top bar's N is for the other tabs.
+#[wasm_bindgen]
+pub fn stats_respawn(n: u32, seed: u64) {
+    with(|h| h.stats.respawn(n, seed));
+}
+
+/// Left click: the creature nearest to (x, y) metres is selected.
+#[wasm_bindgen]
+pub fn stats_select(x: f32, y: f32) {
+    with(|h| h.stats.select(x, y));
+}
+
+/// Right click: clears the selection.
+#[wasm_bindgen]
+pub fn stats_deselect() {
+    with(|h| h.stats.deselect());
+}
+
+/// Shift click: a bite of food for creatures within 1 m of (x, y) metres.
+#[wasm_bindgen]
+pub fn stats_drop_food(x: f32, y: f32) {
+    with(|h| h.stats.drop_food(x, y));
+}
+
+/// The seven StatsConfig intervals (ticks) and the rate scale.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn stats_set_config(safety: u32, comfort: u32, social: u32, toilet: u32, nutrition: u32, communication: u32, health: u32, scale: f32) {
+    with(|h| h.stats.set_config([safety, comfort, social, toilet, nutrition, communication, health], scale));
+}
+
+/// RGBA bytes, 256 x 160. mode: "colour" or "stat" (stat = stat index); overlay draws the comfort map of layer
+/// 0 Ground or 1 Crowd.
+#[wasm_bindgen]
+pub fn stats_view(mode: &str, stat: u32, overlay: bool, layer: u32) -> Vec<u8> {
+    with(|h| h.stats.view(mode, stat, overlay, layer))
+}
+
+/// JSON array of every creature: {x, y, size, c (hex), dead, sel}. Metres.
+#[wasm_bindgen]
+pub fn stats_creatures() -> String {
+    with(|h| h.stats.creatures().to_string())
+}
+
+/// JSON of the selected creature (stats, dangers, sparkline history), or null.
+#[wasm_bindgen]
+pub fn stats_selected() -> String {
+    with(|h| h.stats.selected().to_string())
+}
+
 /// JSON array of every creature: {x, y, r (texels), s (state code), sel}. Metres.
 #[wasm_bindgen]
 pub fn vision_creatures() -> String {
@@ -480,6 +570,48 @@ pub fn vision_creatures() -> String {
 #[wasm_bindgen]
 pub fn vision_selected() -> String {
     with(|h| h.vision.selected().to_string())
+}
+
+/// Needs tab. Own count and seed; the top bar's N is for the other tabs.
+#[wasm_bindgen]
+pub fn needs_respawn(n: u32, seed: u64) {
+    with(|h| h.needs.respawn(n, seed));
+}
+
+/// Left click: the creature nearest to (x, y) metres is selected.
+#[wasm_bindgen]
+pub fn needs_select(x: f32, y: f32) {
+    with(|h| h.needs.select(x, y));
+}
+
+/// Right click: clears the selection.
+#[wasm_bindgen]
+pub fn needs_deselect() {
+    with(|h| h.needs.deselect());
+}
+
+/// Re-score interval (ticks), idle threshold, stickiness, Safety drop, food per sim s.
+#[wasm_bindgen]
+pub fn needs_set_config(every: u32, idle: f32, stickiness: f32, safety_drop: f32, food: f32) {
+    with(|h| h.needs.set_config(every, idle, stickiness, safety_drop, food));
+}
+
+/// RGBA bytes, 256 x 160. mode: "species" or "action".
+#[wasm_bindgen]
+pub fn needs_view(mode: &str) -> Vec<u8> {
+    with(|h| h.needs.view(mode))
+}
+
+/// JSON array of every creature: {x, y, size, c (hex), a (action id), dead, sel}. Metres.
+#[wasm_bindgen]
+pub fn needs_creatures() -> String {
+    with(|h| h.needs.creatures().to_string())
+}
+
+/// JSON of the selected creature (stats, decision, score table, action strip), or null.
+#[wasm_bindgen]
+pub fn needs_selected() -> String {
+    with(|h| h.needs.selected().to_string())
 }
 
 fn main() {}

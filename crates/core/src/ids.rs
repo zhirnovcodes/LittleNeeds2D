@@ -24,6 +24,8 @@ pub struct Decision {
     pub target_mask: ColorMask,
     /// 0..=1.
     pub score: f32,
+    /// Set by actions when the current action succeeds or fails; needs clears it when it writes a new decision.
+    pub finished: bool,
 }
 
 impl Default for Decision {
@@ -34,6 +36,7 @@ impl Default for Decision {
             target_layer: Layer::Ground,
             target_mask: ColorMask::EMPTY,
             score: 0.0,
+            finished: false,
         }
     }
 }

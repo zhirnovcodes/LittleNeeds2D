@@ -35,11 +35,14 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 .sw{display:inline-block;width:14px;height:14px;border:1px solid var(--rule);vertical-align:middle;margin:1px}
 #log{height:220px;overflow:auto;background:var(--code);border:1px solid var(--rule);padding:6px}
 .lvl-warn{color:var(--koi)}
+.sbar{display:grid;grid-template-columns:70px 1fr 48px;gap:6px;align-items:center;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.sbar div{height:10px;background:var(--rule);border-radius:3px;overflow:hidden}
+.sbar div i{display:block;height:100%}
 </style>
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -174,6 +177,83 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
       <div class="mono" id="vi_metrics"></div>
       <h3>Selected creature</h3>
       <div class="mono" id="vi_sel">none selected</div>
+    </div>
+  </div>
+</div>
+
+<!-- Stats tab -->
+<div id="page-stats" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: species colour or one stat (red 0 to green 100), comfort map under the bodies</h3>
+      <div class="range">
+        Colour <select id="st_view"><option value="colour">species colour</option><option value="stat">stat</option></select>
+        Stat <select id="st_stat"><option value="0">Satiety</option><option value="1">Energy</option><option value="2">Safety</option><option value="3">Health</option><option value="4">Comfort</option><option value="5">Social</option><option value="6">Toilet</option></select>
+        <label><input id="st_overlay" type="checkbox"> comfort map</label>
+        Layer <select id="st_clayer"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        N <input id="st_n" type="number" min="20" max="2000" value="200"> seed <input id="st_seed" type="number" value="1">
+        <button id="st_respawn">Respawn</button>
+      </div>
+      <canvas id="stc" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Shift click: drop food (creatures within 1 m take a bite). Right click: clear the selection. Dashed red: a danger not in view; solid red: a danger in view. The stand-ins (wander, run from danger, sleep, socialise, poop) are the page's own, until the actions crate exists.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">safety interval (ticks)</span><input id="st_safety" type="range" min="1" max="120" step="1" value="15"><span class="mono" id="st_safetyVal">15</span></div>
+      <div class="range"><span style="min-width:200px">comfort interval (ticks)</span><input id="st_comfort" type="range" min="1" max="120" step="1" value="15"><span class="mono" id="st_comfortVal">15</span></div>
+      <div class="range"><span style="min-width:200px">social interval (ticks)</span><input id="st_social" type="range" min="1" max="120" step="1" value="15"><span class="mono" id="st_socialVal">15</span></div>
+      <div class="range"><span style="min-width:200px">toilet interval (ticks)</span><input id="st_toilet" type="range" min="1" max="120" step="1" value="15"><span class="mono" id="st_toiletVal">15</span></div>
+      <div class="range"><span style="min-width:200px">nutrition interval (ticks)</span><input id="st_nutrition" type="range" min="1" max="120" step="1" value="30"><span class="mono" id="st_nutritionVal">30</span></div>
+      <div class="range"><span style="min-width:200px">communication interval (ticks)</span><input id="st_comm" type="range" min="1" max="120" step="1" value="30"><span class="mono" id="st_commVal">30</span></div>
+      <div class="range"><span style="min-width:200px">health interval (ticks)</span><input id="st_health" type="range" min="1" max="120" step="1" value="15"><span class="mono" id="st_healthVal">15</span></div>
+      <div class="range"><span style="min-width:200px">rate scale</span><input id="st_scale" type="range" min="0.25" max="4" step="0.05" value="1"><span class="mono" id="st_scaleVal">1.00</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="st_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Selected creature</h3>
+      <div class="mono" id="st_sel">none selected</div>
+      <div id="st_bars" style="display:grid;gap:4px;margin:6px 0"></div>
+      <canvas id="st_spark" width="600" height="200"></canvas>
+      <div class="mono">Sparkline: the last 30 sim s of each stat (satiety orange, energy yellow, safety blue, health red, comfort lime, social violet, toilet brown).</div>
+    </div>
+  </div>
+</div>
+
+<!-- Needs tab -->
+<div id="page-needs" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: species colour or the current action</h3>
+      <div class="range">
+        Colour <select id="nd_view"><option value="species">species</option><option value="action">current action</option></select>
+        N <input id="nd_n" type="number" min="20" max="2000" value="150"> seed <input id="nd_seed" type="number" value="1">
+        <button id="nd_respawn">Respawn</button>
+      </div>
+      <canvas id="ndc" width="1024" height="640"></canvas>
+      <div class="range mono">Left click: select the nearest creature. Right click: clear the selection. The red predator hunts the yellow and blue prey; prey eat green algae, flee the predator, gather with their own colour and rest on brown logs. Legend: wander grey, eat orange, socialize violet, rest brown, flee red, sleep blue, toilet yellow. The stand-ins (eat, flee, socialise, rest, sleep, toilet, wander) are the page's own, until the actions crate exists.</div>
+    </div>
+    <div class="panel">
+      <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:200px">re-score interval (ticks)</span><input id="nd_every" type="range" min="1" max="30" step="1" value="15"><span class="mono" id="nd_everyVal">15</span></div>
+      <div class="range"><span style="min-width:200px">idle threshold</span><input id="nd_idle" type="range" min="0" max="0.5" step="0.01" value="0.05"><span class="mono" id="nd_idleVal">0.05</span></div>
+      <div class="range"><span style="min-width:200px">stickiness</span><input id="nd_stick" type="range" min="0" max="0.5" step="0.01" value="0.15"><span class="mono" id="nd_stickVal">0.15</span></div>
+      <div class="range"><span style="min-width:200px">safety drop</span><input id="nd_drop" type="range" min="1" max="40" step="1" value="15"><span class="mono" id="nd_dropVal">15</span></div>
+      <div class="range"><span style="min-width:200px">food per sim s</span><input id="nd_food" type="range" min="0" max="20" step="0.5" value="4"><span class="mono" id="nd_foodVal">4</span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="nd_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Selected creature</h3>
+      <div class="mono" id="nd_sel">none selected</div>
+      <div id="nd_bars" style="display:grid;gap:4px;margin:6px 0"></div>
+      <pre class="mono" id="nd_table"></pre>
+      <canvas id="nd_strip" width="900" height="40"></canvas>
+      <div class="mono">Action strip: the last 30 sim s, one colour per tick, newest on the right (legend above).</div>
     </div>
   </div>
 </div>
@@ -467,6 +547,12 @@ function frameLoop(ts) {
     if (tab === 'vision') {
       drawVision();
     }
+    if (tab === 'stats') {
+      drawStats();
+    }
+    if (tab === 'needs') {
+      drawNeeds();
+    }
     if (ts - lastPanelMs > 100) {
       lastPanelMs = ts;
       if (tab === 'core') {
@@ -477,6 +563,14 @@ function frameLoop(ts) {
         drawPathsMetrics(JSON.parse(W.status()));
       } else if (tab === 'vision') {
         drawVisionMetrics(JSON.parse(W.status()));
+      } else if (tab === 'stats') {
+        drawStatsMetrics(JSON.parse(W.status()));
+        stSel = JSON.parse(W.stats_selected());
+        drawStatsSelected();
+      } else if (tab === 'needs') {
+        drawNeedsMetrics(JSON.parse(W.status()));
+        ndSel = JSON.parse(W.needs_selected());
+        drawNeedsSelected();
       } else {
         drawMetrics(JSON.parse(W.status()));
       }
@@ -510,16 +604,17 @@ physOff.width = PHYS_W; physOff.height = PHYS_H;
 const physOffCtx = physOff.getContext('2d');
 const physCtx = $('phys').getContext('2d');
 physCtx.imageSmoothingEnabled = false;
-// The eight PhysicsConfig fields (see physics/src/config.rs); defaults match physics::PhysicsConfig::default().
+// The nine PhysicsConfig fields (see physics/src/config.rs); defaults match physics::PhysicsConfig::default().
 const PHYS_CFG = [
   { k: 'push', t: 'push (m/s per unit gradient)', min: 0, max: 1, step: 0.01, v: 0.1 },
   { k: 'max_push', t: 'max push (m/s)', min: 0, max: 10, step: 0.1, v: 3 },
   { k: 'move_gain', t: 'move gain (1/s)', min: 0, max: 30, step: 0.5, v: 8 },
   { k: 'arrive', t: 'arrive (m)', min: 0.05, max: 5, step: 0.05, v: 0.5 },
-  { k: 'jitter', t: 'jitter (m/s per density)', min: 0, max: 0.5, step: 0.01, v: 0.1 },
+  { k: 'jitter', t: 'jitter (m/s per density)', min: 0, max: 0.5, step: 0.01, v: 0.15 },
   { k: 'bank_density', t: 'bank density (outside world)', min: 0, max: 300, step: 1, v: 100 },
   { k: 'stabilise', t: 'stabilise (share of new push per tick, 1 = off)', min: 0.05, max: 1, step: 0.05, v: 0.25 },
   { k: 'settle', t: 'settle (dead zone, m/s)', min: 0, max: 0.2, step: 0.005, v: 0.02 },
+  { k: 'edge_share', t: 'edge share (density at a body\'s edge vs centre, 1 = flat)', min: 0, max: 1, step: 0.05, v: 0.5 },
 ];
 function buildCfg() {
   $('pcfg').innerHTML = PHYS_CFG.map((c) =>
@@ -531,7 +626,7 @@ function buildCfg() {
 function sendCfg() {
   const g = (k) => +document.querySelector(`#pcfg input[data-k="${k}"]`).value;
   PHYS_CFG.forEach((c) => { $('cv_' + c.k).textContent = g(c.k); });
-  if (W) W.physics_set_config(g('push'), g('max_push'), g('move_gain'), g('arrive'), g('jitter'), g('bank_density'), g('stabilise'), g('settle'));
+  if (W) W.physics_set_config(g('push'), g('max_push'), g('move_gain'), g('arrive'), g('jitter'), g('bank_density'), g('stabilise'), g('settle'), g('edge_share'));
 }
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => W.physics_preset(b.dataset.preset)));
 $('pspeed').addEventListener('input', () => { $('pspeedVal').textContent = (+$('pspeed').value).toFixed(1); });
@@ -759,6 +854,187 @@ function drawVisionMetrics(s) {
     `slice every ${s.every} ticks   range scale ${f(s.range_scale)}`;
 }
 
+// ---- stats (stand-ins play the actions' part; see crates/testbed/src/stats_host.rs) ----
+const ST_W = 256, ST_H = 160;
+const stOff = document.createElement('canvas');
+stOff.width = ST_W; stOff.height = ST_H;
+const stOffCtx = stOff.getContext('2d');
+const stCtx = $('stc').getContext('2d');
+stCtx.imageSmoothingEnabled = false;
+const ST_KEYS = ['safety', 'comfort', 'social', 'toilet', 'nutrition', 'comm', 'health'];
+const ST_NAMES = ['satiety', 'energy', 'safety', 'health', 'comfort', 'social', 'toilet'];
+const ST_COLS = ['#ff8a3d', '#ffd23d', '#3dd6ff', '#ff4040', '#a3ff3d', '#c77dff', '#b58a5a'];
+let stSel = null;
+function sendStatsCfg() {
+  ST_KEYS.forEach((k) => { $('st_' + k + 'Val').textContent = $('st_' + k).value; });
+  $('st_scaleVal').textContent = (+$('st_scale').value).toFixed(2);
+  if (W) {
+    W.stats_set_config(...ST_KEYS.map((k) => +$('st_' + k).value), +$('st_scale').value);
+  }
+}
+ST_KEYS.forEach((k) => $('st_' + k).addEventListener('input', sendStatsCfg));
+$('st_scale').addEventListener('input', sendStatsCfg);
+$('st_respawn').addEventListener('click', () => {
+  W.stats_respawn(+$('st_n').value, BigInt(Math.trunc(+$('st_seed').value) || 0));
+});
+$('stc').addEventListener('click', (ev) => {
+  const r = $('stc').getBoundingClientRect();
+  const mx = (ev.clientX - r.left) / r.width * ST_W / 10;
+  const my = (ev.clientY - r.top) / r.height * ST_H / 10;
+  if (ev.shiftKey) W.stats_drop_food(mx, my);
+  else W.stats_select(mx, my);
+});
+$('stc').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.stats_deselect(); });
+function drawStats() {
+  const mode = $('st_view').value;
+  const pic = new Uint8ClampedArray(W.stats_view(mode, +$('st_stat').value, $('st_overlay').checked, +$('st_clayer').value));
+  stOffCtx.putImageData(new ImageData(pic, ST_W, ST_H), 0, 0);
+  stCtx.drawImage(stOff, 0, 0, ST_W * SCALE, ST_H * SCALE);
+  if (!stSel || stSel.dead) return;
+  const toPx = (m) => m * 10 * SCALE;
+  const x0 = toPx(stSel.pos[0]), y0 = toPx(stSel.pos[1]);
+  stSel.dangers.forEach((d) => {
+    if (d.x === null) return;
+    stCtx.setLineDash(d.in_view ? [] : [5, 4]);
+    stCtx.strokeStyle = '#ff4040';
+    stCtx.lineWidth = 1.5;
+    stCtx.beginPath();
+    stCtx.moveTo(x0, y0);
+    stCtx.lineTo(toPx(d.x), toPx(d.y));
+    stCtx.stroke();
+  });
+  stCtx.setLineDash([]);
+  stCtx.strokeStyle = '#ffffff';
+  stCtx.lineWidth = 2;
+  stCtx.beginPath();
+  stCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
+  stCtx.stroke();
+}
+function drawStatsMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
+  const a = s.avg;
+  $('st_metrics').textContent =
+    `alive ${s.alive}   deaths in the last sim minute: health ${s.deaths_min_health}, starved ${s.deaths_min_starved}\n` +
+    `average  satiety ${f(a.satiety)}  energy ${f(a.energy)}  safety ${f(a.safety)}  health ${f(a.health)}\n` +
+    `         comfort ${f(a.comfort)}  social ${f(a.social)}  toilet ${f(a.toilet)}\n` +
+    `this tick: updates ${s.updated}  died ${s.died_tick}  starved ${s.starved_tick}\n` +
+    `stats ${f(s.stats_ms)} ms per tick   ${f(s.us_per_creature)} us per update   rate scale ${f(s.rate_scale)}`;
+}
+function drawStatsSelected() {
+  const s = stSel;
+  if (!s) {
+    $('st_sel').textContent = 'none selected';
+    $('st_bars').innerHTML = '';
+    return;
+  }
+  $('st_sel').textContent =
+    `creature ${s.index}  ${s.sex}  layer ${s.layer}  at (${s.pos[0].toFixed(1)}, ${s.pos[1].toFixed(1)}) m` +
+    `${s.dead ? '  DEAD' : ''}${s.sleeping ? '  sleeping' : ''}\n` +
+    s.dangers.map((d, i) => `danger ${i}: value ${d.value.toFixed(0)} atten ${d.atten.toFixed(1)} m  ` +
+      `${d.in_view ? `in view at ${d.dist.toFixed(2)} m` : 'not in view'}`).join('\n');
+  $('st_bars').innerHTML = s.stats.map((v, i) =>
+    `<div class="sbar"><span>${ST_NAMES[i]}</span><div><i style="width:${v.toFixed(1)}%;background:${ST_COLS[i]}"></i></div><span>${v.toFixed(1)}</span></div>`
+  ).join('');
+  const c = $('st_spark'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  g.strokeStyle = 'rgba(128,128,128,0.4)';
+  g.strokeRect(0.5, 0.5, c.width - 1, c.height - 1);
+  s.hist.forEach((row, k) => {
+    if (row.length < 2) return;
+    g.strokeStyle = ST_COLS[k];
+    g.lineWidth = 1.5;
+    g.beginPath();
+    row.forEach((v, i) => {
+      const x = i / 900 * c.width;
+      const y = c.height - v / 100 * c.height;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.stroke();
+  });
+}
+
+// ---- needs (stand-ins play the actions' part; see crates/testbed/src/needs_host.rs) ----
+const ND_KEYS = ['every', 'idle', 'stick', 'drop', 'food'];
+const ND_PX = ['#5a5a64', '#ff8a3d', '#c77dff', '#8c5a28', '#ff4040', '#3d8cff', '#dcc83c'];
+const ndOff = document.createElement('canvas');
+ndOff.width = MAP_W; ndOff.height = MAP_H;
+const ndOffCtx = ndOff.getContext('2d');
+const ndCtx = $('ndc').getContext('2d');
+ndCtx.imageSmoothingEnabled = false;
+let ndSel = null;
+function sendNeedsCfg() {
+  ND_KEYS.forEach((k) => { $('nd_' + k + 'Val').textContent = $('nd_' + k).value; });
+  if (W) {
+    W.needs_set_config(+$('nd_every').value, +$('nd_idle').value, +$('nd_stick').value, +$('nd_drop').value, +$('nd_food').value);
+  }
+}
+ND_KEYS.forEach((k) => $('nd_' + k).addEventListener('input', sendNeedsCfg));
+$('nd_respawn').addEventListener('click', () => {
+  W.needs_respawn(+$('nd_n').value, BigInt(Math.trunc(+$('nd_seed').value) || 0));
+});
+$('ndc').addEventListener('click', (ev) => {
+  const r = $('ndc').getBoundingClientRect();
+  W.needs_select((ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10);
+});
+$('ndc').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.needs_deselect(); });
+function drawNeeds() {
+  const pic = new Uint8ClampedArray(W.needs_view($('nd_view').value));
+  ndOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
+  ndCtx.drawImage(ndOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  if (!ndSel || ndSel.dead) return;
+  const toPx = (m) => m * 10 * SCALE;
+  const x0 = toPx(ndSel.pos[0]), y0 = toPx(ndSel.pos[1]);
+  ndCtx.setLineDash([5, 4]);
+  ndCtx.strokeStyle = '#ffffff';
+  ndCtx.lineWidth = 1.5;
+  ndCtx.beginPath();
+  ndCtx.moveTo(x0, y0);
+  ndCtx.lineTo(toPx(ndSel.target[0]), toPx(ndSel.target[1]));
+  ndCtx.stroke();
+  ndCtx.setLineDash([]);
+  ndCtx.lineWidth = 2;
+  ndCtx.beginPath();
+  ndCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
+  ndCtx.stroke();
+}
+function drawNeedsMetrics(s) {
+  const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
+  const counts = Object.entries(s.per_action).map(([k, v]) => `${k} ${v}`).join('  ');
+  $('nd_metrics').textContent =
+    `alive ${s.alive}   ${counts}\n` +
+    `flips ${f(s.flips_per_s)} per s   interrupts ${f(s.interrupts_per_s)} per s   forced ${f(s.forced_per_s)} per s\n` +
+    `this tick: scored ${s.scored_tick}  wander ${s.wander_tick}\n` +
+    `needs ${f(s.needs_ms)} ms per tick   ${f(s.us_per_creature)} us per creature`;
+}
+function drawNeedsSelected() {
+  const s = ndSel;
+  if (!s) {
+    $('nd_sel').textContent = 'none selected';
+    $('nd_bars').innerHTML = '';
+    $('nd_table').textContent = '';
+  } else {
+    $('nd_sel').textContent =
+      `creature ${s.index}  species ${s.species}  at (${s.pos[0].toFixed(1)}, ${s.pos[1].toFixed(1)}) m  ` +
+      `action ${s.action}  score ${s.score.toFixed(3)}${s.dead ? '  DEAD' : ''}`;
+    $('nd_bars').innerHTML = s.stats.map((v, i) =>
+      `<div class="sbar"><span>${ST_NAMES[i]}</span><div><i style="width:${v.toFixed(1)}%;background:${ST_COLS[i]}"></i></div><span>${v.toFixed(1)}</span></div>`
+    ).join('');
+    const head = 'advertiser        colorW  statW  distW      W  winner  forced\n';
+    $('nd_table').textContent = head + s.table.map((r) =>
+      `${(r.action + (r.self ? ' (self)' : '')).padEnd(16)} ${r.colorW.toFixed(2).padStart(6)} ${r.statW.toFixed(2).padStart(6)} ` +
+      `${r.distW.toFixed(2).padStart(6)} ${r.W.toFixed(3).padStart(6)}  ${(r.winner ? 'yes' : '-').padEnd(6)}  ${r.forced ? 'yes' : '-'}`
+    ).join('\n');
+  }
+  const c = $('nd_strip'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (!s) return;
+  const w = c.width / 900;
+  s.hist.forEach((code, i) => {
+    g.fillStyle = ND_PX[code] || '#888';
+    g.fillRect(i * w, 0, Math.max(1, w), c.height);
+  });
+}
+
 // ---- boot ----
 buildRange(document.querySelector('[data-range="core"]'), 'core');
 buildRange(document.querySelector('[data-range="maps"]'), 'maps');
@@ -774,6 +1050,8 @@ addEventListener('TrunkApplicationStarted', () => {
   sendPaCfg();
   sendWander();
   sendVisCfg();
+  sendStatsCfg();
+  sendNeedsCfg();
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });

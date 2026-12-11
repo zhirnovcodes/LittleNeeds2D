@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>needs crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-11</span>
+<h1>needs: picks the best action from what is in view</h1>
+<p class="lead">Every creature carries a short list of advertisers: "this colour range, on this layer group, offers action A, which changes my stats by these deltas". About every 0.5 sim s each creature scores every advertiser it can see, plus the ones it advertises to itself (Sleep, Toilet), and writes the winner into core's <code>Decision</code>. Nothing above the idle threshold means Wander. In this crate and its test page the winner is the creature's one current action: no chains, no queue. In the game, the same <code>Decision</code> is the needs result that actions adds to its action chain (replace or push, NE9).</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> the <code>Advertisers</code>, <code>NeedCurves</code>, <code>NeedsState</code> components; scoring (colour × stat × distance); self-advertised actions and forcing (<code>force_at</code>); the Safety-drop interrupt; writing <code>Decision</code>.</li>
+<li><b>Out:</b> running the current action (actions); what an <code>ActionId</code> means (actions owns the table, needs treats ids as opaque; <code>ActionId::WANDER</code> = 0 is core's); seeing (vision); stat values and their changes (stats); building advertisers from DNA (dna).</li>
+<li><b>Depends:</b> <code>ln_core</code> (<code>Decision</code>, <code>ActionId</code>, <code>VisionResult</code>, <code>VisionHit</code>, <code>Curve</code>, <code>Layer</code>, <code>LayerGroup</code>, <code>ColorRange</code>, <code>ColorMask</code>, <code>Transform2</code>, <code>SimTick</code>, <code>in_slice</code>, <code>texel_centre</code>, <code>TickSet</code>), <code>vision</code> (<code>VisionTargets</code>, to make sure each advertiser's colour is looked for; <code>VisionSet</code> for ordering), <code>stats</code> (<code>Stats</code>, <code>StatKind</code>, <code>Dead</code>), <code>bevy_ecs</code>, <code>bevy_app</code>, <code>bevy_math</code>, <code>arrayvec</code>, <code>serde</code>. Dev: <code>bevy_time</code>, <code>maps</code> with <code>testkit</code>.</li>
+<li><b>Core change:</b> <code>Decision</code> gains <code>pub finished: bool</code> (default false). Actions sets it when the current action succeeds or fails; needs clears it when it writes a new decision (NE9).</li>
+<li><b>Bevy first:</b> runs in <code>FixedUpdate</code>, core's <code>TickSet::Behaviour</code>, after <code>VisionSet::Scan</code>. Cadence is core's <code>in_slice</code>; the loop is <code>par_iter_mut</code> (each creature writes only its own <code>Decision</code> and <code>NeedsState</code>). Bevy has no utility-AI scorer, so the scoring (about 60 lines of pure functions) is ours.</li>
+</ul>
+
+<h2>2. Files</h2>
+<pre>crates/needs/
+  src/lib.rs          re-exports, NeedsSet
+  src/components.rs   LookFor, Advertiser, Advertisers, NeedCurves, NeedsState
+  src/score.rs        urgency, stat_weight, color_weight, dist_weight, score, decide: pure, unit-tested
+  src/plugin.rs       NeedsPlugin, NeedsConfig, NeedsMetrics, attach_system, interrupt_system, score_system
+  tests/n1_n8.rs
+  examples/run.rs     JSON only
+  README.md           contract: reads Transform2, VisionResult, Stats; appends to VisionTargets; writes Decision, NeedsState
+crates/testbed/src/needs_host.rs   the Needs tab</pre>
+
+<h2>3. Types</h2>
+<pre>pub const MAX_ADVERTISERS: usize = 8;
+pub const MAX_DELTAS: usize = 3;
+
+/// What to look for: a colour range in a layer group. No vision index.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct LookFor { pub color: ColorRange, pub group: LayerGroup }
+
+/// One thing a creature is drawn to.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Advertiser {
+    pub look_for: Option&lt;LookFor&gt;, // None = self-advertised (Sleep, Toilet)
+    pub action: ActionId,
+    pub deltas: ArrayVec&lt;(StatKind, f32), MAX_DELTAS&gt;, // what the action does to my stats, e.g. (Satiety, +40)
+    pub atten: f32,           // m at which the distance weight reaches 0 (ignored for self)
+    pub full_count: u16,      // texels seen for colour weight 1 (ignored for self); e.g. 12
+    pub force_at: Option&lt;f32&gt;, // urgency 0..=1 of the first delta's stat at which this action is forced
+}
+#[derive(Component, Clone, Debug, Default)]
+pub struct Advertisers(pub ArrayVec&lt;Advertiser, MAX_ADVERTISERS&gt;);
+
+/// Stat value 0..=100 -> urgency 0..=1, one curve per StatKind.
+/// Falling stats use a falling curve (Satiety: square, 0 -> 1); Toilet uses a rising one (100 -> 1).
+#[derive(Component, Clone, Debug)] pub struct NeedCurves(pub [Curve; 7]);
+
+/// Added by the plugin on Added&lt;Advertisers&gt;.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct NeedsState { pub last_tick: u64, pub last_safety: f32, pub rescore: bool }
+
+#[derive(Resource, Clone, Copy, Debug)] pub struct NeedsConfig {
+    pub every: u32,          // ticks between re-scores: 15 (0.5 sim s), same as vision
+    pub idle_threshold: f32, // best score below this -> Wander: 0.05
+    pub stickiness: f32,     // bonus on the current action: 0.15 (score × 1.15)
+    pub safety_drop: f32,    // Safety fall since the last score that forces a re-score: 15
+}
+#[derive(Resource, Default, Clone, Debug)] pub struct NeedsMetrics {
+    pub scored: u32, pub interrupts: u32, pub forced: u32, pub wander: u32, pub ms: f64, // this tick
+}
+
+// score.rs, pure
+pub fn urgency(c: &amp;NeedCurves, k: StatKind, v: f32) -> f32;
+pub fn stat_weight(a: &amp;Advertiser, s: &amp;Stats, c: &amp;NeedCurves) -> f32;
+pub fn color_weight(a: &amp;Advertiser, hit: Option&lt;&amp;VisionHit&gt;) -> f32;
+pub fn dist_weight(a: &amp;Advertiser, hit: Option&lt;&amp;VisionHit&gt;) -> f32;
+pub fn score(a: &amp;Advertiser, hit: Option&lt;&amp;VisionHit&gt;, s: &amp;Stats, c: &amp;NeedCurves) -> f32;
+/// The hit for a colour: the VisionResult entry whose VisionTarget has this mask and group, or None.
+pub fn find_hit&lt;'a&gt;(mask: ColorMask, group: LayerGroup, targets: &amp;VisionTargets, seen: &amp;'a VisionResult) -> Option&lt;&amp;'a VisionHit&gt;;
+/// Picks the winner; Wander when nothing reaches idle_threshold.
+pub fn decide(ads: &amp;Advertisers, targets: &amp;VisionTargets, seen: &amp;VisionResult, s: &amp;Stats,
+              c: &amp;NeedCurves, current: ActionId, pos: Vec2, cfg: &amp;NeedsConfig) -> Decision;</pre>
+<p>A creature needs <code>Transform2</code>, <code>Stats</code>, <code>NeedCurves</code>, <code>Advertisers</code>; with any <code>look_for</code> advertiser it also needs <code>NearSightedVision</code> (vision then adds <code>VisionResult</code>); the plugin adds an empty <code>VisionTargets</code> if missing. The plugin adds <code>Decision</code> and <code>NeedsState</code> on <code>Added&lt;Advertisers&gt;</code>. <code>Dead</code> creatures are skipped.</p>
+
+<h2>4. How it works</h2>
+<h3>4.0 Seeing by colour, not by index</h3>
+<p>An advertiser only says which colour range it wants and in which layer group. It never holds a vision index. On <code>Added&lt;Advertisers&gt;</code> or <code>Changed&lt;Advertisers&gt;</code>, <code>attach_system</code> turns each <code>look_for.color</code> into a mask (<code>ColorRange::to_mask</code>) and appends <code>VisionTarget { mask, group }</code> to the creature's <code>VisionTargets</code> unless an equal one is already there (two advertisers on the same colour share it; stats' dangers keep their entries, since appending never reorders). If the list is full (8), it logs a warning and that advertiser is never seen. When scoring, <code>find_hit</code> finds the entry with the same mask and group (at most 8 compares) and reads its hit: the count and the nearest position. The decision's target is that position.</p>
+<h3>4.1 The score</h3>
+<pre>U_k(v)  = NeedCurves[k].sample(v)                         urgency of stat k at value v
+statW   = max(0, Σ over deltas (U_k(s_k) − U_k(clamp(s_k + δ_k, 0, 100))))   how much relief it brings
+colorW  = min(1, hit.count / full_count)                  self: 1
+distW   = max(0, 1 − hit.dist / atten)                    self: 1; no hit: 0
+W       = colorW × statW × distW</pre>
+<p>Relief, not raw urgency: Eat (+40 Satiety) at Satiety 10 brings a lot (the square curve is steep there), at Satiety 90 almost nothing, which is the GDD's "90→80 barely matters, 20→10 a lot". A delta that makes a stat worse (Eat raising Toilet) subtracts, so a full creature is slightly less keen on food; the sum is clamped at 0. Multiplying keeps the GDD rule: visible, needed and reachable all at once, and anything past <code>atten</code> scores 0 (N4). Flee is an ordinary advertiser on the predator's colour with <code>(Safety, +60)</code>: low Safety makes the relief large, and a near predator makes <code>distW</code> large (N2).</p>
+
+<h3>4.2 Choosing</h3>
+<ol>
+<li><b>Forced first.</b> An advertiser with <code>force_at</code> whose first-delta stat has <code>U ≥ force_at</code> (and, if seen, a hit) wins outright, regardless of score and stickiness, highest urgency first. Sleep at minimum Energy and Toilet at 100 work this way (N8).</li>
+<li><b>Otherwise best score.</b> Each W of the current action (<code>Decision.action</code> from the last re-score) is multiplied by <code>1 + stickiness</code>. Highest wins; on an exact tie the lower advertiser index wins, so ties are stable (N7).</li>
+<li><b>Idle.</b> If the best W &lt; <code>idle_threshold</code>: <code>ActionId::WANDER</code>, target = own position, score = best W (N3).</li>
+</ol>
+<p>The winner's <code>Decision</code>: <code>target</code> = <code>texel_centre(hit.nearest)</code> in metres (self: own position), <code>target_layer</code> = the collision layer of the advertiser's group (Lower → Ground, Higher → Crowd), <code>target_mask</code> = the advertiser's mask (self: <code>EMPTY</code>), <code>score</code> = W clamped to 0..=1. Needs only produces this result; it never knows what is done with it. <b>Here</b> (crate, tests, Needs tab) the <code>Decision</code> is the current action: when a re-score changes it, the stand-in drops the old action and starts the new one at once. <b>In the game</b>, actions' <code>AddToChain</code> step reads the <code>Decision</code> as the need-based result and adds it to the creature's action chain (replace or push, a forced one cancels the chain first), as in the GDD's action order. Nothing in needs changes between the two.</p>
+
+<h3>4.3 Cadence and the Safety interrupt</h3>
+<p>Creature e re-scores when <code>in_slice(e.index(), every, tick)</code>, on the same tick as its vision scan, so <code>VisionResult</code> is fresh. Stats run later in <code>TickSet::Post</code>, so scoring reads the stats of the previous tick. When a predator first appears, Safety is still high on that tick; stats lower it in Post; on the next tick <code>interrupt_system</code> (every creature, one compare each) sees <code>last_safety − Safety ≥ safety_drop</code>, sets <code>rescore</code>, and the creature re-scores at once instead of waiting up to 0.5 s (N6). Likewise, a creature whose <code>Decision.finished</code> is set re-scores on the next tick, so it never stands idle until its slice comes round. After any score, <code>last_safety</code> and <code>last_tick</code> are updated.</p>
+
+<h3>4.4 Order and threads</h3>
+<pre>TickSet::Behaviour: VisionSet::Scan → NeedsSet::Attach → NeedsSet::Interrupt → NeedsSet::Score → actions (later)</pre>
+<p>All reads (stats, vision, targets) are of the creature itself; all writes are its own <code>Decision</code> and <code>NeedsState</code>. So Interrupt and Score use <code>par_iter_mut</code>. No RNG, no allocation per tick (fixed <code>ArrayVec</code>s). Cost: at most 8 advertisers × 3 deltas × 2 curve samples per creature per re-score: negligible next to vision.</p>
+
+<h2>5. Plugin</h2>
+<p><code>NeedsPlugin</code> needs <code>CorePlugin</code> (asserts <code>SimTick</code>). It inserts <code>NeedsConfig::default()</code> and <code>NeedsMetrics</code>, configures <code>NeedsSet</code> chained inside <code>TickSet::Behaviour</code> after <code>VisionSet::Scan</code>, and adds <code>attach_system</code>, <code>interrupt_system</code>, <code>score_system</code>. It does not require <code>VisionPlugin</code> or <code>StatsPlugin</code>: ordering against an unconfigured set is fine, so tests can hand-write <code>VisionResult</code> and <code>Stats</code>.</p>
+
+<h2>6. Test page: a Needs tab</h2>
+<p>A tab running core, maps, physics, vision, stats and needs. There is no actions crate yet, so the page plays the actions in a few clearly marked stand-in lines, just enough to see decisions turn into behaviour.</p>
+<table>
+<tr><th>Part</th><th>Spec</th></tr>
+<tr><td>World</td><td>N creatures (default 150, seed adjustable) in 3 random "species" (colour, layer, size 1–3, range 15–40). Species 0 is a predator of the other two. Food dots (algae green on Ground, 1 texel) respawn at a rate slider. Static: 3 logs (+0.8 comfort), 4 weed patches.</td></tr>
+<tr><td>Advertisers</td><td>Prey: Eat on algae (Satiety +40, Toilet +5), Flee on the predator (Safety +60), Socialize on own colour (Social +40), Rest on log brown (Energy +50). Predator: Eat on prey colours. Everyone self-advertises Sleep (Energy +60, force at urgency 0.9) and Toilet (Toilet −100, force at 0.95). Curves: square for falling stats, rising square for Toilet. Values randomised ±20% per creature.</td></tr>
+<tr><td>Stand-in actions</td><td>Eat: move to target; within 0.3 m eat the dot (<code>on_bite</code>) or, for the predator, set the prey's Health to 0. Flee: move away from target at full speed. Socialize/Rest: move to target, then Social or Energy +10/s. Sleep: stop, Energy +10/s. Toilet: stop, brown dot, Toilet = 0. Wander: random point. Effort drains Satiety and Energy by speed. Dead: grey for 2 s, then despawned.</td></tr>
+<tr><td>Views</td><td>Colour by species or by current action (legend). Selected creature: vision circle, a line to its decision target, a score table per advertiser (colorW, statW, distW, W, winner, forced) refreshed each re-score, 7 stat bars, a 30 s strip of its decisions.</td></tr>
+<tr><td>Config</td><td>Sliders: <code>every</code> (1–30), idle threshold, stickiness, safety drop, food rate, N, seed. Run, Step, speed 0.5–4.</td></tr>
+<tr><td>Metrics</td><td>Creatures per action, decisions changed per sim s (flip rate), interrupts and forced per sim s, scores per tick, needs ms per tick, µs per creature.</td></tr>
+<tr><td>Log</td><td>Every forced decision and interrupt (tick, entity, action); for the selected creature one line per re-score (winner, W, runner-up).</td></tr>
+</table>
+
+<h2>7. Example</h2>
+<pre>cargo run -p needs --release --example run -- --creatures 2000 --seconds 60</pre>
+<p>A testkit world with creatures carrying stats that drift randomly and hand-filled <code>VisionResult</code>s (no vision, no physics). One JSON line per 10 sim seconds: <code>{"t":10,"scored":…,"by_action":{"0":…,"1":…},"interrupts":…,"forced":…,"us_per_creature":…,"ms_per_tick":…}</code>.</p>
+
+<h2>8. Tests</h2>
+<p>Headless App with core and needs; N1 and N2 also add maps (testkit) and vision so the hit comes from a real scan. Other tests hand-write <code>VisionResult</code> and <code>Stats</code>. Time via <code>TimeUpdateStrategy::ManualDuration</code>; <code>every: 1</code> except N6.</p>
+<table>
+<tr><th>#</th><th>Test</th><th>How</th></tr>
+<tr><td>N1</td><td>Hungry</td><td>Minnow, Satiety 15, other stats content, algae blob 2 m away in a testkit world, advertisers Eat (algae) and Socialize (kin, none in view). After one scan: Decision = Eat, target inside the blob.</td></tr>
+<tr><td>N2</td><td>Danger first</td><td>Same minnow with algae, plus a pike 2 m away; Satiety 15, Safety 30 (as stats would set it). Decision = Flee. Unit part: Flee W &gt; Eat W.</td></tr>
+<tr><td>N3</td><td>Content</td><td>All falling stats 100, Toilet 0, food, kin and log in view: every W &lt; idle threshold, Decision = Wander with target = own position.</td></tr>
+<tr><td>N4</td><td>Out of reach</td><td>Unit: hit at <code>dist = atten</code> and <code>atten + 1</code>: W = 0; at <code>atten/2</code>: W = colorW × statW × 0.5.</td></tr>
+<tr><td>N5</td><td>Near and urgent</td><td>Unit: Eat on 3 texels at 1 m with Satiety 10 beats Socialize on 200 texels at 9 m (atten 10) with Social 60.</td></tr>
+<tr><td>N6</td><td>Safety interrupt</td><td><code>every = 15</code>. A creature re-scores at tick t; at t + 3 Safety drops by 30 and a Flee hit appears: Decision = Flee at t + 4, not t + 15. A drop of 5 does not re-score before t + 15. <code>interrupts</code> counts 1.</td></tr>
+<tr><td>N7</td><td>Ties</td><td>Two advertisers with identical W: 100 re-scores all pick the lower index. Then W jittered ±5% at random each re-score: the decision changes at most once (stickiness 0.15).</td></tr>
+<tr><td>N8</td><td>Falling asleep</td><td>Energy 3 (urgency ≥ 0.9), hungry with food in view whose W is higher than Sleep's: Decision = Sleep. Energy 40: not forced, normal scoring (Eat wins).</td></tr>
+</table>
+
+<h2>9. Decisions</h2>
+<table>
+<tr><th>#</th><th>Decision</th><th>Status</th></tr>
+<tr><td>NE1</td><td>The GDD's <code>needCurve(δ, stat)</code> becomes relief: <code>U(s) − U(s + δ)</code> summed over deltas, clamped at 0. Costs (Toilet from eating) subtract.</td><td>recommended</td></tr>
+<tr><td>NE2</td><td><code>colorW = min(1, count / full_count)</code> instead of the GDD's <code>count / scanned</code>, which gives one visible fish about 0.001 and makes every prey score near the idle threshold. Each advertiser says how much of a colour counts as "plenty".</td><td>recommended</td></tr>
+<tr><td>NE3</td><td>An advertiser knows no vision index: it selects by colour range, layer group and the nearest position of a match. Needs registers the colour in <code>VisionTargets</code> itself and finds the hit by mask and group (4.0). DNA does not add vision targets for advertisers.</td><td>decided by you</td></tr>
+<tr><td>NE4</td><td>Self-advertised actions are advertisers with <code>look_for: None</code>: colour and distance weights are 1, target is the creature's own position.</td><td>recommended</td></tr>
+<tr><td>NE5</td><td>Forcing: <code>force_at</code> is an urgency threshold on the advertiser's first stat; a forced advertiser wins regardless of score and stickiness. Here it simply becomes the current action; in the game actions cancels the chain and clears the queue for it (stats 4.4).</td><td>decided by you</td></tr>
+<tr><td>NE6</td><td>Anti-flip: the current action's score × 1.15; exact ties go to the lower index.</td><td>recommended</td></tr>
+<tr><td>NE7</td><td>Safety interrupt: a fall of ≥ 15 since the last score re-scores on the next tick, checked every tick for every creature.</td><td>recommended</td></tr>
+<tr><td>NE8</td><td>One global <code>every = 15</code>, the same slice as vision; needs reads stats from the previous tick's Post.</td><td>recommended</td></tr>
+<tr><td>NE9</td><td><b>For this crate only</b> (its tests and the Needs tab): one current action per creature, the highest score; no action chaining and no queue. <code>Decision</code> is written on every re-score and the stand-in runs exactly that. <b>For the game</b>, needs' <code>Decision</code> is the need-based result that actions adds into the action chain (replace or push); chaining lives in actions, not here. <code>Decision.finished</code> (set by the stand-in here, by actions when the chain ends in the game) triggers a re-score on the next tick.</td><td>decided by you</td></tr>
+</table>
+
+<h2>10. Done when</h2>
+<ul>
+<li>N1–N8 pass in <code>cargo test -p needs --release</code>.</li>
+<li>The Needs tab shows prey eating when hungry, fleeing the predator, gathering with kin, resting on logs, sleeping and pooping when forced, and wandering when content; the selected creature's score table explains each choice.</li>
+<li><code>examples/run.rs</code> prints JSON lines with decisions per action and timing.</li>
+<li>Core's <code>Decision</code> has <code>finished</code>, and every existing test still passes (the page build runs them all).</li>
+</ul>
+</body>
+</html>

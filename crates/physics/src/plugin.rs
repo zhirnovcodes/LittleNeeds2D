@@ -1,6 +1,7 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::resource::Resource;
-use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
+use bevy_ecs::schedule::common_conditions::resource_changed;
+use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition, SystemSet};
 use ln_core::TickSet;
 use maps::{base_version_changed, MapsSet};
 
@@ -66,7 +67,10 @@ impl Plugin for PhysicsPlugin {
             .add_systems(
                 FixedUpdate,
                 (
-                    density_bake_system.in_set(PhysicsSet::Bake).run_if(base_version_changed),
+                    // Re-bake when statics change, and when the config changes (edge_share reshapes rocks too).
+                    density_bake_system
+                        .in_set(PhysicsSet::Bake)
+                        .run_if(base_version_changed.or_eager(resource_changed::<PhysicsConfig>)),
                     density_fill_system.in_set(PhysicsSet::Density),
                     push_out_system.in_set(PhysicsSet::PushOut),
                     move_system.in_set(PhysicsSet::Move),

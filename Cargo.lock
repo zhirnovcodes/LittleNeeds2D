@@ -685,6 +685,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "needs"
+version = "0.0.0"
+dependencies = [
+ "arrayvec",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_platform",
+ "bevy_time",
+ "ln_core",
+ "maps",
+ "serde",
+ "stats",
+ "vision",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -948,6 +965,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stats"
+version = "0.0.0"
+dependencies = [
+ "arrayvec",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_platform",
+ "bevy_time",
+ "ln_core",
+ "maps",
+ "serde",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -980,10 +1011,12 @@ dependencies = [
  "console_error_panic_hook",
  "ln_core",
  "maps",
+ "needs",
  "pathfinding",
  "physics",
  "serde",
  "serde_json",
+ "stats",
  "vision",
  "wasm-bindgen",
 ]

@@ -150,24 +150,24 @@ fn p5_layers_apart() {
     spawn_rock(app.world_mut(), small_pos, 20.0, CollisionMask::GROUND);
     spawn_rock(app.world_mut(), high_pos, 20.0, CollisionMask::BOTH);
     run(&mut app, 1);
-    // Texels each rock covers fully (density is area-weighted, so edge texels hold a share).
+    // Texels each rock covers fully. Density is a pyramid (full at the centre, edge_share at the edge),
+    // so the check is presence on the right layers, at least the edge value.
     let full = |pos: Vec2| {
         let cov = physics::Coverage::new(pos, 20.0, WorldSize::V0);
         cov.rect.cells().filter(move |&(x, y)| cov.weight(x, y) >= 1.0).collect::<Vec<_>>()
     };
     let (small_full, high_full) = (full(small_pos), full(high_pos));
-    let small_fp = footprint(small_pos, 20.0, WorldSize::V0);
     let high_fp = footprint(high_pos, 20.0, WorldSize::V0);
     {
         let dm = app.world().resource::<DensityMap>();
         let (g, c) = (&dm.layers[CollisionLayer::Ground as usize], &dm.layers[CollisionLayer::Crowd as usize]);
         for &(x, y) in &small_full {
-            assert_eq!(g.get(x as u32, y as u32), 50.0, "P5: small rock missing from Ground at ({x},{y})");
+            assert!(g.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: small rock missing from Ground at ({x},{y})");
             assert_eq!(c.get(x as u32, y as u32), 0.0, "P5: small rock appears in Crowd at ({x},{y})");
         }
         for &(x, y) in &high_full {
-            assert_eq!(g.get(x as u32, y as u32), 50.0, "P5: high rock missing from Ground at ({x},{y})");
-            assert_eq!(c.get(x as u32, y as u32), 50.0, "P5: high rock missing from Crowd at ({x},{y})");
+            assert!(g.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Ground at ({x},{y})");
+            assert!(c.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Crowd at ({x},{y})");
         }
     }
 

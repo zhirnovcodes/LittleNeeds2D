@@ -20,6 +20,10 @@ pub struct PhysicsConfig {
     pub stabilise: f32,
     /// Stabiliser dead zone, m/s: a smoothed push weaker than this counts as 0, so balanced bodies rest.
     pub settle: f32,
+    /// Density profile: a body deposits a pyramid, full density at its centre falling linearly to this
+    /// share at its edge (0..1; 1 = flat square). The slope gives a push everywhere inside a body or
+    /// rock, pointing to its nearest edge, and the step at the edge keeps rocks firm.
+    pub edge_share: f32,
 }
 
 impl Default for PhysicsConfig {
@@ -29,10 +33,11 @@ impl Default for PhysicsConfig {
             max_push: 3.0,
             move_gain: 8.0,
             arrive: 0.5,
-            jitter: 0.1,
+            jitter: 0.15,
             bank_density: 100.0,
             stabilise: 0.25,
             settle: 0.02,
+            edge_share: 0.5,
         }
     }
 }
