@@ -4,6 +4,7 @@ use ln_core::{SimRng, Vec2};
 
 use crate::io::{ActionInput, ActionOutput};
 use crate::plugin::StepTime;
+use crate::subs::drift::Drift;
 use crate::subs::{bite, drop_poop, idle, intercourse, move_to, path_to, sleep};
 
 /// Number of sub-action kinds: the length of the per-kind skip counts.
@@ -34,13 +35,13 @@ pub enum Sub {
     PathTo { point: Vec2 },
     Bite { bites_left: u8, done: u8, next_in: f32, attack: bool },
     Sleep { until_energy: f32 },
-    /// Stand still and gain Social; while Social >= spray_social, one DNA spray every spray_every s.
+    /// Mill about (Drift) and gain Social; while Social >= spray_social, one DNA spray every spray_every s.
     /// next_spray counts down to the next spray (0 on enable).
-    Intercourse { until_social: f32, next_spray: f32 },
+    Intercourse { until_social: f32, next_spray: f32, drift: Drift },
     /// Seconds standing still before the drop.
     DropPoop { left: f32 },
-    /// None: until something else is ordered.
-    Idle { left: Option<f32> },
+    /// Mill about (Drift). None: until something else is ordered.
+    Idle { left: Option<f32>, drift: Drift },
 }
 
 impl Sub {
@@ -86,23 +87,24 @@ impl Sub {
                 *next_in = 0.0;
                 bite::enable(i)
             }
-            Sub::Intercourse { next_spray, .. } => {
+            Sub::Intercourse { next_spray, drift, .. } => {
                 *next_spray = 0.0;
-                ActionOutput::stop(i)
+                drift.enable(i, rng)
             }
-            Sub::Sleep { .. } | Sub::DropPoop { .. } | Sub::Idle { .. } => ActionOutput::stop(i),
+            Sub::Idle { drift, .. } => drift.enable(i, rng),
+            Sub::Sleep { .. } | Sub::DropPoop { .. } => ActionOutput::stop(i),
         }
     }
 
-    pub fn update(&mut self, i: &ActionInput) -> ActionOutput {
+    pub fn update(&mut self, i: &ActionInput, rng: &mut SimRng) -> ActionOutput {
         match self {
             Sub::MoveTo { goal, gait, point } => move_to::update(*goal, *gait, point, i),
             Sub::PathTo { point } => path_to::update(point, i),
             Sub::Bite { bites_left, done, next_in, attack } => bite::update(bites_left, done, next_in, *attack, i),
             Sub::Sleep { until_energy } => sleep::update(*until_energy, i),
-            Sub::Intercourse { until_social, next_spray } => intercourse::update(*until_social, next_spray, i),
+            Sub::Intercourse { until_social, next_spray, drift } => intercourse::update(*until_social, next_spray, drift, i, rng),
             Sub::DropPoop { left } => drop_poop::update(left, i),
-            Sub::Idle { left } => idle::update(left, i),
+            Sub::Idle { left, drift } => idle::update(left, drift, i, rng),
         }
     }
 

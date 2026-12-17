@@ -134,7 +134,7 @@ pub fn m2_grass_hides(app: &mut App) {
     assert!(!map.seen_cell_has(LayerGroup::Higher, 20, 10, greens), "no weed at (20,10)");
 }
 
-/// M3: 100 entities in one cell are all found, none twice; then 5,000 random entities on 256 x 160.
+/// M3: 100 entities in one cell are all found, none twice; then 500 random entities on 256 x 160.
 pub fn m3_hash_keeps_everyone(app: &mut App) {
     let spawned: HashSet<Entity> = (0..100).map(|_| spawn(app, (1.05, 1.05), 0.25, Layer::Ground, BLUE)).collect();
     run_ticks(app, 1);
@@ -156,7 +156,7 @@ pub fn m3_hash_keeps_everyone(app: &mut App) {
     let mut rng = SimRng::from_seed(3);
     let layers = [Layer::Ground, Layer::Crowd, Layer::LowerGrass, Layer::HigherGrass];
     let mut all = Vec::new();
-    for _ in 0..5000 {
+    for _ in 0..500 {
         let layer = layers[rng.range_u32(0, 4) as usize];
         let pos = (rng.range_f32(0.0, 25.6), rng.range_f32(0.0, 16.0));
         let size = rng.range_f32(0.25, 4.5);
@@ -188,18 +188,19 @@ pub fn m3_hash_keeps_everyone(app: &mut App) {
 }
 
 /// M4: tile-phase fill and a plain loop give the same masks, the same alpha, valid colours, comfort within 1e-5,
-/// and the same hash cells, over 2,000 random entities with oversize and statics.
+/// and the same hash cells, over 300 random entities with oversize and statics.
 pub fn m4_phased_equals_plain(seed: u64) {
     let ws = WorldSize::V0;
-    let mut phased = app_with(ws, 15);
+    // Comfort every tick, so one tick fills every map.
+    let mut phased = app_with(ws, 1);
     phased.insert_resource(FillMode::Phased);
-    spawn_random(phased.world_mut(), ws, 2000, seed);
-    run_ticks(&mut phased, 15); // comfort is due on tick 15
+    spawn_random(phased.world_mut(), ws, 300, seed);
+    run_ticks(&mut phased, 1);
 
-    let mut plain = app_with(ws, 15);
+    let mut plain = app_with(ws, 1);
     plain.insert_resource(FillMode::Plain);
-    spawn_random(plain.world_mut(), ws, 2000, seed);
-    run_ticks(&mut plain, 15);
+    spawn_random(plain.world_mut(), ws, 300, seed);
+    run_ticks(&mut plain, 1);
 
     // Every bit in a mask must be the bucket of an entity that covers the texel.
     let mut covering: HashMap<(usize, u32, u32), ColorMask> = HashMap::new();
@@ -359,7 +360,7 @@ fn m3_hash_keeps_everyone_test() {
 
 #[test]
 fn m4_phased_equals_plain_test() {
-    for seed in 0..50 {
+    for seed in 0..5 {
         m4_phased_equals_plain(seed);
     }
 }

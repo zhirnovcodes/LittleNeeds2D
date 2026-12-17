@@ -8,6 +8,7 @@ use bevy_ecs::prelude::{Added, Commands, Local, Query, Res, ResMut, Without};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_platform::time::Instant;
+use serde::{Deserialize, Serialize};
 use bevy_utils::Parallel;
 use ln_core::{Decision, RngSeeder, SimRng, SimTick, Transform2, TickSet, DT};
 use maps::{collision_of, ColorMap, MapsSet, NutritionMap, WorldSize};
@@ -23,7 +24,8 @@ use crate::sub::SUB_KINDS;
 use crate::ActionSet;
 
 /// Sim seconds a sub-action may run before its step is skipped. f32::INFINITY: no limit (Idle).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct StepTime {
     pub move_to: f32,
     pub path_to: f32,
@@ -31,6 +33,8 @@ pub struct StepTime {
     pub sleep: f32,
     pub intercourse: f32,
     pub drop_poop: f32,
+    /// Not settable from a file: f32::INFINITY does not serialise.
+    #[serde(skip)]
     pub idle: f32,
 }
 
@@ -49,7 +53,8 @@ impl Default for StepTime {
 }
 
 /// Tunables. The defaults from the spec.
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ActionsConfig {
     /// Metres past the footprint edge: MoveTo success.
     pub arrive: f32,
@@ -57,6 +62,12 @@ pub struct ActionsConfig {
     pub reach: f32,
     /// Metres: Wander's random radius.
     pub wander_radius: f32,
+    /// Metres: how far Idle and Intercourse mill about from where they started (0: stand still).
+    pub idle_radius: f32,
+    /// Share of the walk speed while milling about (0: stand still).
+    pub idle_speed: f32,
+    /// Seconds (min, max) standing between two milling moves.
+    pub idle_pause: (f32, f32),
     /// Metres: Flee's distance.
     pub flee_dist: f32,
     /// Metres of score: a grass-covered candidate scores this much better.
@@ -67,7 +78,8 @@ pub struct ActionsConfig {
     pub cancel_timeout: f32,
     /// Metres: how far a tracked target is looked for around its last position.
     pub track_radius: f32,
-    /// Ticks between two tracking looks (of a running MoveTo, PathTo or Bite).
+    /// Ticks between two tracking looks (of a running MoveTo, PathTo or Bite). Cadence: set by the sim from update_times.
+    #[serde(skip)]
     pub track_every: u32,
     /// Time limit per sub-action; the step is skipped when it runs out.
     pub step_time: StepTime,
@@ -79,6 +91,9 @@ impl Default for ActionsConfig {
             arrive: 0.2,
             reach: 0.3,
             wander_radius: 4.0,
+            idle_radius: 1.5,
+            idle_speed: 0.5,
+            idle_pause: (0.5, 2.5),
             flee_dist: 6.0,
             cover_bonus: 2.0,
             full_satiety: 95.0,

@@ -1,0 +1,42 @@
+// The built-in search: used when the search example is run with no file.
+//   cargo run -p sim --release --example search                      (random seed, 30 setups, 300 s each)
+//   cargo run -p sim --release --example search -- --runs 10 --seconds 120 --seed 5
+// Starts from a random setup. Each setup changes at most random_knobs knobs from the pond; every value is on its grid.
+(
+  base: "../scenarios/pond.ron",
+  base_set: ["run.seconds=300"],
+  seed: 1,                    // replaced by a time-based seed unless --seed is given
+  start_random: true,
+  runs: 30,
+  repeat: 2,
+  good_score: 60.0,
+  random_knobs: 6,
+  nudge_knobs: 2,
+  nudge_steps: 1,
+  use_sim_score: false,
+  space: [
+    // start world
+    (key: "world.rocks.spread",        min: 0.0,  max: 0.10, step: 0.01),
+    (key: "world.rocks.size",          values: ["(4.0, 12.0)", "(6.0, 20.0)", "(10.0, 30.0)"]),
+    (key: "world.algae.spread",        min: 0.05, max: 0.30, step: 0.05),
+    (key: "world.algae.size",          values: ["(2.0, 6.0)", "(4.0, 10.0)"]),
+    (key: "world.weed.spread",         min: 0.0,  max: 0.25, step: 0.05),
+    (key: "world.weed.size",           values: ["(4.0, 12.0)", "(8.0, 20.0)"]),
+    // creatures (start quantity)
+    (key: "creatures.minnow.count",    min: 40,   max: 200,  step: 20),
+    (key: "creatures.pike.count",      min: 1,    max: 8,    step: 1),
+    (key: "creatures.carp.count",      min: 10,   max: 60,   step: 10),
+    (key: "creatures.snail.count",     min: 10,   max: 80,   step: 10),
+    (key: "creatures.crayfish.count",  min: 2,    max: 16,   step: 2),
+    // update times (ticks)
+    (key: "update_times.vision_scan",  values: ["5", "10", "15", "30"]),
+    (key: "update_times.needs_score",  values: ["5", "10", "15", "30"]),
+    (key: "update_times.path_nav_refresh", values: ["10", "15", "30"]),
+    (key: "update_times.stats_nutrition",  values: ["15", "30", "60"]),
+    // per-crate params
+    (key: "params.actions.flee_dist",      min: 3.0,  max: 10.0, step: 1.0),
+    (key: "params.actions.wander_radius",  min: 2.0,  max: 8.0,  step: 1.0),
+    (key: "params.needs.idle_threshold",   min: 0.0,  max: 0.2,  step: 0.05),
+    (key: "params.needs.stickiness",       min: 0.0,  max: 0.4,  step: 0.05),
+  ],
+)

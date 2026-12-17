@@ -1,7 +1,9 @@
 use bevy_ecs::resource::Resource;
+use serde::{Deserialize, Serialize};
 
 /// Tuning for the push-out field and motion. Hosts may change any field at any time.
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct PhysicsConfig {
     /// m/s per unit of density gradient (density per texel, per texel).
     pub push: f32,

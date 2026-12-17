@@ -1,0 +1,10 @@
+# trunk serve --release / trunk build --release, run in crates/game. Browser only.
+# No pre-build test hook (the testbed has one). The post-build hook logs the .wasm size in bytes (G5).
+
+[build]
+target = "index.html"
+
+[[hooks]]
+stage = "post_build"
+command = "powershell"
+command_arguments = ["-NoProfile", "-Command", "Get-ChildItem \"$env:TRUNK_STAGING_DIR\\*.wasm\" | ForEach-Object { '{\"wasm_bytes\":' + $_.Length + '}' }"]

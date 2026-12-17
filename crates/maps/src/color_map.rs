@@ -3,10 +3,20 @@ use bevy_ecs::prelude::{Query, Res, ResMut};
 use bevy_ecs::system::Local;
 use ln_core::{ColorMask, LayerGroup, Layer, Render, Transform2};
 
+use crate::cover::{cover_hit, TexelCover};
+use crate::shape::BlobShape;
 use crate::grid::{LayerGrid, WorldSize};
 use crate::plugin::MapsMetrics;
 use crate::statics::{MapStatic, StaticBase};
 use crate::tiles::{run_fill, BinItem, FillMode, TileBins, TileWriter};
+
+/// What colour fills carry per entity: its bucket, the texel cover and the blob shape if it has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColourItem {
+    pub bucket: u8,
+    pub cover: Option<TexelCover>,
+    pub shape: Option<BlobShape>,
+}
 
 /// One layer's colour as viewers see it. Simulation data only: there is no display colour here;
 /// renderers draw entities from their Transform2 and Render.
@@ -63,11 +73,22 @@ impl ColorMap {
 }
 
 /// Paints every entity into the layers: its bucket bit is ORed into the mask, so every colour stays visible.
-pub fn paint(layers: &mut [ColorLayer; 4], it: &BinItem<u8>, w: TileWriter) {
+/// A texel its TexelCover rejects is skipped.
+pub fn paint(layers: &mut [ColorLayer; 4], it: &BinItem<ColourItem>, w: TileWriter) {
     let lay = &mut layers[it.layer.index()];
-    let bit = ColorMask::from_bucket(it.p);
+    let bit = ColorMask::from_bucket(it.p.bucket);
     for (x, y) in it.fp.cells() {
         w.check(x, y);
+        if let Some(c) = it.p.cover {
+            if !cover_hit(c, x as u32, y as u32) {
+                continue;
+            }
+        }
+        if let Some(s) = it.p.shape {
+            if s.depth(it.fp_raw, x, y).is_none() {
+                continue;
+            }
+        }
         let i = lay.mask.idx(x as u32, y as u32);
         *lay.mask.at_mut(i) |= bit;
     }
@@ -79,9 +100,9 @@ pub fn color_map_fill_system(
     mode: Res<FillMode>,
     base: Res<StaticBase>,
     mut map: ResMut<ColorMap>,
-    mut bins: Local<TileBins<u8>>,
+    mut bins: Local<TileBins<ColourItem>>,
     mut m: ResMut<MapsMetrics>,
-    q: Query<(Entity, &Transform2, &Render), bevy_ecs::prelude::Without<MapStatic>>,
+    q: Query<(Entity, &Transform2, &Render, Option<&TexelCover>), bevy_ecs::prelude::Without<MapStatic>>,
 ) {
     for l in 0..4 {
         map.layers[l].mask.copy_from(&base.color[l].mask);
@@ -89,8 +110,13 @@ pub fn color_map_fill_system(
     bins.rebuild(
         *ws,
         0,
-        q.iter().map(|(e, t, r)| (e, t.layer, t.pos, t.size, r.bucket())),
+        q.iter().map(|(e, t, r, c)| (e, t.layer, t.pos, t.size, colour_item(r, c, None))),
     );
     m.oversize_color = bins.oversize.len() as u32;
     run_fill(*ws, &bins, *mode, |it, w| paint(&mut map.layers, it, w));
+}
+
+/// The colour payload of one entity.
+pub fn colour_item(r: &Render, cover: Option<&TexelCover>, shape: Option<&BlobShape>) -> ColourItem {
+    ColourItem { bucket: r.bucket(), cover: cover.copied(), shape: shape.copied() }
 }

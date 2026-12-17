@@ -1,4 +1,6 @@
 ﻿/target
 /crates/testbed/dist
 .claude/settings.local.json
-
+/runs
+/sim_chain.exe
+/crates/game/dist

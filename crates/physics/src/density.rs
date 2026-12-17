@@ -4,7 +4,7 @@ use bevy_ecs::system::Local;
 use bevy_platform::time::Instant;
 use ln_core::{Transform2, Vec2};
 use maps::tiles::{run_fill, BinItem, FillMode, TileBins, TileWriter};
-use maps::{CollisionMask, DensityMap, LayerGrid, MapStatic, StaticBase, WorldSize};
+use maps::{BlobShape, CollisionMask, DensityMap, LayerGrid, MapStatic, StaticBase, WorldSize};
 
 use crate::components::{Dynamic, RigidBody};
 use crate::config::PhysicsConfig;
@@ -29,23 +29,35 @@ fn add_density(layers: &mut [LayerGrid<f32>; 2], it: &BinItem<Payload>, w: TileW
     }
 }
 
+/// One static's deposit on texel (x, y). Square statics: Coverage's pyramid. A BlobShape: nothing outside the
+/// outline, inside a cone from 1 at the centre to edge_share on the outline (so push-out points outwards).
+fn static_deposit(cov: &Coverage, shape: Option<BlobShape>, t: &Transform2, x: i32, y: i32, edge_share: f32) -> f32 {
+    match shape {
+        None => cov.deposit(x, y, edge_share),
+        Some(s) => match maps::blob_depth(Some(s), t.pos, t.size, x, y) {
+            None => 0.0,
+            Some(d) => 1.0 - (1.0 - edge_share.clamp(0.0, 1.0)) * d.min(1.0),
+        },
+    }
+}
+
 /// Rare: rebuild the static density from scratch (serial plain loop). Runs when StaticBase.version changes.
 pub fn density_bake_system(
     cfg: Res<PhysicsConfig>,
     ws: Res<WorldSize>,
     mut base: ResMut<StaticBase>,
-    statics: Query<(&Transform2, &RigidBody), With<MapStatic>>,
+    statics: Query<(&Transform2, &RigidBody, Option<&BlobShape>), With<MapStatic>>,
 ) {
     for l in base.density.iter_mut() {
         l.clear();
     }
-    for (t, rb) in &statics {
+    for (t, rb, shape) in &statics {
         for cl in rb.layers.layers() {
             let g = &mut base.density[cl as usize];
             let cov = Coverage::new(t.pos, t.size, *ws);
             for (x, y) in cov.rect.cells() {
                 let i = g.idx(x as u32, y as u32);
-                *g.at_mut(i) += rb.density * cov.deposit(x, y, cfg.edge_share);
+                *g.at_mut(i) += rb.density * static_deposit(&cov, shape.copied(), t, x, y, cfg.edge_share);
             }
         }
     }

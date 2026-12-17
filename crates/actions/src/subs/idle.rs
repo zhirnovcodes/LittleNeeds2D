@@ -1,17 +1,21 @@
-//! Idle: stand still. With a time it ends by itself; with None it stands until something is ordered.
+//! Idle: stand about, milling slowly around where the step started (Drift). With a time it ends by itself; with
+//! None it stays until something is ordered. Standing pays the idle cost, walking the move cost of its speed.
 
-use ln_core::DT;
+use ln_core::{SimRng, DT};
 
 use crate::io::{add_idle_cost, ActionInput, ActionOutput, StepState};
+use crate::subs::drift::Drift;
 
 const EPS: f32 = 1e-3;
 
-pub fn update(left: &mut Option<f32>, i: &ActionInput) -> ActionOutput {
+pub fn update(left: &mut Option<f32>, drift: &mut Drift, i: &ActionInput, rng: &mut SimRng) -> ActionOutput {
     if i.cancel {
         return ActionOutput::canceled(i);
     }
-    let mut out = ActionOutput::stop(i);
-    add_idle_cost(&mut out.stat_rate, i.rates);
+    let mut out = drift.step(i, rng);
+    if out.move_to.is_none_or(|m| m.speed == 0.0) {
+        add_idle_cost(&mut out.stat_rate, i.rates);
+    }
     if let Some(l) = left {
         *l -= DT;
         if *l <= EPS {

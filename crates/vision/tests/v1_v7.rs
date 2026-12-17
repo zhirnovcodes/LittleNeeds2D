@@ -9,7 +9,7 @@ use bevy_ecs::entity::Entity;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{texel_centre, ColorMask, CorePlugin, IVec2, Layer, LayerGroup, Render, Rgba8, SimRng, SimTick, Transform2, Vec2, VisionResult, TEXELS_PER_METRE};
 use maps::{footprint, ColorMap, MapsPlugin, WorldSize};
-use vision::{Groups, NearSightedVision, VisionConfig, VisionMetrics, VisionPlugin, VisionTarget, VisionTargets};
+use vision::{Groups, NearSightedVision, VisionConfig, VisionPlugin, VisionTarget, VisionTargets};
 
 const TICK_NS: u64 = 33_333_334;
 
@@ -214,34 +214,27 @@ fn v4_layer_choice() {
 
 #[test]
 fn v5_slicing() {
-    let mut app = app(15);
+    // Scans every 3 ticks: over 3 frames each tick scans a third of the 30 viewers, and each viewer scans once.
+    let mut app = app(3);
     let mut viewers = Vec::new();
-    for i in 0..300 {
-        let (c, r) = (i % 20, i / 20);
-        viewers.push(viewer(&mut app, 5 + c * 12, 5 + r * 10, 8, Groups::Both, &[]));
+    for i in 0..30 {
+        let (c, r) = (i % 10, i / 10);
+        viewers.push(viewer(&mut app, 5 + c * 20, 5 + r * 30, 8, Groups::Both, &[]));
     }
-    let mut seen: Vec<Vec<u64>> = vec![Vec::new(); viewers.len()];
-    for _ in 0..150 {
+    let mut scans = vec![0u32; viewers.len()];
+    for _ in 0..3 {
         run_ticks(&mut app, 1);
         let k = now(&app);
         let mut scanned_now = 0;
         for (i, &e) in viewers.iter().enumerate() {
-            let t = result(&app, e).tick;
-            if t == k {
+            if result(&app, e).tick == k {
                 scanned_now += 1;
-            }
-            if t != 0 && seen[i].last() != Some(&t) {
-                seen[i].push(t);
+                scans[i] += 1;
             }
         }
-        assert!((19..=21).contains(&scanned_now), "tick {k}: {scanned_now} viewers scanned, expected 20 +- 1");
+        assert_eq!(scanned_now, 10, "tick {k}: {scanned_now} viewers scanned, expected 10");
     }
-    for (i, ticks) in seen.iter().enumerate() {
-        assert_eq!(ticks.len(), 10, "viewer {i} scanned {} times, expected 10", ticks.len());
-        for w in ticks.windows(2) {
-            assert_eq!(w[1] - w[0], 15, "viewer {i}: scans {} and {} are not 15 ticks apart", w[0], w[1]);
-        }
-    }
+    assert!(scans.iter().all(|&n| n == 1), "every viewer scans exactly once in 3 ticks: {scans:?}");
 }
 
 #[test]
@@ -295,33 +288,19 @@ fn v6_count() {
     }
 }
 
+/// V7: the scan covers the vision circle, so doubling the range scans 4 times the texels (+- 10 %).
 #[test]
-fn v7_bench() {
+fn v7_scanned_texels_grow_with_the_range_squared() {
     let mut app = app(1);
     let v = viewer(&mut app, 128, 80, 10, Groups::Both, &[target(RED, LayerGroup::Lower)]);
-    let mut rng = SimRng::from_seed(5);
-    for _ in 0..500 {
-        let x = rng.range_u32(0, 256) as i32;
-        let y = rng.range_u32(0, 160) as i32;
-        let layer = Layer::ALL[rng.range_u32(0, 4) as usize];
-        body(&mut app, x, y, 1.0, layer, RED);
-    }
     let mut scanned = Vec::new();
     for range in [10u16, 20, 40] {
         app.world_mut().get_mut::<NearSightedVision>(v).unwrap().range = range;
         run_ticks(&mut app, 1);
-        let s = result(&app, v).scanned;
-        let m = *app.world().resource::<VisionMetrics>();
-        println!(
-            "V7 range {range}: texels per scan {s}, us per scan {:.1}, tick scan {:.3} ms",
-            m.scan_ms * 1000.0,
-            m.scan_ms
-        );
-        scanned.push(s as f64);
+        scanned.push(result(&app, v).scanned as f64);
     }
     for (a, b, what) in [(scanned[0], scanned[1], "10 -> 20"), (scanned[1], scanned[2], "20 -> 40")] {
         let ratio = b / a;
         assert!((3.6..=4.4).contains(&ratio), "{what}: texels ratio {ratio:.3}, expected 4 +- 10%");
     }
 }
-

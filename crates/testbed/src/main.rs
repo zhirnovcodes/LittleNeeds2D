@@ -7,6 +7,7 @@ mod actions_host;
 mod ai_host;
 mod core_host;
 mod dna_host;
+mod grass_host;
 mod log;
 mod maps_host;
 mod needs_host;
@@ -20,6 +21,7 @@ use std::cell::RefCell;
 use actions_host::ActionsHost;
 use ai_host::AiHost;
 use dna_host::DnaHost;
+use grass_host::GrassHost;
 use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
 use maps::CollisionLayer;
@@ -50,6 +52,7 @@ enum Tab {
     Actions,
     Dna,
     Ai,
+    Grass,
 }
 
 struct Host {
@@ -66,6 +69,7 @@ struct Host {
     actions: ActionsHost,
     dna: DnaHost,
     ai: AiHost,
+    grass: GrassHost,
 }
 
 thread_local! {
@@ -154,6 +158,7 @@ pub fn start() {
         actions: ActionsHost::new(150, DEFAULT_SEED),
         dna: DnaHost::new(150, DEFAULT_SEED),
         ai: AiHost::new(150, DEFAULT_SEED),
+        grass: GrassHost::new(DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -173,6 +178,7 @@ pub fn set_tab(tab: &str) {
             "actions" => Tab::Actions,
             "dna" => Tab::Dna,
             "ai" => Tab::Ai,
+            "grass" => Tab::Grass,
             _ => return,
         };
         if t != h.tab {
@@ -188,6 +194,7 @@ pub fn set_tab(tab: &str) {
             h.actions.resumed = true;
             h.dna.resumed = true;
             h.ai.resumed = true;
+            h.grass.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -237,6 +244,10 @@ pub fn frame(lag_ms: f64) {
             h.ai.update();
             true
         }
+        Tab::Grass => {
+            h.grass.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -248,7 +259,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -258,7 +269,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -280,6 +291,7 @@ pub fn step() {
             Tab::Actions => &mut h.actions.app,
             Tab::Dna => &mut h.dna.app,
             Tab::Ai => &mut h.ai.app,
+            Tab::Grass => &mut h.grass.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -317,6 +329,7 @@ pub fn status() -> String {
             Tab::Actions => (h.actions.entities(), "actions"),
             Tab::Dna => (h.dna.entities(), "dna"),
             Tab::Ai => (h.ai.entities(), "ai"),
+            Tab::Grass => (h.grass.entities(), "grass"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -329,6 +342,7 @@ pub fn status() -> String {
             Tab::Actions => &h.actions.app,
             Tab::Dna => &h.dna.app,
             Tab::Ai => &h.ai.app,
+            Tab::Grass => &h.grass.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -396,6 +410,12 @@ pub fn status() -> String {
         }
         if h.tab == Tab::Dna {
             let m = h.dna.metrics();
+            if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
+                base.extend(extra);
+            }
+        }
+        if h.tab == Tab::Grass {
+            let m = h.grass.metrics();
             if let (Value::Object(base), Value::Object(extra)) = (&mut v, m) {
                 base.extend(extra);
             }
@@ -786,6 +806,27 @@ pub fn dna_selected() -> String {
 }
 
 fn main() {}
+
+/// Grass tab: the config as JSON (see grass_host::GrassConfig). Returns "" on success, else the error text.
+#[wasm_bindgen]
+pub fn grass_reset(config: &str) -> String {
+    with(|h| match grass_host::parse_config(config).and_then(|c| h.grass.reset(c)) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    })
+}
+
+/// Grass tab: the defaults of every setting, as JSON. The page builds its number boxes from it.
+#[wasm_bindgen]
+pub fn grass_defaults() -> String {
+    grass_host::defaults_json()
+}
+
+/// Grass tab: RGBA bytes, 256 x 160. view: 0 LowerGrass, 1 HigherGrass, 2 seen Lower, 3 seen Higher, 4 plants.
+#[wasm_bindgen]
+pub fn grass_view(view: u32) -> Vec<u8> {
+    with(|h| h.grass.view(view))
+}
 
 /// AI tab: the full loop (needs, actions and need_based_ai). Its own N and seed through ai_respawn.
 #[wasm_bindgen]

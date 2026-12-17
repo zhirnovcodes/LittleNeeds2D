@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sim: grass growth</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">approved 2026-12-12 · sim rev 4 addendum</span>
+<h1>sim: grass growth</h1>
+<p class="lead">Grass plants age, grow and spread. Each plant has <b>static settings</b> (per kind, set in the scenario's params) and <b>dynamic state</b> (age, height, colour, size). As a plant grows taller, it moves up from the lower grass layer to the higher one. Aging and reproduction run rarely. Waving runs often: it changes which texels of each plant are painted, so a plant is a speckle of pixels instead of a solid square, on both grass layers. Algae and weed become the two grass kinds.</p>
+
+<h2>1. Scope</h2>
+<p><b>In:</b> a <code>Grass</code> state component; the <code>GrassObj</code> static settings that replace <code>AlgaeObj</code>/<code>WeedObj</code>; the aging, reproduction and waving systems; a texel mask (<code>TexelCover</code>) in maps that paint() respects; grass metrics; a testbed grass view.</p>
+<p><b>Out:</b> rendering in the game; creatures trampling grass; seasons; grass on rocks.</p>
+<p><b>Removed from sim:</b> <code>AlgaeSlots</code>, <code>AlgaeRespawn</code>, <code>regrow_system</code>, <code>update_times.sim_regrow</code>, <code>objects.algae.regrow_after_s</code>. A plant eaten to 0 is gone, and reproduction refills the pond. Nutrition regrowth moves into aging.</p>
+<p><b>Depends:</b> nothing new. It uses ln_core (Transform2, Render, Layer, Rgba8, SimRng, RngSeeder, SimTick, TICK_HZ), maps (MapStatic, Edible, ComfortSource, footprint helpers, WorldSize) and bevy_ecs.</p>
+<p><b>Bevy first:</b> the cadences are tick counts in FixedUpdate, checked with <code>SimTick % every == 0</code>, as every other sim cadence is. The RNG is a <code>Local&lt;SimRng&gt;</code> (seeded from core's RngSeeder). The maps re-bake is the existing change-detection run condition (<code>Changed&lt;…&gt;</code>). There is no custom timer.</p>
+
+<h3>Where should grass live? (suggestion)</h3>
+<p>For now: <code>crates/sim/src/grass.rs</code> plus a <code>GrassPlugin</code> that SimPlugin adds. Later, a small <b><code>flora</code> crate</b> (deps: core and maps only) is the right home. The game needs grass without the sim's runner and report. Actions and vision may want to know a plant's kind. A crate also gets its own testbed tab and tests. The code is written so that the move is a cut and paste: <code>GrassPlugin</code>, its settings and its systems use nothing from sim except <code>Recorder</code> counters, which go through a <code>GrassMetrics</code> resource that sim reads.</p>
+
+<h2>2. Files</h2>
+<pre>crates/maps/src/cover.rs      TexelCover, cover_hit()                       (new, ~30 lines)
+crates/maps/src/color_map.rs  paint() skips texels that cover_hit rejects
+crates/maps/src/statics.rs    colour-only re-bake when only TexelCover changed
+crates/sim/src/grass.rs       Grass, GrassKind, GrassPlugin, grass_bundle, age / seed / wave systems, GrassMetrics
+crates/sim/src/tuning.rs      GrassObj replaces AlgaeObj and WeedObj
+crates/sim/src/world_gen.rs   algae and weed scatter spawn grass_bundle with a random start age
+crates/sim/src/lifecycle.rs   algae regrow code removed
+crates/sim/tests/grass.rs     G1–G4
+crates/testbed/src/grass_host.rs   the grass tab</pre>
+
+<h2>3. Static settings (input)</h2>
+<p>These are set in <code>params.objects.algae</code> and <code>params.objects.weed</code>. Both have the same type, so any field can be changed with <code>--set params.objects.weed.max_age_s=900</code> and swept. Sizes are in texels, times in sim seconds, and height has no unit (only <code>high_at</code> gives it meaning).</p>
+<pre>#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GrassObj {
+    pub colour_young: Rgba8,   // colour at age 0
+    pub colour_old: Rgba8,     // colour at max_age; linear in between
+    pub size: (f32, f32),      // (seedling side, max side) in texels
+    pub size_per_s: f32,       // side growth per second, up to size.1
+    pub height: (f32, f32),    // (seedling height, max height)
+    pub height_per_s: f32,     // height growth per second, up to height.1
+    pub high_at: f32,          // height ≥ high_at → Layer::HigherGrass, else LowerGrass
+    pub max_age_s: f32,        // dies (despawn) at this age
+    pub cover: f32,            // 0–1: share of the footprint texels painted at each wave
+    pub nutrition_per_texel: f32, // 0 → no Edible. Max nutrition = side² × this
+    pub regen_per_s: f32,      // nutrition regrowth, share of max per second
+    pub comfort: f32,          // 0 → no ComfortSource
+    pub seed_age_s: f32,       // a plant can reproduce from this age
+    pub seed_chance: f32,      // 0–1: chance per reproduction run, per mature plant
+    pub seed_cap: f32,         // 0–1: the kind stops spreading when Σ side² ≥ seed_cap × w × h
+}</pre>
+<table>
+<tr><th>Field</th><th>algae default</th><th>weed default</th></tr>
+<tr><td>colour_young → colour_old</td><td>(60,190,60) → (120,130,40)</td><td>(40,140,50) → (70,80,30)</td></tr>
+<tr><td>size, size_per_s</td><td>(1, 6), 0.02</td><td>(1, 12), 0.03</td></tr>
+<tr><td>height, height_per_s, high_at</td><td>(0, 0.4), 0.005, 1.0 (stays low)</td><td>(0, 2.0), 0.01, 0.5 (high after ~50 s)</td></tr>
+<tr><td>max_age_s</td><td>600</td><td>900</td></tr>
+<tr><td>cover</td><td>0.7</td><td>0.6</td></tr>
+<tr><td>nutrition_per_texel, regen_per_s</td><td>2.0, 0.05</td><td>0, 0</td></tr>
+<tr><td>comfort</td><td>0</td><td>0.6</td></tr>
+<tr><td>seed_age_s, seed_chance, seed_cap</td><td>60, 0.2, 0.2</td><td>120, 0.1, 0.15</td></tr>
+</table>
+<p>Validation (I8 style, the error names the field): size.0 ≤ size.1 and both &gt; 0; height.0 ≤ height.1; cover, seed_chance and seed_cap in [0, 1]; max_age_s &gt; 0; every rate ≥ 0.</p>
+<p><b>Update times</b> (new keys in <code>update_times</code>, in ticks): <code>grass_age</code> 150 (5 s), <code>grass_seed</code> 300 (10 s), <code>grass_wave</code> 8 (~4 waves per sim second). <code>sim_regrow</code> is removed.</p>
+<p><b>World:</b> <code>world.algae</code> and <code>world.weed</code> (spread and size) still scatter the starting plants. Each one gets a random age in [0, max_age_s / 2]. Its height and colour come from that age, and its side comes from the scatter, clamped to <code>size</code>.</p>
+
+<h2>4. Dynamic state</h2>
+<pre>#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrassKind { Algae, Weed }
+
+/// One plant. Size is Transform2.size, colour is Render, layer is Transform2.layer.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Grass { pub kind: GrassKind, pub age_s: f32, pub height: f32 }
+
+/// maps: which texels of the footprint are painted. share 0–255; seed changes at each wave.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TexelCover { pub share: u8, pub seed: u32 }
+
+pub fn cover_hit(c: TexelCover, x: u32, y: u32) -> bool   // (fmix32(x·73856093 ^ y·19349663 ^ seed) &amp; 255) &lt; share
+pub fn grass_bundle(kind: GrassKind, o: &amp;GrassObj, pos: Vec2, side: f32, age_s: f32, seed: u32) -> impl Bundle
+//  Transform2 + Render + MapStatic + Grass + TexelCover, plus Edible / ComfortSource when the kind has them.
+pub fn stage_colour(o: &amp;GrassObj, age_s: f32) -> Rgba8   // lerp young → old by age / max_age, clamped</pre>
+<p>Share 255 paints every texel, so a plant with <code>cover: 1.0</code> looks as it does today.</p>
+
+<h2>5. How it works</h2>
+<h3>Aging (every grass_age ticks, dt = grass_age / 30 s)</h3>
+<ol>
+<li>age += dt. If age ≥ max_age_s, despawn the plant and count <code>died_old</code>.</li>
+<li>height = min(height.1, height + height_per_s·dt). side = min(size.1, side + size_per_s·dt).</li>
+<li>Colour = stage_colour. Layer = HigherGrass if height ≥ high_at, else LowerGrass.</li>
+<li>Edible: max = side² × nutrition_per_texel. If 0 &lt; nutrition &lt; max, add regen_per_s·dt·max (capped). The amount goes to <code>Recorder.food.regrown</code>.</li>
+<li>Transform2 and Render are written <b>only when a value changes</b>, so change detection (and the static re-bake) fires only for plants that really changed. There is one re-bake per aging run at most.</li>
+</ol>
+<p>It is a plain loop over every Grass with Commands for the despawns. At 5 s it is too rare to be worth par_iter.</p>
+
+<h3>Reproduction (every grass_seed ticks)</h3>
+<p>A new plant is placed on free ground texels right next to its parent. <b>Free</b> means no rock and no other plant's footprint covers it. The full footprint counts, not the waved pixels, so a waving gap is never free.</p>
+<ol>
+<li>Build an occupancy grid (<code>Local&lt;Vec&lt;bool&gt;&gt;</code>, w × h, reused). Mark the footprint of every Rock and every Grass. Sum side² per kind.</li>
+<li>Go through the mature plants (age ≥ seed_age_s) in random order. Each one rolls seed_chance. It skips if its kind's Σ side² + size.0² would pass seed_cap × w × h.</li>
+<li>Candidates: the texels of the ring just outside the parent's footprint (<code>fp.expand(1)</code> minus <code>fp</code>, inside the world). Try up to 8 of them at random. A candidate fits if every texel of <code>footprint_from_centre(c, size.0)</code> is inside the world and free.</li>
+<li>The first fit spawns <code>grass_bundle(kind, o, texel_centre(c), size.0, 0.0, rng)</code>. Its texels are marked at once, so two seedlings never overlap. If none fits, count <code>seed_blocked</code>.</li>
+</ol>
+<p>Creatures, corpses and poop do not block (they move or decay). New plants go to <code>GrassMetrics.seeded</code> and <code>Recorder.food.spawned</code> (when edible).</p>
+
+<h3>Waving (every grass_wave ticks)</h3>
+<p>Every <code>TexelCover</code> gets <code>seed = rng.next_u32()</code>. paint() (colour map, used by the static bake and the per-tick fill) skips a texel when <code>!cover_hit</code>. Vision therefore sees a speckle that changes at each wave, on LowerGrass and HigherGrass alike.</p>
+<p><b>Comfort and nutrition use the full footprint</b>, so they don't flicker each wave. Only colour (what is seen) waves.</p>
+<p><b>Re-bake cost:</b> <code>statics_changed</code> does not watch TexelCover. A new run condition, <code>cover_changed</code> (<code>Changed&lt;TexelCover&gt;</code> with <code>MapStatic</code>), runs <code>static_colour_bake</code>. It repaints only <code>StaticBase.color</code> and does not bump <code>version</code>, so the comfort fill does not rerun. The full bake still repaints colour with the cover. At 256 × 160 this is about 40 k texels per grass layer, 4 times per sim second.</p>
+<pre>tick:  ... age(150) ............ seed(300) ......
+       wave wave wave wave wave wave wave wave   (every 8)
+       └─ colour-only re-bake next tick (MapsSet::Bake)</pre>
+
+<h2>6. Plugin and order</h2>
+<p><code>GrassPlugin { kinds: [GrassObj; 2], every: (age, seed, wave) }</code> inserts <code>GrassSettings</code> and <code>GrassMetrics</code>. It adds <code>(grass_age, grass_seed, grass_wave).chain()</code> in <code>SimSet::Lifecycle</code>, after decay, in place of regrow. maps adds <code>static_colour_bake.in_set(MapsSet::Bake).run_if(cover_changed)</code>, ordered after <code>static_bake_system</code>.</p>
+<p><code>GrassMetrics { count: [u32; 2], cover: [f32; 2], seeded, seed_blocked, died_old, eaten, waves }</code>. The live JSON line gets <code>"grass":{"algae":n,"weed":n}</code>. The run report gets a <code>grass</code> block (final count, cover share per kind, seeded, blocked, died_old, eaten) and a grass-count curve (simplified like the life curve). Eaten = Grass despawned by actions (RemovedComponents&lt;Grass&gt; minus the old-age deaths).</p>
+
+<h2>7. Testbed tab: Grass</h2>
+<p>A world (w, h) with rocks and grass only, no creatures. Controls: seed, rock spread, algae and weed spread, each GrassObj field as a number box, the three update times, speed, Run, Pause, Step and Reset. Views: the colour map (layer picker: LowerGrass, HigherGrass, seen-Lower, seen-Higher), and plants drawn in their own colour with their mask. Metrics: count and cover per kind, seeded, blocked, died_old, waves, bake ms. Log: old-age deaths and blocked seeds, sampled.</p>
+<p><code>examples/run.rs</code> is unchanged. The grass numbers come in its JSON lines.</p>
+
+<h2>8. Tests (crates/sim/tests/grass.rs)</h2>
+<p>These test guarantees only (settings, formulas, placement rules). Nothing about balance or how fast the pond greens.</p>
+<table>
+<tr><th>Id</th><th>Test</th><th>How</th></tr>
+<tr><td>G1</td><td>Settings errors</td><td>size.0 &gt; size.1, cover 1.5, seed_cap −0.1, an unknown GrassObj key and the removed <code>update_times.sim_regrow</code> each fail with the field path.</td></tr>
+<tr><td>G2</td><td>Aging formula</td><td>One plant in a bare App. Run grass_age k times by hand. Age, height, side and colour equal the formulas. The layer flips to HigherGrass on the first run where height ≥ high_at. The plant is despawned on the run where age reaches max_age_s. Nutrition regrows by regen_per_s·dt·max, capped at max.</td></tr>
+<tr><td>G3</td><td>Seed placement</td><td>A hand-built world: a parent, rocks and other plants around it, seed_chance 1. Every seedling's footprint touches the parent's ring and overlaps no rock, no plant and no other seedling. With the ring fully blocked, nothing spawns and seed_blocked rises. With Σ side² at the cap, nothing spawns.</td></tr>
+<tr><td>G4</td><td>Waving mask</td><td>cover_hit with share 0 paints nothing and share 255 paints all. For a 12 × 12 plant with share 128, the painted texels are a subset of its footprint, their count is within 20–80 %, and a new seed changes the set. After a wave, StaticBase.color changes and StaticBase.version does not.</td></tr>
+</table>
+<p>Existing tests I8–I12 must still pass. Scenario files lose <code>sim_regrow</code> and <code>regrow_after_s</code>.</p>
+
+<h2>9. Decisions</h2>
+<p><b>Settled:</b> algae and weed become grass kinds; plants die at max_age_s; waving uses the maps texel mask; seedlings go on free texels next to the parent.</p>
+<ol>
+<li>Only colour waves, while comfort and nutrition use the full footprint. <b>Recommended</b>, so comfort and food don't flicker every quarter second.</li>
+<li>Eaten algae no longer respawns at the same spot (AlgaeRespawn removed), and reproduction refills. <b>Recommended</b>, so there are not two refill rules.</li>
+<li>Wave = a new random seed for every plant at once. An alternative is a few plants per wave, sliced like vision. <b>Recommended: all at once</b>, because one colour-only bake costs the same either way.</li>
+<li>A seedling may go next to a rock but never on one. Creatures don't block. <b>Recommended.</b></li>
+<li>Later home: a <code>flora</code> crate (core + maps). <b>Recommended</b> after the sim pond is tuned.</li>
+</ol>
+
+<h2>10. Definition of done</h2>
+<ul>
+<li><code>cargo test -p sim --release</code> passes G1–G4 and I8–I12. <code>cargo test -p maps</code> still passes with the TexelCover paint change.</li>
+<li>pond.ron runs. Its JSON lines show grass counts that change over time, and the report has the grass block and curve.</li>
+<li>The testbed Grass tab shows plants speckling at each wave, weed moving to HigherGrass, old plants changing colour and dying, and seedlings appearing next to parents.</li>
+<li>The sim README and sim.html list the new GrassObj fields and update times, and drop sim_regrow and regrow_after_s.</li>
+</ul>
+</body>
+</html>

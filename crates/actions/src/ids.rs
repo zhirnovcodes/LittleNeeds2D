@@ -5,6 +5,7 @@ use ln_core::ActionId;
 
 use crate::plugin::ActionsConfig;
 use crate::sub::{Gait, Goal, Sub};
+use crate::subs::drift::Drift;
 use crate::chain::{MAX_STEPS};
 
 pub const IDLE: ActionId = ActionId(1);
@@ -54,7 +55,7 @@ pub fn template(id: ActionId, c: &ActionsConfig) -> ArrayVec<Sub, MAX_STEPS> {
         }
         SOCIALIZE => {
             v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO });
-            v.push(Sub::Intercourse { until_social: INTERCOURSE_TO, next_spray: 0.0 });
+            v.push(Sub::Intercourse { until_social: INTERCOURSE_TO, next_spray: 0.0, drift: Drift::NEW });
         }
         TOILET => {
             v.push(Sub::DropPoop { left: DROP_S });
@@ -63,7 +64,7 @@ pub fn template(id: ActionId, c: &ActionsConfig) -> ArrayVec<Sub, MAX_STEPS> {
             v.push(Sub::Sleep { until_energy: REST_TO });
         }
         _ => {
-            v.push(Sub::Idle { left: None });
+            v.push(Sub::Idle { left: None, drift: Drift::NEW });
         }
     }
     v

@@ -12,6 +12,7 @@ maps = { path = "../maps" }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 arrayvec = "0.7"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 # The clock for tests and the example. Also turns on maps' testkit for tests and the example.

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sim runs: catalog</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#d9dde3; --ink:#1d2430; --mute:#6b7380; --acc:#2a7f62; --sel:#e3f1ec; --range:#f0f7f4; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+  #top { display: flex; gap: 12px; padding: 10px 12px; height: 40vh; min-height: 260px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #cal { flex: 0 0 250px; display: flex; flex-direction: column; gap: 6px; }
+  #cal .head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+  #cal button, .quick button { border: 1px solid var(--line); background: #fff; border-radius: 4px; padding: 2px 8px; cursor: pointer; font: inherit; }
+  #cal button:hover, .quick button:hover { border-color: var(--acc); }
+  #grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; user-select: none; }
+  #grid .dow { text-align: center; color: var(--mute); font-size: 11px; }
+  #grid .day { position: relative; text-align: center; padding: 5px 0; border-radius: 4px; cursor: pointer; color: var(--mute); }
+  #grid .day.has { color: var(--ink); font-weight: 600; }
+  #grid .day.has::after { content: attr(data-n); position: absolute; right: 2px; top: 0; font-size: 9px; color: var(--acc); font-weight: 700; }
+  #grid .day.inrange { background: var(--range); }
+  #grid .day.sel { background: var(--acc); color: #fff; }
+  #grid .day.sel::after { color: #fff; }
+  #grid .day.today { outline: 1px dashed var(--acc); }
+  #grid .day:hover { outline: 1px solid var(--acc); }
+  .quick { display: flex; gap: 4px; flex-wrap: wrap; }
+  .hint { color: var(--mute); font-size: 11px; }
+  #list { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #list .bar { display: flex; gap: 12px; align-items: baseline; margin-bottom: 6px; }
+  #list .bar b { font-size: 14px; }
+  #ver { margin-left: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font: inherit; }
+  #filter { border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font: inherit; width: 200px; }
+  .scroll { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: #eef0f3; font-weight: 600; z-index: 1; }
+  th.sort { cursor: pointer; }
+  th.sort:hover { color: var(--acc); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f3f6f8; }
+  tbody tr.cur { background: var(--sel); }
+  .time { color: var(--acc); font-weight: 600; text-decoration: underline; }
+  .score { display: inline-block; min-width: 42px; padding: 0 6px; border-radius: 3px; color: #fff; text-align: center; }
+  .end-time { color: var(--mute); } .end-extinction { color: #b0522a; } .end-low_fps { color: #c0392b; font-weight: 600; }
+  a { color: var(--acc); }
+  #view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #view .bar { display: flex; gap: 12px; align-items: center; padding: 4px 12px; background: #eef0f3; border-bottom: 1px solid var(--line); }
+  #view .bar span { color: var(--mute); }
+  #frame { flex: 1; border: 0; width: 100%; background: #fff; }
+  #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--mute); }
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="cal">
+    <div class="head"><button id="prev" title="Previous month">&lsaquo;</button><span id="month"></span><button id="next" title="Next month">&rsaquo;</button></div>
+    <div id="grid"></div>
+    <div class="quick"><button data-q="today">Today</button><button data-q="7">Last 7 days</button><button data-q="30">Last 30 days</button><button data-q="all">All (clear)</button></div>
+    <div class="hint">No day selected: every run is listed. Click a day; shift+click or drag for a range; click the selected day again to clear.</div>
+  </div>
+  <div id="list">
+    <div class="bar"><b id="title"></b><span id="count" class="hint"></span><select id="ver" title="Sim version"></select><input id="filter" placeholder="Filter (label, search, ended by…)"></div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th class="sort" data-k="when">Time</th>
+          <th class="sort" data-k="ver">Version</th>
+          <th>Run</th>
+          <th class="sort num" data-k="score">Score</th>
+          <th class="sort num" data-k="life">Life lasted</th>
+          <th class="num">Length</th>
+          <th class="num">Population</th>
+          <th class="num">Births</th>
+          <th>Ended by</th>
+          <th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div id="view">
+  <div class="bar"><b id="vtitle">No report selected</b><span id="vpath"></span><a id="vtab" target="_blank" hidden>Open in new tab</a><a id="vdir" target="_blank" hidden>Open folder</a></div>
+  <div id="empty">Pick a run in the table above.</div>
+  <iframe id="frame" hidden></iframe>
+</div>
+<script>
+// Written by sim after every run (from index.csv). Each run: k folder key, v sim version (0.0.0 before versions), d date, t time, label, score, life and
+// len (sim seconds), pop, births, end (ended_by), search / chain (their own folder key, when it has one).
+const RUNS = /*RUNS_JSON*/[];
+
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const fmtS = (s) => s == null ? "" : s >= 60 ? `${Math.floor(s / 60)}m ${pad(Math.round(s % 60))}s` : `${s.toFixed(0)}s`;
+const scoreColor = (v) => `hsl(${Math.max(0, Math.min(120, v * 1.2))} 55% 40%)`;
+
+// Versions, newest first ("1.10.0" after "1.9.0"). The picker starts on "All versions".
+const vkey = (v) => v.split(".").map((n) => n.padStart(6, "0")).join(".");
+const versions = [...new Set(RUNS.map((r) => r.v))].sort((a, b) => (vkey(a) < vkey(b) ? 1 : -1));
+$("ver").innerHTML = `<option value="">All versions</option>` + versions.map((v) => `<option value="${v}">v${v} (${RUNS.filter((r) => r.v === v).length})</option>`).join("");
+
+const perDay = {};
+for (const r of RUNS) perDay[r.d] = (perDay[r.d] || 0) + 1;
+const days = Object.keys(perDay).sort();
+const today = iso(new Date());
+
+// No selection (from = to = null): every run is listed.
+let from = null, to = null, anchor = null;
+let shown = parse(days.length ? days[days.length - 1] : today);
+let sortKey = "when", sortDir = -1, current = null, dragging = false;
+
+function drawCal() {
+  const y = shown.getFullYear(), m = shown.getMonth();
+  $("month").textContent = shown.toLocaleString(undefined, { month: "long", year: "numeric" });
+  const g = $("grid");
+  g.innerHTML = "";
+  for (const d of ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]) g.insertAdjacentHTML("beforeend", `<div class="dow">${d}</div>`);
+  const lead = (new Date(y, m, 1).getDay() + 6) % 7;
+  for (let i = 0; i < lead; i++) g.insertAdjacentHTML("beforeend", "<div></div>");
+  const n = new Date(y, m + 1, 0).getDate();
+  for (let d = 1; d <= n; d++) {
+    const k = `${y}-${pad(m + 1)}-${pad(d)}`;
+    const el = document.createElement("div");
+    el.className = "day";
+    el.textContent = d;
+    el.dataset.k = k;
+    if (perDay[k]) { el.classList.add("has"); el.dataset.n = perDay[k]; }
+    if (k === today) el.classList.add("today");
+    if (from && (k === from || k === to)) el.classList.add("sel");
+    else if (from && k > from && k < to) el.classList.add("inrange");
+    el.onmousedown = (e) => {
+      if (e.shiftKey && anchor) { pick(anchor, k); }
+      else if (from === k && to === k) { clearPick(); }
+      else { anchor = k; pick(k, k); dragging = true; }
+      e.preventDefault();
+    };
+    el.onmouseenter = () => { if (dragging && anchor) pick(anchor, k); };
+    g.appendChild(el);
+  }
+}
+document.addEventListener("mouseup", () => { dragging = false; });
+
+function pick(a, b) {
+  [from, to] = a <= b ? [a, b] : [b, a];
+  drawCal();
+  drawList();
+}
+
+function clearPick() {
+  from = to = anchor = null;
+  drawCal();
+  drawList();
+}
+
+function drawList() {
+  const q = $("filter").value.trim().toLowerCase();
+  let rows = from ? RUNS.filter((r) => r.d >= from && r.d <= to) : RUNS.slice();
+  const ver = $("ver").value;
+  if (ver) rows = rows.filter((r) => r.v === ver);
+  if (q) rows = rows.filter((r) => `${r.label} ${r.end} ${r.k}`.toLowerCase().includes(q));
+  const val = { when: (r) => r.d + " " + r.t, ver: (r) => vkey(r.v) + " " + r.d + " " + r.t, score: (r) => r.score ?? -1, life: (r) => r.life ?? -1 }[sortKey];
+  rows.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sortDir);
+  $("title").textContent = !from ? "All runs" : from === to ? parse(from).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : `${from} … ${to}`;
+  $("count").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"}`;
+  for (const th of document.querySelectorAll("th.sort")) {
+    th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === sortKey ? (sortDir < 0 ? " ▼" : " ▲") : "");
+  }
+  const multi = !from || from !== to;
+  $("rows").innerHTML = rows.map((r) => {
+    const extra = [];
+    if (r.search) extra.push(`<a href="#" data-open="${r.search}/search.html">search</a>`);
+    if (r.chain) extra.push(`<a href="#" data-open="${r.chain}/chain.json">chain</a>`);
+    return `<tr data-k="${r.k}" class="${r.k === current ? "cur" : ""}">
+      <td><span class="time">${multi ? r.d + " " : ""}${r.t}</span></td>
+      <td>${esc(r.v)}</td>
+      <td>${esc(r.label)}</td>
+      <td class="num">${r.score == null ? "" : `<span class="score" style="background:${scoreColor(r.score)}">${r.score.toFixed(1)}</span>`}</td>
+      <td class="num">${fmtS(r.life)}</td>
+      <td class="num">${fmtS(r.len)}</td>
+      <td class="num">${esc(r.pop)}</td>
+      <td class="num">${r.births ?? ""}</td>
+      <td class="end-${esc(r.end)}">${esc(r.end)}</td>
+      <td><a href="${r.k}/" target="_blank" data-stop>Open folder</a> ${extra.join(" ")}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="10" class="hint">No runs in this range.</td></tr>`;
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function open(path, title) {
+  $("frame").hidden = false;
+  $("empty").hidden = true;
+  $("frame").src = path;
+  $("vtitle").textContent = title;
+  $("vpath").textContent = path;
+  const dir = path.slice(0, path.lastIndexOf("/") + 1);
+  $("vtab").href = path; $("vtab").hidden = false;
+  $("vdir").href = dir; $("vdir").hidden = false;
+}
+
+$("rows").onclick = (e) => {
+  if (e.target.closest("[data-stop]")) return;
+  const o = e.target.closest("[data-open]");
+  if (o) { e.preventDefault(); open(o.dataset.open, o.dataset.open.endsWith("search.html") ? "Search summary" : "Chain summary"); return; }
+  const tr = e.target.closest("tr[data-k]");
+  if (!tr) return;
+  current = tr.dataset.k;
+  const r = RUNS.find((x) => x.k === current);
+  open(`${current}/report.html`, `${r.d} ${r.t}  ${r.label}`);
+  drawList();
+};
+for (const th of document.querySelectorAll("th.sort")) {
+  th.onclick = () => { if (sortKey === th.dataset.k) sortDir = -sortDir; else { sortKey = th.dataset.k; sortDir = -1; } drawList(); };
+}
+$("filter").oninput = drawList;
+$("ver").onchange = drawList;
+$("prev").onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() - 1, 1); drawCal(); };
+$("next").onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() + 1, 1); drawCal(); };
+for (const b of document.querySelectorAll(".quick button")) {
+  b.onclick = () => {
+    const q = b.dataset.q;
+    if (q === "all") { clearPick(); return; }
+    else if (q === "today") { anchor = today; pick(today, today); }
+    else { const s = new Date(); s.setDate(s.getDate() - (Number(q) - 1)); pick(iso(s), today); }
+    if (to) shown = parse(to);
+    drawCal();
+  };
+}
+drawCal();
+drawList();
+</script>
+</body>
+</html>

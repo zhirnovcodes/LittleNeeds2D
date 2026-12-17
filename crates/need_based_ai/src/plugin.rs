@@ -7,6 +7,7 @@ use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Commands, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use serde::{Deserialize, Serialize};
 use bevy_platform::time::Instant;
 use ln_core::{Decision, SimTick, TickSet, DT};
 use actions::{ActionChain, ActionSet, ActionsConfig};
@@ -19,7 +20,8 @@ use crate::NeedAiSet;
 
 /// Tunables. Defaults: cancel margin 0.2 (a creature's NeedAiParams overrides it); an action still
 /// running 10 sim s after it was ordered is cancelled.
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct NeedAiConfig {
     pub cancel_margin: f32,
     /// Sim s: an action ordered here and still running after this is cancelled.

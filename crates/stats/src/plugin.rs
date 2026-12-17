@@ -1,6 +1,7 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use serde::{Deserialize, Serialize};
 use ln_core::TickSet;
 use maps::ComfortMap;
 
@@ -13,14 +14,23 @@ use crate::StatsSet;
 
 /// Cadence in ticks between two updates of one creature. Defaults: 15 for Safety, Comfort, Social,
 /// Toilet and Health regen; 30 for Nutrition and Communication. The death check runs every tick.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct StatsConfig {
+    // Cadences: set by the sim from update_times (not part of the file).
+    #[serde(skip)]
     pub safety: u32,
+    #[serde(skip)]
     pub comfort: u32,
+    #[serde(skip)]
     pub social: u32,
+    #[serde(skip)]
     pub toilet: u32,
+    #[serde(skip)]
     pub nutrition: u32,
+    #[serde(skip)]
     pub communication: u32,
+    #[serde(skip)]
     pub health: u32,
     /// Texels around the footprint that Comfort reads.
     pub comfort_ring: i32,

@@ -292,7 +292,7 @@ fn update_current(chain: &mut ActionChain, ctx: &Ctx, rng: &mut SimRng, out: &mu
     let track_due = run.ticks == 1 || run.ticks % cfg.track_every.max(1) == 0;
     let at = run.cursor as usize;
     let i = ctx.input(run.order.target, run.in_step, cancel, track_due);
-    let o = run.steps[at].update(&i);
+    let o = run.steps[at].update(&i, rng);
     // The sub-action moved its target (tracking): the running order keeps the new position.
     if let (Some(p), Some(t)) = (o.track_to, run.order.target.as_mut()) {
         t.pos = p;

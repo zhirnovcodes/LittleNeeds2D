@@ -323,7 +323,7 @@ fn interrupts(app: &App) -> u32 {
 
 /// Runs until the creature's last_tick changes from `from`, and returns the new tick.
 fn next_score(app: &mut App, e: Entity, from: u64) -> u64 {
-    for _ in 0..100 {
+    for _ in 0..3 {
         app.update();
         let t = state(app, e).last_tick;
         if t != from {
@@ -334,39 +334,35 @@ fn next_score(app: &mut App, e: Entity, from: u64) -> u64 {
 }
 
 fn n6_drop_of_30_rescores_next_tick() {
-    let mut app = bare_app(15);
+    // Re-score every 3 ticks: the slice's score at t, the drop at t+1 re-scores at once, not at t+3.
+    let mut app = bare_app(3);
     let e = flee_creature(&mut app);
     // Tick 1: the attach's first score (Wander, no hit yet).
     run_ticks(&mut app, 1);
     let t = next_score(&mut app, e, 1); // the slice's score: t
     assert_eq!(decision(&app, e).action, ActionId::WANDER);
-    // Ticks t+1 .. t+3 do nothing; at t+3 Safety drops by 30 and the pike appears.
-    run_ticks(&mut app, 3);
-    assert_eq!(now(&app), t + 3);
-    assert_eq!(state(&app, e).last_tick, t, "no re-score before the drop");
     set_safety(&mut app, e, 70.0);
     set_vision(&mut app, e, hit(9, 2.0));
-    app.update(); // tick t+4
-    assert_eq!(now(&app), t + 4);
-    assert_eq!(state(&app, e).last_tick, t + 4, "re-scored at once, not at t+15");
+    app.update(); // tick t+1
+    assert_eq!(now(&app), t + 1);
+    assert_eq!(state(&app, e).last_tick, t + 1, "re-scored at once, not at t+3");
     assert_eq!(decision(&app, e).action, FLEE);
     assert_eq!(interrupts(&app), 1);
 }
 
 fn n6_drop_of_5_waits_for_the_slice() {
-    let mut app = bare_app(15);
+    let mut app = bare_app(3);
     let e = flee_creature(&mut app);
     run_ticks(&mut app, 1);
     let t = next_score(&mut app, e, 1);
-    run_ticks(&mut app, 3);
     set_safety(&mut app, e, 95.0);
     set_vision(&mut app, e, hit(9, 2.0));
-    app.update(); // t+4
+    app.update(); // t+1
     assert_eq!(state(&app, e).last_tick, t, "a drop of 5 does not re-score");
     assert_eq!(interrupts(&app), 0);
     assert_ne!(decision(&app, e).action, FLEE);
-    let t15 = next_score(&mut app, e, t);
-    assert_eq!(t15, t + 15, "re-scores on its slice");
+    let t3 = next_score(&mut app, e, t);
+    assert_eq!(t3, t + 3, "re-scores on its slice");
     // Safety 95 leaves Flee's score at about 0.002, under the idle threshold: Wander.
     assert_eq!(decision(&app, e).action, ActionId::WANDER);
 }

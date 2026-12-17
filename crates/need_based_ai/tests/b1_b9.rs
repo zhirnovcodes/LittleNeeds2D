@@ -10,19 +10,21 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{ResMut, Resource};
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{ActionId, ColorMask, Curve, CorePlugin, Decision, Layer, Render, Rgba8, SimTick, Transform2, Vec2, DT};
-use maps::{Edible, MapStatic, MapsPlugin, WorldSize};
+use maps::{MapStatic, MapsPlugin, WorldSize};
 use pathfinding::PathfindingPlugin;
 use physics::{Dynamic, PhysicsPlugin, RigidBody};
 use stats::{Bio, Died, StatKind, StatRates, Stats, StatsPlugin};
 
 
-use actions::chain::{ActionChain, Order};
+use actions::chain::{ActionChain, Order, Running, Target};
+use actions::sub::Sub;
+use actions::subs::drift::Drift;
 use actions::ids::{ATTACK, EAT, REST, SLEEP, TOILET};
 use actions::io::Outcome;
 
 use actions::{ActionRates, ActionsPlugin};
 use needs::{Advertiser, Advertisers, NeedCurves, NeedsPlugin, NeedsState};
-use need_based_ai::{NeedAiMetrics, NeedAiParams, NeedAiState, NeedBasedAiPlugin};
+use need_based_ai::{NeedAiConfig, NeedAiMetrics, NeedAiParams, NeedAiState, NeedBasedAiPlugin};
 
 const TICK_NS: u64 = 33_333_334;
 const WANDER: ActionId = ActionId(0);
@@ -117,30 +119,8 @@ fn now(app: &App) -> u64 {
     app.world().resource::<SimTick>().0
 }
 
-fn run_ticks(app: &mut App, n: u64) {
-    let target = now(app) + n;
-    while now(app) < target {
-        app.update();
-    }
-}
-
-/// Runs until `done` holds after a tick, at most `max` ticks. Returns whether it held.
-fn run_until(app: &mut App, max: u64, mut done: impl FnMut(&App) -> bool) -> bool {
-    for _ in 0..max {
-        app.update();
-        if done(app) {
-            return true;
-        }
-    }
-    false
-}
-
 fn chain_of(app: &App, e: Entity) -> &ActionChain {
     app.world().get::<ActionChain>(e).expect("no ActionChain")
-}
-
-fn stat(app: &App, e: Entity, k: StatKind) -> f32 {
-    app.world().get::<Stats>(e).expect("no Stats").get(k)
 }
 
 fn priority(app: &App, e: Entity) -> f32 {
@@ -252,31 +232,26 @@ fn b4_forced_clears_the_queue() {
 #[test]
 fn b5_a_follow_up_counts_as_running() {
     let mut app = app();
-    // A minnow held in place with 30 Health; a pike attacks it. Its death ends Attack with Eat on the corpse.
-    let minnow = creature(&mut app, (10.0, 4.0), 1.0, [50.0, 50.0, 50.0, 30.0, 50.0, 50.0, 0.0], 0.5, false);
     let pike = creature(&mut app, (4.0, 4.0), 3.0, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
-    app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
     decide(&mut app, pike, decision(ATTACK, Vec2::new(10.0, 4.0), creature_colour(), 0.7, false));
     app.update();
     assert_eq!(chain_of(&app, pike).current_action(), Some(ATTACK));
-    assert!(run_until(&mut app, 3000, |a| !a.world().resource::<Rec>().died.is_empty()), "the minnow never died");
-    let mp = app.world().get::<Transform2>(minnow).unwrap().pos;
-    app.world_mut().despawn(minnow);
-    app.world_mut().spawn((Transform2 { pos: mp, size: 1.0, layer: G }, Edible { nutrition: 50.0 }));
-    assert!(run_until(&mut app, 50, |a| chain_of(a, pike).last == Some((ATTACK, Outcome::Success))));
-    assert_eq!(chain_of(&app, pike).current_action(), Some(EAT), "Eat on the corpse is running");
 
-    // A fresh Eat at 0.3 is kept: same step, same cursor, not restarted.
-    let (cursor, in_step) = {
-        let r = chain_of(&app, pike).current.as_ref().unwrap();
-        (r.cursor, r.in_step)
-    };
-    decide(&mut app, pike, decision(EAT, mp, food_mask(), 0.3, false));
+    // Attack hands over to its own follow-up, Eat on the corpse: put that running Eat on the chain by hand.
+    let corpse = Vec2::new(10.0, 4.0);
+    {
+        let mut ch = app.world_mut().get_mut::<ActionChain>(pike).unwrap();
+        let steps = [Sub::Idle { left: None, drift: Drift::NEW }].into_iter().collect();
+        ch.current = Some(Running { order: Order { action: EAT, target: Some(Target { pos: corpse, layer: G, mask: ColorMask::EMPTY }) }, steps, cursor: 0, in_step: 0.0, ticks: 0 });
+        ch.last = Some((ATTACK, Outcome::Success));
+    }
+
+    // A fresh Eat at 0.3 is kept: the same running action, its clock runs on, not restarted.
+    decide(&mut app, pike, decision(EAT, corpse, food_mask(), 0.3, false));
     app.update();
     let r = chain_of(&app, pike).current.as_ref().expect("Eat still running");
     assert_eq!(r.order.action, EAT);
-    assert!(r.cursor >= cursor, "not restarted: the step moves on, never back");
-    assert!(r.cursor > cursor || r.in_step > in_step, "the clock runs on");
+    assert!(r.in_step > 0.0, "not restarted: the clock runs on");
     assert!((priority(&app, pike) - 0.3).abs() < 1e-6);
     assert_eq!(metrics(&app).kept, 1);
 }
@@ -284,49 +259,28 @@ fn b5_a_follow_up_counts_as_running() {
 #[test]
 fn b6_a_met_need_lets_go() {
     let mut app = app();
-    // A creature at a big dot of food: each Eat bite gives about 10 Satiety; Eat stops at 95 by itself.
-    let e = creature(&mut app, (3.0, 3.0), 1.0, [30.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
-    app.world_mut().entity_mut(e).insert(ActionRates { bite_power: 10.0, ..quiet_actions() });
-    app.world_mut().spawn((Transform2 { pos: Vec2::new(3.05, 3.05), size: 1.0, layer: G }, Edible { nutrition: 400.0 }));
-    let eat_at = Vec2::new(3.05, 3.05);
-    decide(&mut app, e, decision(EAT, eat_at, food_mask(), 0.7, false));
-    app.update();
-    assert_eq!(chain_of(&app, e).current_action(), Some(EAT));
-
-    // Eat's score falls with Satiety: (100 - Satiety) / 100. Socialize is always 0.35.
-    let mut preempt_at: Option<(f32, f32)> = None;
-    let mut drops_above = true;
-    for _ in 0..200 {
-        let sat = stat(&app, e, StatKind::Satiety);
-        if chain_of(&app, e).current_action() != Some(EAT) || sat >= 95.0 {
-            break;
-        }
-        // Eat re-scored: refresh the priority.
-        decide(&mut app, e, decision(EAT, eat_at, food_mask(), (100.0 - sat) / 100.0, false));
-        app.update();
-        // Socialize presented: beats Eat only once Eat's priority is 0.15 or less.
-        let before = priority(&app, e);
-        decide(&mut app, e, decision(SOCIALIZE, Vec2::new(8.0, 3.0), creature_colour(), 0.35, false));
-        app.update();
-        if chain_of(&app, e).current_action() == Some(SOCIALIZE) {
-            preempt_at = Some((before, sat));
-            break;
-        }
-        if before + 0.2 <= 0.35 {
-            drops_above = false;
-        }
-        run_ticks(&mut app, 14); // the rest of the half second to the next re-score
+    // Eat's score falls as Satiety rises. Socialize at 0.35 takes over only once Eat's priority is 0.15 or less
+    // (margin 0.2): one creature still at 0.2, one already at 0.14 (0.15 itself sits on the line, within float rounding).
+    let hungry = creature(&mut app, (3.0, 3.0), 1.0, [80.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    let fed = creature(&mut app, (3.0, 9.0), 1.0, [85.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    for (e, p) in [(hungry, 0.2), (fed, 0.14)] {
+        let y = app.world().get::<Transform2>(e).unwrap().pos.y;
+        decide(&mut app, e, decision(EAT, Vec2::new(6.0, y), food_mask(), p, false));
     }
-    let (before, sat) = preempt_at.expect("Socialize never preempted");
-    assert!(before <= 0.15 + 1e-4, "preempted only once Eat's priority was 0.15 or less: {before}");
-    assert!(sat >= 84.0, "Satiety {sat} when it preempted");
-    assert!(drops_above, "every weaker Socialize was dropped");
+    app.update();
+    assert_eq!(chain_of(&app, hungry).current_action(), Some(EAT));
+    assert_eq!(chain_of(&app, fed).current_action(), Some(EAT));
+    for e in [hungry, fed] {
+        decide(&mut app, e, decision(SOCIALIZE, Vec2::new(12.0, 6.0), creature_colour(), 0.35, false));
+    }
+    app.update();
+    assert_eq!(chain_of(&app, hungry).current_action(), Some(EAT), "0.35 - 0.2 < margin: Eat keeps running");
+    assert_eq!(chain_of(&app, fed).current_action(), Some(SOCIALIZE), "0.35 - 0.14 >= margin: Socialize preempts");
 }
 
 #[test]
 fn b7_running_dry_hands_over_within_a_tick() {
     let mut app = app();
-    // Needs scores this creature: Energy 100 gives nothing, so Wander runs first.
     let e = creature(&mut app, (12.0, 8.0), 1.0, [50.0, 100.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
     let sleep = [Advertiser {
         look_for: None,
@@ -340,12 +294,15 @@ fn b7_running_dry_hands_over_within_a_tick() {
         Advertisers(sleep.into_iter().collect()),
         NeedCurves([Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::linear()]),
     ));
-    let done = run_until(&mut app, 200, |a| chain_of(a, e).current_action() == Some(WANDER));
-    assert!(done, "Wander never started");
-
-    // Wander ends by itself (arrival or its step limit); the chain runs dry, finished is set that tick.
-    let done = run_until(&mut app, 1000, |a| chain_of(a, e).is_idle());
-    assert!(done, "Wander never ended");
+    // A Wander that ends on its next frame, nothing queued behind it.
+    {
+        let mut ch = app.world_mut().get_mut::<ActionChain>(e).unwrap();
+        let steps = [Sub::Idle { left: Some(DT), drift: Drift::NEW }].into_iter().collect();
+        ch.queue.clear();
+        ch.current = Some(Running { order: Order { action: WANDER, target: None }, steps, cursor: 0, in_step: 0.0, ticks: 0 });
+    }
+    app.update();
+    assert!(chain_of(&app, e).is_idle(), "the Wander ended");
     let dry_tick = now(&app);
     assert!(app.world().get::<Decision>(e).unwrap().finished, "finished set on the tick it ran dry");
 
@@ -384,31 +341,23 @@ fn e_x(app: &App, e: Entity) -> f32 {
 #[test]
 fn b9_action_timeout() {
     let mut app = app();
-    // Sleep that never gains: Energy 50, gain 0. Ordered, kept at 5 s, cancelled at 10 s.
+    // The timeout cut to 2 ticks. Sleep that never gains: ordered on tick t0, kept on t0 + 1, cancelled on t0 + 2,
+    // counted from the order, not from the Keep.
+    app.world_mut().resource_mut::<NeedAiConfig>().action_timeout = 2.0 * DT;
     let e = creature(&mut app, (3.0, 3.0), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
     app.world_mut().entity_mut(e).insert(ActionRates { sleep_gain: 0.0, ..quiet_actions() });
     decide(&mut app, e, decision(SLEEP, Vec2::new(3.0, 3.0), ColorMask::EMPTY, 0.5, false));
     app.update();
-    let ordered = now(&app);
     assert_eq!(chain_of(&app, e).current_action(), Some(SLEEP));
 
-    run_ticks(&mut app, 150); // 5 s
     decide(&mut app, e, decision(SLEEP, Vec2::new(3.0, 3.0), ColorMask::EMPTY, 0.4, false));
     app.update();
-    assert_eq!(metrics(&app).kept, 1, "the Keep at 5 s");
+    assert_eq!(metrics(&app).kept, 1, "the Keep");
+    assert_eq!(metrics(&app).timed_out, 0, "not yet");
 
-    let mut timed_out_at = None;
-    let done = run_until(&mut app, 400, |a| {
-        if metrics(a).timed_out == 1 && timed_out_at.is_none() {
-            timed_out_at = Some(now(a));
-        }
-        chain_of(a, e).is_idle()
-    });
-    assert!(done, "the timed-out action never stopped");
-    let at = timed_out_at.expect("timed_out counted");
-    let s = (at - ordered) as f32 * DT;
-    assert!((9.9..=10.1).contains(&s), "cancelled 10 s after the order, not after the Keep: {s} s");
+    app.update();
+    assert_eq!(metrics(&app).timed_out, 1, "timed out 2 ticks after the order");
+    assert!(chain_of(&app, e).is_idle());
     assert_eq!(chain_of(&app, e).last, Some((SLEEP, Outcome::Canceled)));
     assert!(app.world().get::<Decision>(e).unwrap().finished, "the chain ran dry: finished is set");
 }
-

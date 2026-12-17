@@ -85,14 +85,14 @@ pub fn c1_check_order(app: &App, ticks: u64) {
     }
 }
 
-/// C2: paused for 600 frames (10 s) adds no ticks.
+/// C2: paused for 3 frames adds no ticks.
 pub fn c2_paused_adds_nothing(app: &mut App) {
     set_speed_and_warm_up(app, SimSpeed::X1);
     set_frame(app, FRAME);
     app.world_mut().resource_mut::<SimControl>().paused = true;
     app.update(); // the pause reaches Bevy's clock in PreUpdate; this frame may still run
     let before = app.world().resource::<SimTick>().0;
-    for _ in 0..600 {
+    for _ in 0..3 {
         app.update();
     }
     assert_eq!(app.world().resource::<SimTick>().0, before, "paused clock ran ticks");

@@ -5,6 +5,7 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
+use serde::{Deserialize, Serialize};
 use ln_core::TickSet;
 use maps::WorldSize;
 use actions::{ActionSet, SpawnRequest};
@@ -24,10 +25,15 @@ pub enum DnaSet {
 
 /// Cadences and the ageing speed. Defaults: take each entity once in 5 ticks, expire every 30 ticks, write the
 /// aged values every 15 ticks, age at 1 s per sim s.
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DnaConfig {
+    // Cadences: set by the sim from update_times (not part of the file).
+    #[serde(skip)]
     pub take_every_ticks: u32,
+    #[serde(skip)]
     pub expire_every_ticks: u32,
+    #[serde(skip)]
     pub age_every_ticks: u32,
     /// Multiplies the ageing clock (fetus and creature).
     pub age_speed: f32,

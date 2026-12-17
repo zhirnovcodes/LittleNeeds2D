@@ -176,7 +176,8 @@ fn f3_unreachable_fails_without_hanging() {
 fn f4_budget_is_respected_in_order() {
     let mut app = app(1);
     let mut bodies = Vec::new();
-    for i in 0..200u32 {
+    // 150 requests, budget 50 a tick: three ticks answer them all, in the order asked.
+    for i in 0..150u32 {
         let start = Vec2::new(1.0 + (i % 10) as f32 * 0.5, 0.5 + (i / 10) as f32 * 0.7);
         let e = body(&mut app, start);
         request(&mut app, e, Vec2::new(20.0, 0.5 + (i % 20) as f32 * 0.7));
@@ -193,7 +194,7 @@ fn f4_budget_is_respected_in_order() {
     assert!(ready[50..].iter().all(|&r| !r), "later requests must wait");
     assert_eq!(metrics(&app).solved_this_tick, 50);
 
-    run_ticks(&mut app, 3);
+    run_ticks(&mut app, 2);
     for &e in &bodies {
         assert_eq!(path(&app, e).status, PathStatus::Ready);
     }
@@ -202,8 +203,9 @@ fn f4_budget_is_respected_in_order() {
 /// F5: a path whose corridor gets a wall is requested again and avoids the wall.
 #[test]
 fn f5_blocked_route_is_requested_again() {
-    // Default nav_every (15) and check_every (10): the grid refresh and the check both take time.
-    let mut app = app(15);
+    // The grid refresh and the route check every tick, so the re-request comes within 3 ticks.
+    let mut app = app(1);
+    app.world_mut().resource_mut::<NavConfig>().check_every = 1;
     let goal = Vec2::new(22.0, 8.0);
     let e = body(&mut app, Vec2::new(2.0, 8.0));
     request(&mut app, e, goal);
@@ -212,18 +214,16 @@ fn f5_blocked_route_is_requested_again() {
     assert_eq!(first.status, PathStatus::Ready);
     assert_eq!(first.nodes.len(), 1);
 
-    // Let the grid refresh fully before the wall goes in.
-    run_ticks(&mut app, 15);
     // Wall across the corridor: node column 25 (texels 100..104), rows 15..=24 (y 6 m to 10 m).
     fill_ground(&mut app, 100, 60, 104, 100, 50.0);
 
     let astar_before = metrics(&app).astar;
     let mut ticks = 0;
-    while metrics(&app).astar == astar_before && ticks < 25 + 10 {
+    while metrics(&app).astar == astar_before && ticks < 3 {
         run_ticks(&mut app, 1);
         ticks += 1;
     }
-    assert!(metrics(&app).astar > astar_before, "blocked path was not re-requested within 35 ticks");
+    assert!(metrics(&app).astar > astar_before, "blocked path was not re-requested within 3 ticks");
 
     let p = path(&app, e);
     assert_eq!(p.status, PathStatus::Ready);

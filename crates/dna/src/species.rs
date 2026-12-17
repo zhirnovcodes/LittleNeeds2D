@@ -5,7 +5,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::message::Message;
 use bevy_ecs::resource::Resource;
 use ln_core::Curve;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chain::{ChainKind, Dna, DnaChain, Key};
 use crate::genes::{
@@ -33,21 +33,21 @@ impl std::fmt::Display for DnaError {
 
 impl std::error::Error for DnaError {}
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdvertiserSpec {
     /// The action id: the chain tag.
     pub action: u16,
     pub gene: AdvertiserGene,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DangerSpec {
     pub tag: u16,
     pub gene: DangerGene,
 }
 
 /// A species file. Every field but advertisers and dangers is a required chain.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpeciesFile {
     pub name: String,
     pub bio: BioGene,

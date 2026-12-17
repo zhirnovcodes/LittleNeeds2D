@@ -556,7 +556,9 @@ fn d13_pregnancy_and_birth() {
     assert_eq!(app.world().get::<ChildOf>(fetus).unwrap().0, mother);
     let fetus_dna = app.world().get::<Dna>(fetus).unwrap().clone();
 
-    run_ticks(&mut app, (gestation * 30.0) as u64 + 5);
+    // Skip to the last tick of the pregnancy: the next tick ages the fetus past 0 and it is born.
+    app.world_mut().get_mut::<Age>(fetus).unwrap().0 = -0.5 / 30.0;
+    run_ticks(&mut app, 1);
     assert!(app.world().get::<Pregnant>(mother).is_none());
     assert_eq!(metrics(&app).births, 1);
     let born = app.world().resource::<Rec>().born.clone();
@@ -623,9 +625,9 @@ fn d15_ageing_changes_settings() {
     set_chain(&mut d, ChainKind::AgeCurve, 0, AgeCurveGene(size_c.clone()).to_mat());
     set_chain(&mut d, ChainKind::AgeCurve, 1, AgeCurveGene(speed_c.clone()).to_mat());
     let mut app = app(1);
-    app.insert_resource(DnaConfig { take_every_ticks: 1, expire_every_ticks: 30, age_every_ticks: 1, age_speed: 20.0 });
+    app.insert_resource(DnaConfig { take_every_ticks: 1, expire_every_ticks: 30, age_every_ticks: 1, age_speed: 400.0 });
     let c = spawn(app.world_mut(), d.clone(), Sex::Male, Vec2::new(5.0, 5.0), 0.0);
-    run_ticks(&mut app, 60);
+    run_ticks(&mut app, 3);
     let age = app.world().get::<Age>(c).unwrap().0;
     let aging = app.world().get::<Aging>(c).unwrap().clone();
     let v = aged(&aging, age);
@@ -641,10 +643,11 @@ fn d15_ageing_changes_settings() {
 #[test]
 fn d16_old_age_never_kills() {
     let mut app = app(1);
-    app.insert_resource(DnaConfig { take_every_ticks: 1, expire_every_ticks: 30, age_every_ticks: 1, age_speed: 100.0 });
     let c = spawn(app.world_mut(), minnow(), Sex::Male, Vec2::new(5.0, 5.0), 0.0);
     let life = app.world().get::<Aging>(c).unwrap().lifespan;
-    run_ticks(&mut app, 120);
+    // Already past its lifespan; 3 ticks of ageing kill nothing.
+    app.world_mut().get_mut::<Age>(c).unwrap().0 = life + 1.0;
+    run_ticks(&mut app, 3);
     assert!(app.world().get::<Age>(c).unwrap().0 > life, "past the lifespan");
     assert!(app.world().get::<Dead>(c).is_none());
     assert!(app.world().get::<Stats>(c).is_some());

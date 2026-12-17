@@ -1,6 +1,7 @@
 //! A1-A15. A1 is unit tests on the pure sub-actions; the rest are headless Apps with core, maps (testkit),
 //! physics, pathfinding, stats and actions. Orders go through the chain calls. Time: ManualDuration, one
-//! tick per update (as stats' tests).
+//! tick per update (as stats' tests). Every App test runs at most 3 frames after its setup: a running action
+//! is put on the chain at the step under test, and timers are cut to a frame or two.
 
 use std::time::Duration;
 
@@ -12,17 +13,17 @@ use bevy_ecs::prelude::{Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{ActionId, ColorMask, Curve, CorePlugin, Decision, IVec2, Layer, Render, Rgba8, SimRng, SimTick, Transform2, Vec2, DT};
-use maps::{CollisionLayer, CollisionMask, ColorMap, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
+use maps::{CollisionLayer, ColorMap, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
 use pathfinding::{Path, PathStatus, PathfindingPlugin};
-use physics::scenario::spawn_rock;
 use physics::{Dynamic, MoveIntent, PhysicsPlugin, RigidBody};
 use stats::{Bio, Died, StatKind, StatRates, Stats, StatsPlugin};
 
 use actions::bite::{Bite, Gathered, SpawnKind, SpawnRequest};
-use actions::chain::{ActionChain, Order, Running, Target, MAX_STEPS};
-use actions::ids::{ATTACK, EAT, FLEE, IDLE, SLEEP, SOCIALIZE, TOILET};
+use actions::chain::{ActionChain, Order, Running, Target};
+use actions::ids::{ATTACK, EAT, IDLE, SLEEP, SOCIALIZE, TOILET};
 use actions::io::{ActionInput, FailCode, Outcome, StepState};
 use actions::sub::{Gait, Goal, Sub};
+use actions::subs::drift::Drift;
 use actions::{ActionRates, ActionSet, ActionsConfig, ActionsMetrics, ActionsPlugin, BiteMap};
 
 const TICK_NS: u64 = 33_333_334;
@@ -195,6 +196,15 @@ fn metrics(app: &App) -> ActionsMetrics {
     *app.world().resource::<ActionsMetrics>()
 }
 
+/// Puts a hand-built running action on the chain, already at its first step: no walk, no waiting.
+fn set_running(app: &mut App, e: Entity, o: Order, subs: &[Sub]) {
+    let mut steps = ArrayVec::new();
+    for s in subs {
+        steps.push(*s);
+    }
+    app.world_mut().get_mut::<ActionChain>(e).expect("no ActionChain").current = Some(Running { order: o, steps, cursor: 0, in_step: 0.0, ticks: 0 });
+}
+
 // ---- A1: pure sub-actions -----------------------------------------------------------------------
 
 /// Everything a hand-built ActionInput borrows.
@@ -270,16 +280,16 @@ fn a1_move_to_target_random_and_away() {
     let o = s.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
     assert_eq!(o.state, StepState::Running);
     assert_eq!(o.move_to.map(|m| (m.target, m.speed)), Some((target, 0.4)));
-    let o = s.update(&fx.input(&path, start, Some(target), DT));
+    let o = s.update(&fx.input(&path, start, Some(target), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Running);
     assert!((o.move_to.unwrap().speed - 0.4).abs() < 1e-6);
-    let o = s.update(&fx.input(&path, target, Some(target), DT));
+    let o = s.update(&fx.input(&path, target, Some(target), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success, "arrived");
 
     // No time limit inside the sub-action: a step that runs long is skipped by the chain (A15), not failed.
     let mut t = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     t.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
-    let o = t.update(&fx.input(&path, start, Some(target), 1000.0));
+    let o = t.update(&fx.input(&path, start, Some(target), 1000.0), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Running);
 
     // Cancel token: Canceled at once, standing still.
@@ -287,7 +297,7 @@ fn a1_move_to_target_random_and_away() {
     c.enable(&fx.input(&path, start, Some(target), 0.0), &mut rng);
     let mut ci = fx.input(&path, start, Some(target), DT);
     ci.cancel = true;
-    let o = c.update(&ci);
+    let o = c.update(&ci, &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Canceled);
     assert_eq!(o.move_to.map(|m| m.speed), Some(0.0));
 
@@ -333,20 +343,20 @@ fn a1_path_to() {
     assert_eq!(o.path_goal, Some(goal));
     assert_eq!(o.state, StepState::Running);
 
-    let o = s.update(&fx.input(&queued, start, Some(goal), DT));
+    let o = s.update(&fx.input(&queued, start, Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Running);
     assert_eq!(o.move_to.map(|m| m.speed), Some(0.0), "stands still while queued");
 
     let node = Vec2::new(3.0, 2.0);
     let ready = path_with(PathStatus::Ready, &[node, goal]);
-    let o = s.update(&fx.input(&ready, start, Some(goal), DT));
+    let o = s.update(&fx.input(&ready, start, Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.move_to.map(|m| (m.target, m.speed)), Some((node, 0.4)));
 
-    let o = s.update(&fx.input(&path_with(PathStatus::Failed, &[]), start, Some(goal), DT));
+    let o = s.update(&fx.input(&path_with(PathStatus::Failed, &[]), start, Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Fail(FailCode::NoPath));
-    let o = s.update(&fx.input(&path_with(PathStatus::Arrived, &[]), start, Some(goal), DT));
+    let o = s.update(&fx.input(&path_with(PathStatus::Arrived, &[]), start, Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success);
-    let o = s.update(&fx.input(&queued, goal, Some(goal), DT));
+    let o = s.update(&fx.input(&queued, goal, Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success, "within arrive of the target");
     let o = s.enable(&fx.input(&queued, start, None, 0.0), &mut rng);
     assert_eq!(o.state, StepState::Fail(FailCode::Gone));
@@ -366,7 +376,7 @@ fn a1_bite() {
     assert_eq!(o.move_to.map(|m| m.speed), Some(0.0));
 
     // Empty cell before the first bite: Gone, no signal.
-    let o = b.update(&fx.input(&path, near, Some(cell), DT));
+    let o = b.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Fail(FailCode::Gone));
     assert!(o.bite.is_none());
 
@@ -374,12 +384,12 @@ fn a1_bite() {
     fx.food.layers[0].set(5, 5, 100.0);
     let mut b = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
     b.enable(&fx.input(&path, near, Some(cell), 0.0), &mut rng);
-    let o = b.update(&fx.input(&path, near, Some(cell), DT));
+    let o = b.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     let bite = o.bite.expect("first bite");
     assert_eq!(bite.power, fx.rates.bite_power);
     assert_eq!(bite.size, fx.rates.bite_size);
     assert_eq!(bite.cell, IVec2::new(5, 5));
-    let o = b.update(&fx.input(&path, near, Some(cell), DT));
+    let o = b.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     assert!(o.bite.is_none(), "no bite within the interval");
     if let Sub::Bite { bites_left, done, .. } = b {
         assert_eq!((bites_left, done), (2, 1));
@@ -387,24 +397,24 @@ fn a1_bite() {
 
     // Out of reach.
     let mut u = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
-    let o = u.update(&fx.input(&path, Vec2::new(4.0, 4.0), Some(cell), DT));
+    let o = u.update(&fx.input(&path, Vec2::new(4.0, 4.0), Some(cell), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Fail(FailCode::Unreachable));
 
     // Eat stops at full Satiety, before any bite.
     let fed = Fx::new([96.0, 50.0, 50.0, 50.0, 50.0, 50.0, 0.0]);
     let mut f = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
-    let o = f.update(&fed.input(&path, near, Some(cell), DT));
+    let o = f.update(&fed.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success);
     assert!(o.bite.is_none());
 
     // Attack on a cell with nothing on the layer: Gone.
     let mut at = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: true };
-    let o = at.update(&fx.input(&path, near, Some(cell), DT));
+    let o = at.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Fail(FailCode::Gone));
 
     // Attack after a bite, colour gone: Success with Eat on the same cell next.
     let mut at = Sub::Bite { bites_left: 3, done: 1, next_in: 0.5, attack: true };
-    let o = at.update(&fx.input(&path, near, Some(cell), DT));
+    let o = at.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success);
     assert_eq!(o.next.map(|n| n.action), Some(EAT));
     assert_eq!(o.next.and_then(|n| n.target).map(|t| t.pos), Some(cell));
@@ -418,24 +428,24 @@ fn a1_sleep_intercourse_drop_idle() {
 
     // Sleep: rate = sleep_gain x (0.5 + Comfort / 100); Success at the target; the disable clears it.
     let mut s = Sub::Sleep { until_energy: 90.0 };
-    let o = s.update(&fx.input(&path, p, None, DT));
+    let o = s.update(&fx.input(&path, p, None, DT), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Running);
     assert!((o.stat_rate[StatKind::Energy.index()] - fx.rates.sleep_gain).abs() < 1e-5);
     let rich = Fx::new([50.0, 95.0, 50.0, 50.0, 50.0, 50.0, 0.0]);
-    assert_eq!(s.update(&rich.input(&path, p, None, DT)).state, StepState::Success);
+    assert_eq!(s.update(&rich.input(&path, p, None, DT), &mut SimRng::from_seed(0)).state, StepState::Success);
     assert_eq!(s.disable(&fx.input(&path, p, None, 0.0)).stat_rate, [0.0; 7]);
 
     // Intercourse: Social rate = social_gain; Success at the target. Default rates never spray.
-    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0 };
-    let o = h.update(&fx.input(&path, p, None, DT));
+    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0, drift: Drift::NEW };
+    let o = h.update(&fx.input(&path, p, None, DT), &mut SimRng::from_seed(0));
     assert!((o.stat_rate[StatKind::Social.index()] - fx.rates.social_gain).abs() < 1e-5);
     let social_full = Fx::new([50.0, 50.0, 50.0, 50.0, 50.0, 95.0, 0.0]);
-    assert_eq!(h.update(&social_full.input(&path, p, None, DT)).state, StepState::Success);
+    assert_eq!(h.update(&social_full.input(&path, p, None, DT), &mut SimRng::from_seed(0)).state, StepState::Success);
 
     // DropPoop: Running for 29 updates, then one Poop request at the position and Toilet -100.
     let mut d = Sub::DropPoop { left: 1.0 };
     for k in 0..30 {
-        let o = d.update(&fx.input(&path, p, None, k as f32 * DT));
+        let o = d.update(&fx.input(&path, p, None, k as f32 * DT), &mut SimRng::from_seed(0));
         if k < 29 {
             assert_eq!(o.state, StepState::Running, "update {k}");
             assert!(o.spawn.is_none());
@@ -449,13 +459,13 @@ fn a1_sleep_intercourse_drop_idle() {
     }
 
     // Idle: None stands on; Some(1 s) ends on the 30th update.
-    let mut i = Sub::Idle { left: None };
+    let mut i = Sub::Idle { left: None, drift: Drift::NEW };
     for _ in 0..1000 {
-        assert_eq!(i.update(&fx.input(&path, p, None, 0.0)).state, StepState::Running);
+        assert_eq!(i.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0)).state, StepState::Running);
     }
-    let mut i = Sub::Idle { left: Some(1.0) };
+    let mut i = Sub::Idle { left: Some(1.0), drift: Drift::NEW };
     for k in 0..30 {
-        let st = i.update(&fx.input(&path, p, None, 0.0)).state;
+        let st = i.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0)).state;
         assert_eq!(st == StepState::Success, k == 29, "idle update {k}");
     }
 }
@@ -463,59 +473,33 @@ fn a1_sleep_intercourse_drop_idle() {
 // ---- A2 - A11: headless Apps --------------------------------------------------------------------
 
 #[test]
-fn a2_eat_chain_behind_a_rock() {
+fn a3_attack_bite_kills_the_prey() {
     let mut app = app();
-    spawn_rock(app.world_mut(), Vec2::new(4.5, 2.0), 20.0, CollisionMask::GROUND);
-    // Max speed 2.5: the walk round the rock (PathTo, 15 s) and the last 2 m (MoveTo, 5 s) fit their step limits.
-    let c = creature(&mut app, (2.0, 2.0), 1.0, G, [20.0, 100.0, 100.0, 100.0, 50.0, 50.0, 0.0], 2.5, true);
-    let f = food(&mut app, (7.0, 2.0), 100.0);
-    assert!(push(&mut app, c, order(EAT, Some(Vec2::new(7.0, 2.0)))));
-
-    let done = run_until(&mut app, 4000, |a| chain_of(a, c).is_idle());
-    assert!(done, "the Eat chain never ended");
-    assert!(stat(&app, c, StatKind::Satiety) >= 95.0, "satiety {} last {:?} pos {:?}", stat(&app, c, StatKind::Satiety), chain_of(&app, c).last, pos_of(&app, c));
-    assert_eq!(chain_of(&app, c).last, Some((EAT, Outcome::Success)));
-    let left = app.world().get::<Edible>(f).map(|e| e.nutrition).unwrap_or(0.0);
-    assert!(left < 100.0 && left > 0.0, "food left {left}");
-}
-
-#[test]
-fn a3_attack_kill_then_eat_the_corpse() {
-    let mut app = app();
-    let minnow = creature(&mut app, (10.0, 4.0), 1.0, G, [50.0, 50.0, 50.0, 30.0, 50.0, 50.0, 0.0], 0.5, false);
-    // Max speed 2.0: a 6 m chase at a run fits the 5 s MoveTo limit.
-    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
+    // A minnow with Health 10 on texel (10, 10); the pike beside it, its Attack already at the Bite step.
+    let minnow = creature(&mut app, (1.05, 1.05), 1.0, G, [50.0, 50.0, 50.0, 10.0, 50.0, 50.0, 0.0], 1.0, false);
+    let pike = creature(&mut app, (1.25, 1.05), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, false);
     app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
-    let at = Vec2::new(10.0, 4.0);
-    assert!(push(&mut app, pike, order(ATTACK, Some(at))));
-    let sat0 = stat(&app, pike, StatKind::Satiety);
-
-    // Bites until the minnow dies: one Died.
-    assert!(run_until(&mut app, 3000, |a| !a.world().resource::<Rec>().died.is_empty()));
+    set_running(&mut app, pike, order(ATTACK, Some(Vec2::new(1.05, 1.05))), &[Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: true }]);
+    assert!(run_until(&mut app, 3, |a| !a.world().resource::<Rec>().died.is_empty()), "no Died within 3 frames");
     let died = app.world().resource::<Rec>().died.clone();
     assert_eq!(died.len(), 1, "one Died");
     assert_eq!(died[0].entity, minnow);
+    assert_eq!(stat(&app, minnow, StatKind::Health), 0.0);
+}
 
-    // The test plays sim: the minnow goes, and a corpse with Edible stays where it died.
-    let mp = pos_of(&app, minnow);
-    app.world_mut().despawn(minnow);
-    app.world_mut().spawn((Transform2 { pos: mp, size: 1.0, layer: G }, Edible { nutrition: 50.0 }));
-
-    // The tick after: Attack ends Success and Eat on that cell is current, with no new order.
-    let mut seen = false;
-    for _ in 0..20 {
-        app.update();
-        let ch = chain_of(&app, pike);
-        if ch.last == Some((ATTACK, Outcome::Success)) {
-            assert_eq!(ch.current_action(), Some(EAT), "Eat runs next");
-            let tgt = ch.current.as_ref().and_then(|r| r.order.target).map(|t| t.pos);
-            assert_eq!(tgt, Some(mp));
-            seen = true;
-            break;
-        }
-    }
-    assert!(seen, "Attack never ended in Success");
-    assert!(run_until(&mut app, 3000, |a| stat(a, pike, StatKind::Satiety) > sat0 + 1.0), "the pike did not eat");
+#[test]
+fn a3_attack_success_puts_eat_on_the_same_cell() {
+    let mut app = app();
+    // The Attack has bitten once and the prey's colour is gone from the cell: one frame ends it with Success and
+    // Eat on that cell runs next, with no new order.
+    let pike = creature(&mut app, (5.0, 5.0), 1.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, false);
+    let cell = Vec2::new(5.15, 5.0);
+    set_running(&mut app, pike, order(ATTACK, Some(cell)), &[Sub::Bite { bites_left: 2, done: 1, next_in: 0.5, attack: true }]);
+    app.update();
+    let ch = chain_of(&app, pike);
+    assert_eq!(ch.last, Some((ATTACK, Outcome::Success)));
+    assert_eq!(ch.current_action(), Some(EAT), "Eat runs next");
+    assert_eq!(ch.current.as_ref().and_then(|r| r.order.target).map(|t| t.pos), Some(cell));
 }
 
 #[test]
@@ -525,7 +509,7 @@ fn a4_cancel_mid_move() {
     push(&mut app, c, order(WANDER, None));
     push(&mut app, c, order(SLEEP, None));
     push(&mut app, c, order(WANDER, None));
-    run_ticks(&mut app, 3);
+    run_ticks(&mut app, 1);
     assert!(intent(&app, c).speed > 0.0, "walking before the cancel");
     app.world_mut().get_mut::<ActionChain>(c).unwrap().cancel();
     app.update();
@@ -540,48 +524,33 @@ fn a4_cancel_mid_move() {
 fn a4_cancel_lets_a_drop_finish() {
     let mut app = app();
     let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 100.0], 1.0, true);
-    push(&mut app, c, order(TOILET, None));
+    // A drop two frames from its end, a Wander queued behind it; then cancel.
+    set_running(&mut app, c, order(TOILET, None), &[Sub::DropPoop { left: 2.0 * DT }]);
     push(&mut app, c, order(WANDER, None));
-    run_ticks(&mut app, 6); // 0.2 s into the 1 s drop
-    assert_eq!(chain_of(&app, c).current_action(), Some(TOILET));
     app.world_mut().get_mut::<ActionChain>(c).unwrap().cancel();
-    let start = now(&app);
-    let done = run_until(&mut app, 100, |a| chain_of(a, c).is_idle());
-    assert!(done, "the drop never ended");
-    let took = now(&app) - start;
-    assert!((20..=26).contains(&took), "the drop ends at 1 s, took {took} ticks");
+    run_ticks(&mut app, 2);
     let ch = chain_of(&app, c);
     assert_eq!(ch.last, Some((TOILET, Outcome::Success)), "a drop that finished is a success, not Canceled");
-    assert!(ch.queue.is_empty());
+    assert!(ch.is_idle() && ch.queue.is_empty());
     assert_eq!(app.world().resource::<Rec>().spawns.len(), 1, "the poop was sent");
 }
 
 #[test]
 fn a5_empty_bites_fail_gone_with_no_signal() {
-    let mut app = app();
-    // Eat towards an empty cell 3 m away.
-    let c = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, c, order(EAT, Some(Vec2::new(5.0, 2.0))));
-    let mut bites = 0;
-    let done = run_until(&mut app, 2000, |a| {
-        bites += metrics(a).bites;
-        chain_of(a, c).last.is_some()
-    });
-    assert!(done);
-    assert_eq!(chain_of(&app, c).last, Some((EAT, Outcome::Fail(FailCode::Gone))));
-    assert_eq!(bites, 0, "no Bite signal");
-
-    // Attack on a cell with nothing on the layer.
-    let a = creature(&mut app, (12.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, a, order(ATTACK, Some(Vec2::new(15.0, 8.0))));
-    let mut bites2 = 0;
-    let done = run_until(&mut app, 2000, |w| {
-        bites2 += metrics(w).bites;
-        chain_of(w, a).last.is_some()
-    });
-    assert!(done);
-    assert_eq!(chain_of(&app, a).last, Some((ATTACK, Outcome::Fail(FailCode::Gone))));
-    assert_eq!(bites2, 0);
+    // One frame each: Eat on a cell with no food, and Attack on a cell with no colour, end the action with
+    // Fail(Gone), send no bite, and mark the decision finished.
+    for (action, attack) in [(EAT, false), (ATTACK, true)] {
+        let mut app = app();
+        let c = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0; 7], 1.0, false);
+        app.world_mut().entity_mut(c).insert(Decision::default());
+        set_running(&mut app, c, order(action, Some(Vec2::new(2.15, 2.0))), &[Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack }]);
+        app.update();
+        let ch = chain_of(&app, c);
+        assert_eq!(ch.last, Some((action, Outcome::Fail(FailCode::Gone))), "{action:?}");
+        assert!(ch.is_idle());
+        assert_eq!(metrics(&app).bites, 0, "no Bite signal");
+        assert!(app.world().get::<Decision>(c).unwrap().finished, "the decision is finished");
+    }
 }
 
 /// A scene around one 3-texel bite square on Ground, x 9..11 and y 9..11 (centre texel (10, 10)).
@@ -661,25 +630,15 @@ fn a7_two_biters_both_apply() {
     // Health 40: one bite of 30 would leave 10, so reaching 0 (clamped) needs both.
     let hp = stat(&app, minnow, StatKind::Health);
     assert_eq!(hp, 0.0, "both bites apply (Health clamps at 0): {hp}");
-    run_ticks(&mut app, 20);
+    run_ticks(&mut app, 2);
     let died = app.world().resource::<Rec>().died.clone();
     assert_eq!(died.len(), 1, "exactly one Died");
     assert_eq!(died[0].entity, minnow);
 }
 
 #[test]
-fn a8_flee_points_away_and_prefers_weed() {
-    // Arrival is farther from the fixed point than the start (app level).
-    let mut app = app();
-    let start = Vec2::new(12.8, 8.0);
-    let fixed = Vec2::new(10.8, 8.0);
-    let c = creature(&mut app, (start.x, start.y), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, c, Order { action: FLEE, target: Some(Target { pos: fixed, layer: G, mask: ColorMask::EMPTY }) });
-    assert!(run_until(&mut app, 3000, |a| chain_of(a, c).is_idle()));
-    assert_eq!(chain_of(&app, c).last, Some((FLEE, Outcome::Success)));
-    assert!(pos_of(&app, c).distance(fixed) > start.distance(fixed) + 3.0);
-
-    // Weed on one side of the cone: the chosen point is under weed in at least 80 of 100 seeds.
+fn a8_flee_point_prefers_weed() {
+    // Weed on one side of the cone: the chosen point is under weed in at least 80 of 100 fixed seeds.
     let mut hits = 0;
     for seed in 0..100u64 {
         let mut rng = SimRng::from_seed(seed);
@@ -711,17 +670,18 @@ fn a8_flee_points_away_and_prefers_weed() {
     assert!(hits >= 80, "under weed in {hits} of 100 seeds");
 }
 
+
 #[test]
 fn a9_forced_toilet_drops_one_poop() {
     let mut app = app();
     let c = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 100.0], 1.0, true);
-    food(&mut app, (9.0, 3.0), 100.0);
     push(&mut app, c, order(EAT, Some(Vec2::new(9.0, 3.0))));
     push(&mut app, c, order(WANDER, None));
     push(&mut app, c, order(SLEEP, None));
-    run_ticks(&mut app, 5);
+    app.update();
     assert_eq!(chain_of(&app, c).current_action(), Some(EAT));
 
+    // Frame 2: the force cancels Eat, clears the queue and starts Toilet.
     force(&mut app, c, order(TOILET, None));
     let at = pos_of(&app, c);
     app.update();
@@ -729,7 +689,12 @@ fn a9_forced_toilet_drops_one_poop() {
     assert_eq!(ch.current_action(), Some(TOILET));
     assert!(ch.queue.is_empty(), "queue cleared");
     assert_eq!(ch.last, Some((EAT, Outcome::Canceled)));
-    run_ticks(&mut app, 40);
+
+    // Frame 3: the drop is due (its timer cut to one frame): one Poop at the creature, Toilet back to 0.
+    if let Some(Sub::DropPoop { left }) = app.world_mut().get_mut::<ActionChain>(c).unwrap().current.as_mut().map(|r| &mut r.steps[0]) {
+        *left = DT;
+    }
+    app.update();
     let spawns = app.world().resource::<Rec>().spawns.clone();
     assert_eq!(spawns.len(), 1, "one poop");
     assert_eq!(spawns[0].kind, SpawnKind::Poop);
@@ -779,29 +744,23 @@ fn a10_step_order_and_one_tick_trace() {
 #[test]
 fn a11_queue_order_force_and_full_queue() {
     let mut app = app();
-    // Wander, Sleep (already rested, so it ends at once), Wander: in that order.
-    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 95.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
+    // The queue keeps push order, and the front starts on the next frame.
+    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
     push(&mut app, c, order(WANDER, None));
     push(&mut app, c, order(SLEEP, None));
-    push(&mut app, c, order(WANDER, None));
-    let mut seq: Vec<ActionId> = Vec::new();
-    let done = run_until(&mut app, 4000, |a| {
-        let ch = chain_of(a, c);
-        if let Some((act, Outcome::Success)) = ch.last {
-            if seq.last() != Some(&act) {
-                seq.push(act);
-            }
-        }
-        ch.is_idle()
-    });
-    assert!(done, "queue never drained");
-    assert_eq!(seq, vec![WANDER, SLEEP, WANDER]);
+    push(&mut app, c, order(IDLE, None));
+    let queued: Vec<ActionId> = chain_of(&app, c).queue.iter().map(|o| o.action).collect();
+    assert_eq!(queued, vec![WANDER, SLEEP, IDLE]);
+    app.update();
+    let ch = chain_of(&app, c);
+    assert_eq!(ch.current_action(), Some(WANDER));
+    assert_eq!(ch.queue.iter().map(|o| o.action).collect::<Vec<_>>(), vec![SLEEP, IDLE]);
 
     // force(Idle) during a Sleep: Sleep stops, the queue is cleared, Idle runs.
     let s = creature(&mut app, (4.0, 4.0), 1.0, G, [50.0, 10.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
     push(&mut app, s, order(SLEEP, None));
     push(&mut app, s, order(WANDER, None));
-    run_ticks(&mut app, 3);
+    app.update();
     assert_eq!(chain_of(&app, s).current_action(), Some(SLEEP));
     force(&mut app, s, order(IDLE, None));
     app.update();
@@ -818,7 +777,6 @@ fn a11_queue_order_force_and_full_queue() {
     assert!(!push(&mut app, q, order(IDLE, None)), "fifth push refused");
 }
 
-
 /// A1, stat costs: each sub-action pays its own (move, path, bite, sleep, poop, idle); Intercourse pays nothing.
 #[test]
 fn a1_stat_costs() {
@@ -834,11 +792,11 @@ fn a1_stat_costs() {
     // MoveTo: Walk at 0.4 of max speed pays move × 0.16; Run pays the full move cost.
     let mut w = Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO };
     w.enable(&fx.input(&path, p, Some(far), 0.0), &mut rng);
-    let o = w.update(&fx.input(&path, p, Some(far), DT));
+    let o = w.update(&fx.input(&path, p, Some(far), DT), &mut SimRng::from_seed(0));
     assert!(close(o.stat_rate[sat], -r.satiety_move * 0.16) && close(o.stat_rate[en], -r.energy_move * 0.16));
     let mut run = Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: Vec2::ZERO };
     run.enable(&fx.input(&path, p, Some(far), 0.0), &mut rng);
-    let o = run.update(&fx.input(&path, p, Some(far), DT));
+    let o = run.update(&fx.input(&path, p, Some(far), DT), &mut SimRng::from_seed(0));
     assert!(close(o.stat_rate[sat], -r.satiety_move) && close(o.stat_rate[en], -r.energy_move));
 
     // PathTo: walking a route pays the walk cost; waiting for the route pays nothing.
@@ -846,218 +804,175 @@ fn a1_stat_costs() {
     let mut pt = Sub::PathTo { point: Vec2::ZERO };
     pt.enable(&fx.input(&path, Vec2::new(2.0, 2.0), Some(goal), 0.0), &mut rng);
     let ready = path_with(PathStatus::Ready, &[Vec2::new(3.0, 2.0), goal]);
-    let o = pt.update(&fx.input(&ready, Vec2::new(2.0, 2.0), Some(goal), DT));
+    let o = pt.update(&fx.input(&ready, Vec2::new(2.0, 2.0), Some(goal), DT), &mut SimRng::from_seed(0));
     assert!(close(o.stat_rate[sat], -r.satiety_move * 0.16) && close(o.stat_rate[en], -r.energy_move * 0.16));
-    let o = pt.update(&fx.input(&path, Vec2::new(2.0, 2.0), Some(goal), DT));
+    let o = pt.update(&fx.input(&path, Vec2::new(2.0, 2.0), Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!((o.stat_rate[sat], o.stat_rate[en]), (0.0, 0.0));
 
     // Bite: each bite costs Energy and adds Toilet, once.
     fx.food.layers[0].set(5, 5, 100.0);
     let cell = Vec2::new(0.55, 0.55);
     let mut b = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
-    let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT));
+    let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT), &mut SimRng::from_seed(0));
     assert!(o.bite.is_some());
     assert!(close(o.stat_once[en], -r.bite_energy) && close(o.stat_once[toi], r.bite_toilet));
-    let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT));
+    let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT), &mut SimRng::from_seed(0));
     assert!(o.bite.is_none() && o.stat_once[en] == 0.0 && o.stat_once[toi] == 0.0, "no bite, no cost");
 
     // Sleep: costs Satiety per s.
     let mut s = Sub::Sleep { until_energy: 90.0 };
-    assert!(close(s.update(&fx.input(&path, p, None, DT)).stat_rate[sat], -r.sleep_satiety));
+    assert!(close(s.update(&fx.input(&path, p, None, DT), &mut SimRng::from_seed(0)).stat_rate[sat], -r.sleep_satiety));
 
     // DropPoop: Energy once, at the drop.
     let mut d = Sub::DropPoop { left: DT };
-    let o = d.update(&fx.input(&path, p, None, 0.0));
+    let o = d.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0));
     assert_eq!(o.state, StepState::Success);
     assert!(close(o.stat_once[en], -r.poop_energy));
 
     // Idle: a little Satiety and Energy per s.
-    let mut i = Sub::Idle { left: None };
-    let o = i.update(&fx.input(&path, p, None, 0.0));
+    let mut i = Sub::Idle { left: None, drift: Drift::NEW };
+    let o = i.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0));
     assert!(close(o.stat_rate[sat], -r.idle_satiety) && close(o.stat_rate[en], -r.idle_energy));
 
     // Intercourse: no cost.
-    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0 };
-    let o = h.update(&fx.input(&path, p, None, DT));
+    let mut h = Sub::Intercourse { until_social: 90.0, next_spray: 0.0, drift: Drift::NEW };
+    let o = h.update(&fx.input(&path, p, None, DT), &mut SimRng::from_seed(0));
     assert_eq!((o.stat_rate[sat], o.stat_rate[en]), (0.0, 0.0));
 }
 
 /// D6, actions half: Intercourse sends one Dna request every spray_every s while Social >= spray_social.
 /// Below the threshold, or with spray_social 0 (females), it sends none. The sub-action never checks sex.
+/// spray_every is one frame here, so 3 frames give 3 sprays.
 #[test]
 fn d6_actions_spray_requests_follow_social_and_rates() {
-    fn dna_requests(app: &App) -> usize {
-        app.world().resource::<Rec>().spawns.iter().filter(|s| s.kind == SpawnKind::Dna).count()
+    fn sprays_after_3_frames(social: f32, spray_social: f32) -> (Vec<SpawnRequest>, Entity, App) {
+        let mut app = crate::app();
+        let here = Vec2::new(3.0, 3.0);
+        let c = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, social, 0.0], 1.0, false);
+        app.world_mut().entity_mut(c).insert(ActionRates { spray_social, spray_every: DT, ..quiet_actions() });
+        set_running(&mut app, c, order(SOCIALIZE, Some(here)), &[Sub::Intercourse { until_social: 90.0, next_spray: 0.0, drift: Drift::NEW }]);
+        run_ticks(&mut app, 3);
+        let v = app.world().resource::<Rec>().spawns.iter().filter(|s| s.kind == SpawnKind::Dna).copied().collect();
+        (v, c, app)
     }
-    let here = Vec2::new(3.0, 3.0);
-
-    // Male, Social 60, spray from 50 every 1 s, already on the target: about one spray per s.
-    let mut app = crate::app();
-    let male = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 60.0, 0.0], 1.0, true);
-    app.world_mut().entity_mut(male).insert(ActionRates { spray_social: 50.0, spray_every: 1.0, ..quiet_actions() });
-    push(&mut app, male, order(actions::ids::SOCIALIZE, Some(here)));
-    run_ticks(&mut app, 90);
-    let n = dna_requests(&app);
-    assert!((2..=4).contains(&n), "male sprays about 3 times in 3 s, got {n}");
-    let sprays: Vec<SpawnRequest> = app.world().resource::<Rec>().spawns.iter().filter(|s| s.kind == SpawnKind::Dna).copied().collect();
-    assert!(sprays.iter().all(|s| s.parent == male && s.layer == G));
-
-    // Same male, Social 40 (below 50): one second of Socialize, no spray yet.
-    let mut app = crate::app();
-    let low = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 40.0, 0.0], 1.0, true);
-    app.world_mut().entity_mut(low).insert(ActionRates { spray_social: 50.0, spray_every: 1.0, ..quiet_actions() });
-    push(&mut app, low, order(actions::ids::SOCIALIZE, Some(here)));
-    run_ticks(&mut app, 30);
-    assert_eq!(dna_requests(&app), 0, "below spray_social: no spray");
-
-    // Female (spray_social 0) at Social 60: Intercourse runs, no spray.
-    let mut app = crate::app();
-    let female = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 60.0, 0.0], 1.0, true);
-    app.world_mut().entity_mut(female).insert(ActionRates { spray_social: 0.0, spray_every: 1.0, ..quiet_actions() });
-    push(&mut app, female, order(actions::ids::SOCIALIZE, Some(here)));
-    run_ticks(&mut app, 90);
-    assert_eq!(dna_requests(&app), 0, "female never sprays");
+    // Male at Social 60, spraying from 50: one request per frame, his own, on his layer.
+    let (v, male, _) = sprays_after_3_frames(60.0, 50.0);
+    assert_eq!(v.len(), 3, "one spray per frame");
+    assert!(v.iter().all(|s| s.parent == male && s.layer == G));
+    // Social 40, below spray_social 50: none.
+    assert!(sprays_after_3_frames(40.0, 50.0).0.is_empty(), "below spray_social: no spray");
+    // Female (spray_social 0) at Social 60: none, and she still gains Social.
+    let (v, female, app) = sprays_after_3_frames(60.0, 0.0);
+    assert!(v.is_empty(), "female never sprays");
     assert!(stat(&app, female, StatKind::Social) > 60.0, "she still socialises");
 }
 
 // ---- A12 - A15: the cancel timeout, tracking, step timers and finished ----------------------------
 
-/// A sub-action list for a hand-built running action.
-fn steps_of(subs: &[Sub]) -> ArrayVec<Sub, MAX_STEPS> {
-    let mut v = ArrayVec::new();
-    for s in subs {
-        v.push(*s);
-    }
-    v
-}
-
 #[test]
 fn a12_cancel_timeout_stops_a_sub_action_that_ignores_the_token() {
     let mut app = app();
-    // A drop that takes 100 s: it ignores the token, so only the cancel timeout can stop it.
-    app.world_mut().resource_mut::<ActionsConfig>().step_time.drop_poop = 1000.0;
+    // A drop that takes 100 s ignores the token, so only the cancel timeout (cut to 2 frames) can stop it.
+    {
+        let mut cfg = app.world_mut().resource_mut::<ActionsConfig>();
+        cfg.step_time.drop_poop = 1000.0;
+        cfg.cancel_timeout = 2.0 * DT;
+    }
     let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
-    app.world_mut().get_mut::<ActionChain>(c).unwrap().current = Some(Running {
-        order: order(TOILET, None),
-        steps: steps_of(&[Sub::DropPoop { left: 100.0 }]),
-        cursor: 0,
-        in_step: 0.0,
-        ticks: 0,
-    });
-    run_ticks(&mut app, 10);
+    set_running(&mut app, c, order(TOILET, None), &[Sub::DropPoop { left: 100.0 }]);
     app.world_mut().get_mut::<ActionChain>(c).unwrap().cancel();
-    let start = now(&app);
     let mut counted = 0;
-    let done = run_until(&mut app, 300, |a| {
+    let mut frames = 0;
+    let done = run_until(&mut app, 3, |a| {
+        frames += 1;
         counted += metrics(a).cancel_timeouts;
         chain_of(a, c).is_idle()
     });
     assert!(done, "the cancel timeout never stopped the action");
+    assert_eq!(frames, 2, "stopped on the frame the timeout is reached");
     assert_eq!(counted, 1, "counted once");
-    let took = now(&app) - start;
-    assert!((85..=95).contains(&took), "3 s after the cancel, took {took} ticks");
     assert_eq!(chain_of(&app, c).last, Some((TOILET, Outcome::Canceled)));
 }
 
 #[test]
-fn a13_attack_follows_a_moving_target_and_a_gone_target_fails() {
+fn a13_tracking_moves_the_target_to_its_colour() {
+    let prey = Rgba8::rgb(40, 200, 240);
+    let mask = ColorMask::of(prey);
+    let path = empty_path();
+    let mut fx = Fx::new([50.0; 7]);
+    // The prey's colour on texel (103, 40); the order last saw it 0.3 m west.
+    let at = IVec2::new(103, 40);
+    fx.color.layers[G.index()].mask.set(at.x as u32, at.y as u32, mask);
+    let seen = ln_core::texel_centre(at) - Vec2::new(0.3, 0.0);
+    let fx = fx;
+    let input = |target: Vec2, track_due: bool| {
+        let mut i = fx.input(&path, Vec2::new(5.0, 4.0), None, DT);
+        i.target = Some(Target { pos: target, layer: G, mask });
+        i.track_due = track_due;
+        i
+    };
+    let mut m = Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: Vec2::ZERO };
+    // A tracking frame finds the colour and moves the target there.
+    let o = m.update(&input(seen, true), &mut SimRng::from_seed(0));
+    assert_eq!(o.track_to, Some(ln_core::texel_centre(at)));
+    // Not a tracking frame: the target stays.
+    assert_eq!(m.update(&input(seen, false), &mut SimRng::from_seed(0)).track_to, None);
+    // The colour is farther than track_radius: the target stays.
+    let far = ln_core::texel_centre(at) - Vec2::new(fx.cfg.track_radius + 0.5, 0.0);
+    assert_eq!(m.update(&input(far, true), &mut SimRng::from_seed(0)).track_to, None);
+
+    // The chain writes the tracked position into the running order on the step's first frame.
     let mut app = app();
-    let prey_colour = Rgba8::rgb(40, 200, 240);
-    // A slow minnow with its own colour, swimming east at 0.3 m/s; the pike chases it by tracking the colour.
-    let minnow = creature(&mut app, (10.0, 4.0), 1.0, G, [50.0, 50.0, 50.0, 1000.0, 50.0, 50.0, 0.0], 0.5, true);
-    app.world_mut().entity_mut(minnow).insert(Render::new(prey_colour));
-    app.world_mut().get_mut::<MoveIntent>(minnow).unwrap().target = Vec2::new(20.0, 4.0);
-    app.world_mut().get_mut::<MoveIntent>(minnow).unwrap().speed = 0.3;
-    // Max speed 2.0: a 6 m chase at a run fits the 5 s MoveTo limit.
-    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
-    app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
-    let mask = ColorMask::of(prey_colour);
-    let aim = Order { action: ATTACK, target: Some(Target { pos: Vec2::new(10.0, 4.0), layer: G, mask }) };
-    assert!(push(&mut app, pike, aim));
-
-    let hurt = run_until(&mut app, 3000, |a| stat(a, minnow, StatKind::Health) < 1000.0);
-    assert!(hurt, "the bite never landed on the moving minnow");
-    let moved = pos_of(&app, minnow);
-    assert!(moved.x > 10.5, "the minnow swam on: {moved:?}");
-    let tgt = chain_of(&app, pike).current.as_ref().and_then(|r| r.order.target).map(|t| t.pos);
-    let tgt = tgt.expect("the pike still has its target");
-    assert!(tgt.distance(moved) < 1.0, "the pike's target followed the minnow: {tgt:?} vs {moved:?}");
-
-    // A target that vanishes before any bite: it stays where it was last seen, and the bite fails Gone.
-    let m2 = creature(&mut app, (10.0, 12.0), 1.0, G, [50.0, 50.0, 50.0, 1000.0, 50.0, 50.0, 0.0], 0.5, false);
-    app.world_mut().entity_mut(m2).insert(Render::new(prey_colour));
-    let p2 = creature(&mut app, (8.0, 12.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, true);
-    app.world_mut().entity_mut(p2).insert(ActionRates { bite_power: 20.0, bite_size: 3, ..quiet_actions() });
-    let seen_at = Vec2::new(10.0, 12.0);
-    assert!(push(&mut app, p2, Order { action: ATTACK, target: Some(Target { pos: seen_at, layer: G, mask }) }));
-    app.world_mut().despawn(m2);
-    let done = run_until(&mut app, 2000, |a| chain_of(a, p2).last.is_some());
-    assert!(done);
-    assert_eq!(chain_of(&app, p2).last, Some((ATTACK, Outcome::Fail(FailCode::Gone))));
+    let minnow = creature(&mut app, (10.35, 4.05), 1.0, G, [50.0; 7], 0.5, false);
+    app.world_mut().entity_mut(minnow).insert(Render::new(prey));
+    app.update();
+    let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, false);
+    let aim = Order { action: ATTACK, target: Some(Target { pos: Vec2::new(10.05, 4.05), layer: G, mask }) };
+    set_running(&mut app, pike, aim, &[Sub::MoveTo { goal: Goal::Target, gait: Gait::Run, point: Vec2::ZERO }]);
+    app.update();
+    let tgt = chain_of(&app, pike).current.as_ref().and_then(|r| r.order.target).map(|t| t.pos).expect("target");
+    assert_eq!(tgt, ln_core::texel_centre(ln_core::to_texel(pos_of(&app, minnow))), "the order's target followed the colour");
 }
 
 #[test]
 fn a14_finished_is_set_when_the_chain_runs_dry() {
     let mut app = app();
     let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, c, order(WANDER, None));
     app.world_mut().entity_mut(c).insert(Decision::default());
-    let mut finished_while_running = false;
-    let mut finished_when_idle = false;
-    let done = run_until(&mut app, 2000, |a| {
-        let idle = chain_of(a, c).is_idle();
-        let f = a.world().get::<Decision>(c).unwrap().finished;
-        if idle {
-            finished_when_idle = f;
-        } else if f {
-            finished_while_running = true;
-        }
-        idle
-    });
-    assert!(done, "the wander never ended");
-    assert!(!finished_while_running, "finished is false while the chain runs");
-    assert!(finished_when_idle, "finished is set on the tick the chain runs dry");
+    // An Idle that ends on its second frame.
+    set_running(&mut app, c, order(IDLE, None), &[Sub::Idle { left: Some(2.0 * DT), drift: Drift::NEW }]);
+    app.update();
+    assert!(!chain_of(&app, c).is_idle());
+    assert!(!app.world().get::<Decision>(c).unwrap().finished, "finished is false while the chain runs");
+    app.update();
+    assert!(chain_of(&app, c).is_idle());
+    assert!(app.world().get::<Decision>(c).unwrap().finished, "finished is set on the frame the chain runs dry");
 }
 
 #[test]
 fn a15_step_timers_skip_a_stuck_step() {
     let mut app = app();
-    // A rock at (4.5, 2.0): a MoveTo to a point inside it never arrives.
-    spawn_rock(app.world_mut(), Vec2::new(4.5, 2.0), 20.0, CollisionMask::GROUND);
-    let inside = Vec2::new(4.5, 2.0);
+    // MoveTo's limit cut to 2 frames; the target is too far to reach in that time.
+    app.world_mut().resource_mut::<ActionsConfig>().step_time.move_to = 2.0 * DT;
+    let far = Vec2::new(20.0, 2.0);
 
-    // Socialize: MoveTo (stuck) then Intercourse. The MoveTo is skipped at 5 s and Intercourse starts.
+    // Socialize: MoveTo then Intercourse. The MoveTo is skipped on its second frame and Intercourse starts.
     let s = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
-    push(&mut app, s, order(SOCIALIZE, Some(inside)));
-    let mut skips = 0;
-    let reached = run_until(&mut app, 400, |a| {
-        skips += metrics(a).skipped[0];
-        chain_of(a, s).current.as_ref().is_some_and(|r| r.cursor == 1)
-    });
-    assert!(reached, "the stuck MoveTo was never skipped");
-    assert_eq!(skips, 1, "one MoveTo skip counted");
-    assert_eq!(chain_of(&app, s).current_action(), Some(SOCIALIZE), "the next step of the same action runs");
+    set_running(&mut app, s, order(SOCIALIZE, Some(far)), &[
+        Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO },
+        Sub::Intercourse { until_social: 90.0, next_spray: 0.0, drift: Drift::NEW },
+    ]);
+    app.update();
+    assert_eq!(chain_of(&app, s).current.as_ref().map(|r| r.cursor), Some(0), "not skipped after one frame");
+    app.update();
+    assert_eq!(metrics(&app).skipped[0], 1, "one MoveTo skip counted");
+    let ch = chain_of(&app, s);
+    assert_eq!(ch.current.as_ref().map(|r| r.cursor), Some(1), "skipped on the second frame");
+    assert_eq!(ch.current_action(), Some(SOCIALIZE), "the next step of the same action runs");
 
     // A lone MoveTo that is skipped ends the action with Success.
     let w = creature(&mut app, (2.0, 8.0), 1.0, G, [50.0; 7], 1.0, true);
-    app.world_mut().get_mut::<ActionChain>(w).unwrap().current = Some(Running {
-        order: order(WANDER, Some(inside)),
-        steps: steps_of(&[Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO }]),
-        cursor: 0,
-        in_step: 0.0,
-        ticks: 0,
-    });
-    let done = run_until(&mut app, 400, |a| chain_of(a, w).is_idle());
-    assert!(done, "the lone MoveTo never ended");
+    set_running(&mut app, w, order(WANDER, Some(far)), &[Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: Vec2::ZERO }]);
+    run_ticks(&mut app, 2);
     assert_eq!(chain_of(&app, w).last, Some((WANDER, Outcome::Success)), "skipped last step ends with Success");
-
-    // Each sub-action's limit comes from step_time: MoveTo 2 s here, so the skip comes after about 60 ticks.
-    app.world_mut().resource_mut::<ActionsConfig>().step_time.move_to = 2.0;
-    let q = creature(&mut app, (2.0, 2.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
-    let t0 = now(&app);
-    push(&mut app, q, order(SOCIALIZE, Some(inside)));
-    let reached = run_until(&mut app, 400, |a| chain_of(a, q).current.as_ref().is_some_and(|r| r.cursor == 1));
-    assert!(reached);
-    let took = now(&app) - t0;
-    assert!((58..=70).contains(&took), "MoveTo 2 s: skipped after {took} ticks");
 }

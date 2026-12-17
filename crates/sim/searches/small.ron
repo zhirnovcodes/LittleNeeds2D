@@ -1,0 +1,18 @@
+// A small search for the chain example and quick checks: the world search on test_pond, 300 s runs, 4 candidates x 2 seeds.
+(
+  base: "../scenarios/test_pond.ron",
+  base_set: ["run.seconds=300"],
+  seed: 1,
+  runs: 4,
+  repeat: 2,
+  good_score: 60.0,
+  random_knobs: 2,
+  nudge_knobs: 2,
+  nudge_steps: 1,
+  space: [
+    (key: "world.rocks.spread",       min: 0.0,  max: 0.10, step: 0.02),
+    (key: "world.algae.spread",       min: 0.05, max: 0.30, step: 0.05),
+    (key: "creatures.minnow.count",   min: 40,   max: 200,  step: 40),
+    (key: "update_times.vision_scan", values: ["5", "10", "15", "30"]),
+  ],
+)

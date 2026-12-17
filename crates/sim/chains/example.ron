@@ -1,0 +1,10 @@
+// A chain (spec 12.1): two short cases and one small search. Paths are relative to this file.
+// cargo run -p sim --release --example chain -- crates/sim/chains/example.ron
+(
+  name: "example",
+  cases: [
+    (name: "pond_json", input: "example_pond.json"),                                              // an input.json
+    (name: "crowded",   input: "../scenarios/test_pond.ron", set: ["run.seconds=300", "creatures.minnow.count=120"]),
+    (name: "search",    search: "../searches/small.ron"),                                          // a whole search
+  ],
+)

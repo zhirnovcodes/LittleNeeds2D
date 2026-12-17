@@ -1,0 +1,19 @@
+// A small pond for the tests (about 100 creatures). Tests change run.seconds and other keys in code.
+(
+    god_seed: Some(11),
+    run: (seconds: 60, speed: 4.0, stop_on_extinction: true, curve_nodes: 64, sample_every_ticks: 30),
+    world: (
+        w: 256,
+        h: 160,
+        rocks: (spread: 0.04, size: (6.0, 20.0)),
+        algae: (spread: 0.15, size: (2.0, 6.0)),
+        weed: (spread: 0.10, size: (4.0, 12.0)),
+    ),
+    creatures: [
+        (name: "minnow", mother: "../assets/species/minnow_mother.ron", father: "../assets/species/minnow_father.ron", count: 60),
+        (name: "pike", mother: "../assets/species/pike_mother.ron", father: "../assets/species/pike_father.ron", count: 3),
+        (name: "carp", mother: "../assets/species/carp_mother.ron", father: "../assets/species/carp_father.ron", count: 10),
+        (name: "snail", mother: "../assets/species/snail_mother.ron", father: "../assets/species/snail_father.ron", count: 20),
+        (name: "crayfish", mother: "../assets/species/crayfish_mother.ron", father: "../assets/species/crayfish_father.ron", count: 5),
+    ],
+)

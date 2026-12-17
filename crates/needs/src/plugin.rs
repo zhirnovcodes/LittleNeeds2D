@@ -6,6 +6,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Changed, Commands, Has, Query, Res, ResMut, With, Without};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use serde::{Deserialize, Serialize};
 use bevy_platform::time::Instant;
 use ln_core::{in_slice, ActionId, Decision, SimTick, TickSet, Transform2, VisionResult};
 use stats::{Dead, StatKind, Stats};
@@ -16,9 +17,11 @@ use crate::score::choose;
 use crate::NeedsSet;
 
 /// Cadence and thresholds. Defaults: re-score every 15 ticks (0.5 sim s), like vision.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct NeedsConfig {
-    /// Ticks between two re-scores of one creature.
+    /// Ticks between two re-scores of one creature. Cadence: set by the sim from update_times.
+    #[serde(skip)]
     pub every: u32,
     /// Best score below this -> Wander.
     pub idle_threshold: f32,

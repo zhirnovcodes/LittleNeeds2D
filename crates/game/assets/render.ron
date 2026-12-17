@@ -1,0 +1,11 @@
+// crates/game/assets/render.ron: how the pond is drawn. Game-only; sim's input.json never holds these values.
+(
+  view:    (texel_px: 4.0, zoom_steps: [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0], drag_px: 4.0),
+  colours: (water: (18, 52, 60), lower_dim: 0.6, weed_alpha: 0.75, select_ring: (255, 230, 80),
+            layer_cover: (10, 22, 70), layer_min_alpha: 0.2, layer_step: 0.25),   // Layer slider: -1 lower view, +1 upper view
+  overlay: (alpha: 0.55, hz: 5.0,
+            density: ((10, 20, 60), (80, 160, 255)),       // ramp: from → to
+            comfort: ((220, 60, 50), (60, 200, 90)),       // −1 → +1
+            nutrition: ((40, 30, 0), (255, 220, 40))),
+  ui:      (text_hz: 4.0, log_lines: 8, perf_every_s: 5.0),
+)

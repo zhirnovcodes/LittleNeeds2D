@@ -5,6 +5,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Added, Commands, Query, Res, ResMut, Without};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use serde::{Deserialize, Serialize};
 use bevy_platform::time::Instant;
 use ln_core::{in_slice, SimTick, Transform2, TickSet, VisionResult};
 use maps::{footprint, ColorMap, MapsSet, WorldSize};
@@ -14,9 +15,11 @@ use crate::scan::{scan, View};
 use crate::VisionSet;
 
 /// Scan cadence. Default 15 ticks (0.5 sim s): one fifteenth of the creatures scan each tick.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct VisionConfig {
-    /// Ticks between two scans of one creature.
+    /// Ticks between two scans of one creature. Cadence: set by the sim from update_times.
+    #[serde(skip)]
     pub every: u32,
 }
 

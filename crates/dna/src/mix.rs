@@ -173,6 +173,16 @@ pub fn mix(mother: &Dna, father: &Dna, rng: &mut SimRng, reg: &mut SpeciesRegist
     (child, sex, created)
 }
 
+/// A founder's DNA and sex: the rules of `mix` (lerp per chain, the mother's anomaly settings, the sex roll), but
+/// with no new-species roll and no registry. The child keeps the mother's species id; sim sets it from the file.
+pub fn mix_founder(mother: &Dna, father: &Dna, rng: &mut SimRng) -> (Dna, Sex) {
+    let gene = genetics_of(mother);
+    let mu = Mutation { chance: gene.anomaly_chance, scale: gene.anomaly_scale };
+    let child = Dna::new(mother.species, blend(mother, father, mu, rng));
+    let sex = if rng.next_f32() < gene.male_ratio { Sex::Male } else { Sex::Female };
+    (child, sex)
+}
+
 /// The chains of a child of two DNAs: shared chains lerped (one random t per chain), a chain only one parent has
 /// inherited or (optional only) left out 50/50, anomalies applied. No species logic.
 pub fn blend(mother: &Dna, father: &Dna, mu: Mutation, rng: &mut SimRng) -> Vec<DnaChain> {

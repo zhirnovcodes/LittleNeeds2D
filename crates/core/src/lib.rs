@@ -15,7 +15,7 @@ pub use color::{
     bucket_of, bucket_parts, column_hues, hue_of, value_of, ColorMask, ColorRange, ColorRangeError,
     HueSpan, Rgba8, GREY_COLUMN, HUE_STEPS, MIN_COLOUR_VALUE,
 };
-pub use components::{Render, Transform2};
+pub use components::{draw_order, Render, Transform2};
 pub use curve::{Curve, CurveError, MAX_CURVE_POINTS};
 pub use ids::{ActionId, Decision, VisionHit, VisionResult, MAX_VISION_TARGETS};
 pub use layer::{Layer, LayerGroup};

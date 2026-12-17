@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>game crate</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style></head><body>
+<p><span class="tag">rev 2 · 2026-12-12 · decisions settled; build starts after sim rev 4 is finished</span></p>
+<h1>game: the pond in a window</h1>
+<p class="lead">game is the only crate with full Bevy. It loads one <code>input.json</code>, exactly as the headless sim rev 4 writes it (sim doc 12.3, species inlined), runs the same <code>SimPlugin</code> the headless runner uses, and draws it: rocks and grass painted into four layer textures, creatures, corpses and poop as plain coloured rect sprites that glide between ticks, the lower layers darker. No images: every entity is a solid rect in its own colour. The player can pan, zoom, change speed, pause, step, click a creature to read its stats and chain, switch debug overlays and load another input file. It is browser only: built and served with trunk (<code>trunk serve --release</code> on localhost). There is no desktop build, not even for development (decided 2026-12-12).</p>
+
+<h2>1. Scope</h2>
+<p><b>In:</b> the app (window, camera, rendering, UI); loading input.json (embedded default, Load… button); the speed UI; selection panel; debug overlays (density, comfort, nutrition, paths, vision); a perf JSON line; the WASM build. <b>Prerequisite, built by the headless sim session (rev 4), not here:</b> sim 12.3 <code>input.rs</code> and <code>--export</code>. game starts only after that build is finished, and uses its API and file format as they are, with no changes and no own copy.</p>
+<p><b>Out:</b> any action on creatures or editing the world (GDD: v0 has no player input beyond camera and time); the run report in the UI (later: a Report button); LOD; the Web Worker split; audio; the grass growth addendum (the renderer already handles any change of statics, so it just works when grass lands).</p>
+<p><b>Depends:</b> sim, ln_core, maps, stats, actions, pathfinding, dna, need_based_ai (read-only, for the panel); <code>bevy 0.20</code> with <code>default-features = false</code> and the 2D + UI feature set (<code>"2d"</code>, <code>"ui"</code>, <code>"default_font"</code>, <code>"webgl2"</code>, <code>"bevy_gizmos"</code>; the implementer checks the exact names in Bevy 0.20's Cargo.toml); <code>rfd</code> (browser file dialog); <code>serde_json</code>; on wasm32 only: <code>web-sys</code> (Storage, Location, Performance), <code>wasm-bindgen</code>.</p>
+<p><b>Bevy first:</b> DefaultPlugins (window, input, render, sprite, ui, text, gizmos) with Bevy's <code>TimePlugin</code> disabled, because SimPlugin adds it. Real time drives <code>Time&lt;Virtual&gt;</code> (TimeUpdateStrategy::Automatic, not the runner's ManualDuration), and FixedUpdate at 30 Hz runs 0–8 ticks a frame from core's clocks. Textures are <code>Image</code> assets with <code>ImageSampler::nearest()</code>. Moving entities are plain <code>Sprite</code>s with a colour and <code>custom_size</code> (no image), interpolated with <code>Time&lt;Fixed&gt;::overstep_fraction()</code>. Lines are <code>Gizmos</code>. FPS is <code>FrameTimeDiagnosticsPlugin</code>. Panels are bevy_ui nodes, buttons use <code>Interaction</code>. Nothing custom where these fit.</p>
+
+<h2>2. File layout</h2>
+<pre>crates/game/
+  Cargo.toml, Trunk.toml, index.html     trunk serve / trunk build --release
+  assets/pond.input.json                 default input, made by sim --export from scenarios/pond.ron (committed)
+  src/main.rs        fn main: pick the input (§5), build the app, run
+  src/app.rs         GamePlugin: adds SimPlugin + every game plugin below; build_game_app(input) → App
+  src/input.rs       InputSource, read_startup_input, request_reload (§5)
+  src/render_cfg.rs  RenderSettings, parse_render (§5a)
+  assets/render.ron  render settings, embedded default
+  src/view.rs        world ↔ screen, Camera2d, pan, zoom, clamp
+  src/statics.rs     LayerTextures: 4 Images painted from MapStatic entities
+  src/sprites.rs     attach_sprites, PrevPos, store_prev, interpolate_sprites, tint
+  src/overlay.rs     Overlay enum, overlay texture, gizmo paths and vision square
+  src/ui/top_bar.rs  Load…, Restart, speed buttons, Pause, Step, readouts
+  src/ui/panel.rs    Selected, click_select, the creature panel
+  src/ui/log.rs      last 8 events (births, deaths, new species)
+  src/perf.rs        PerfLine: one JSON line per 5 s; WASM load time
+  tests/game.rs      G2, G3, G4 (unit)</pre>
+
+<h2>3. Input: sim's input.json, as built</h2>
+<p>The format and its functions belong to sim (doc 12.3, built by the headless sim session). game only calls them: parse the text into sim's input type, build the world and the founders from it (species from memory, never from disk), and show sim's error text when it fails. The names below are placeholders; the implementer uses whatever sim rev 4 actually exports and reads <code>crates/sim/src/input.rs</code> first. If something the game needs is missing there (for example, founders from inlined species or parsing from a string for the browser), the implementer stops and reports it instead of adding it.</p>
+<pre>let input = sim::input::&lt;parse from text&gt;(&amp;text)?;      // embedded default or browser bytes
+build the app: SimPlugin { scenario: input's scenario } + world + founders from input   // sim's own helpers</pre>
+<p>The default <code>assets/pond.input.json</code> is made with sim's own <code>--export</code> from <code>scenarios/pond.ron</code> and committed unchanged.</p>
+
+<h2>4. Public types and systems</h2>
+<pre>pub struct GamePlugin { pub input: InputFile, pub source: InputSource }
+pub enum InputSource { Embedded, File(String), Browser(String) }    // shown in the top bar
+
+#[derive(Resource)] pub struct GameSettings {   // live values; start from RenderSettings (§5a), changed by the UI
+    pub texel_px: f32,
+    pub lower_dim: f32,
+    pub weed_alpha: f32,
+    pub overlay: Overlay,
+}
+pub enum Overlay { None, Density(CollisionLayer), Comfort(CollisionLayer), Nutrition(CollisionLayer), Paths }
+
+#[derive(Resource)] pub struct LayerTextures { pub images: [Handle&lt;Image&gt;; 4], pub version: u64 }
+#[derive(Component)] pub struct PrevPos(pub Vec2);            // position at the start of the current tick
+#[derive(Component)] pub struct GameSprite;                   // tag on sim entities that got a sprite
+#[derive(Resource, Default)] pub struct Selected(pub Option&lt;Entity&gt;);
+
+pub fn world_to_screen(pos_m: Vec2, ws: WorldSize) -&gt; Vec2       // metres → Bevy world px (1 texel = 1 unit; y up)
+pub fn screen_to_world(p: Vec2, ws: WorldSize) -&gt; Vec2
+pub fn clamp_camera(centre: Vec2, view: Vec2, ws: WorldSize) -&gt; Vec2   // G3
+pub fn zoom_step(texel_px: f32, dir: i32) -&gt; f32                 // next step in the list, clamped
+pub fn tint(c: Rgba8, layer: Layer, lower_dim: f32) -&gt; [u8; 4]   // rgb × lower_dim on Ground/LowerGrass, else unchanged
+pub fn paint_statics(layers: &amp;mut [Vec&lt;[u8; 4]&gt;; 4], items: impl Iterator&lt;Item = (&amp;Transform2, &amp;Render)&gt;, ws: WorldSize, lower_dim: f32)
+pub fn lerp_pos(prev: Vec2, cur: Vec2, alpha: f32) -&gt; Vec2</pre>
+<p>Bevy units: 1 world unit = 1 texel, so the camera's orthographic <code>scale = 1 / texel_px</code> is the whole zoom. A metre is 10 units. Texel (x, y) with y going down in the maps is drawn at (x + 0.5, h − y − 0.5).</p>
+
+<h2>5. Loading input</h2>
+<ul>
+<li><b>Startup</b>: <code>sessionStorage["ln.input"]</code> if set, else the embedded <code>assets/pond.input.json</code> (<code>include_str!</code>).</li>
+<li><b>Load…</b>: <code>rfd::AsyncFileDialog</code> (filter .json) on an async task; the bytes go through sim's parser. An error shows in the log panel and nothing changes.</li>
+<li><b>Restart</b>: reload with the same input. A “new seed” toggle clears god_seed first, so a fresh pond is drawn.</li>
+<li><b>How a reload happens</b>: the sim's config is fixed when its plugins are built, so a new input means a new app. Write the text to sessionStorage and call <code>location.reload()</code>. This is a few lines, never leaves stale sim state, and costs one page load (about a second). Approved 2026-12-12.</li>
+<li><b>No saving</b>: the game never saves the pond, a report or a run folder. A reload starts from the input file again. The only thing carried over a reload is which input file to use.</li>
+</ul>
+
+<h2>5a. Render settings: a separate file</h2>
+<p>Everything about how the pond is drawn lives in one game-only file, <code>assets/render.ron</code>, never in sim's input.json (which stays exactly sim's format). RON, because it is hand-written and allows comments. <code>#[serde(default, deny_unknown_fields)]</code>, so a missing key takes its default and a wrong key fails with its path (serde_path_to_error, as sim does).</p>
+<pre>// crates/game/assets/render.ron
+(
+  view:    (texel_px: 4.0, zoom_steps: [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0], drag_px: 4.0),
+  colours: (water: (18, 52, 60), lower_dim: 0.6, weed_alpha: 0.75, select_ring: (255, 230, 80)),
+  overlay: (alpha: 0.55, hz: 5.0,
+            density: ((10, 20, 60), (80, 160, 255)),       // ramp: from → to
+            comfort: ((220, 60, 50), (60, 200, 90)),       // −1 → +1
+            nutrition: ((40, 30, 0), (255, 220, 40))),
+  ui:      (text_hz: 4.0, log_lines: 8, perf_every_s: 5.0),
+)</pre>
+<pre>#[derive(Resource, Clone, Serialize, Deserialize)] #[serde(default, deny_unknown_fields)]
+pub struct RenderSettings { pub view: ViewCfg, pub colours: ColourCfg, pub overlay: OverlayCfg, pub ui: UiCfg }
+pub fn parse_render(text: &amp;str) -&gt; Result&lt;RenderSettings, String&gt;   // checks: texel_px in zoom_steps, steps ascending, 0–1 ranges</pre>
+<ul>
+<li><b>Where it comes from</b>: the embedded <code>assets/render.ron</code>; Load… also accepts a <code>.ron</code> render file.</li>
+<li><b>Applied live</b>: render settings belong to the game, not the sim, so loading one needs no reload: GameSettings is reset from it, and the textures repaint. In the browser it also goes to <code>sessionStorage["ln.render"]</code>, so it survives a Restart.</li>
+<li>The sliders change only the live GameSettings; nothing is written back to the file.</li>
+</ul>
+<p>The game ignores <code>run.seconds</code>, <code>stop_on_extinction</code> and the watchdog (it runs until closed) and starts at x1 whatever <code>run.speed</code> says.</p>
+
+<h2>6. How it works</h2>
+<h3>Static layers: 4 textures</h3>
+<p>One RGBA8 <code>Image</code> of w × h per layer, nearest sampler, each shown by one <code>Sprite</code> at z = layer index (Ground 0, LowerGrass 1, Crowd 2, HigherGrass 3). Transparent where empty. <code>repaint_statics</code> (Update, run_if <code>StaticBase.version</code> changed or lower_dim changed) clears the four buffers and paints every <code>MapStatic</code> entity's <code>footprint()</code> in its tinted colour; a later grass TexelCover only adds a <code>cover_hit</code> check here. A background quad under Ground gives the water colour. At 256 × 160 a repaint is ~160 k pixel writes, only when statics change.</p>
+<h3>Creatures, corpses, poop: plain rect sprites</h3>
+<p>Each one is a single <code>Sprite</code> with no image: <code>color</code> = its Render colour (tinted), <code>custom_size</code> = a square of <code>footprint_side(size)</code> texels. No fish or poop pictures. The game is one Bevy app with the sim inside it, so the sprite goes straight onto the sim entity: <code>attach_sprites</code> (Update) finds <code>Added&lt;Transform2&gt;</code> without <code>MapStatic</code> and inserts <code>Sprite</code>, <code>Transform</code>, <code>PrevPos</code> and <code>GameSprite</code>. A despawn removes the sprite with it; nothing to sync.</p>
+<p><b>Lerp</b>: <code>store_prev</code> runs in <code>FixedFirst</code> before count_tick: <code>PrevPos = Transform2.pos</code>. <code>interpolate_sprites</code> (PostUpdate, before transform propagation) sets the translation from <code>lerp_pos(prev, cur, overstep_fraction)</code>, z = layer + 0.5, and the colour from <code>tint</code> when Render or the layer changed. Paused or stepped, alpha is 0 or 1 and nothing jumps. The drawn position is not snapped to texels, so motion is smooth at x0.5.</p>
+<p><b>Lower layer darker</b>: everything on Ground and LowerGrass (rocks, algae, snails, crayfish, corpses), textures and sprites alike, has its rgb multiplied by <code>lower_dim</code>; Crowd and HigherGrass keep full colour. One slider in the top bar, 0.3–1. <b>Weed</b>: the HigherGrass texture is drawn at <code>weed_alpha = 0.75</code>, so a fish under weed shows faintly; a slider changes it (sprite colour alpha, no repaint).</p>
+<h3>Camera</h3>
+<p>Camera2d. Pan: drag with the left button on empty water, or the middle/right button anywhere, or WASD / arrows. Zoom: wheel or +/− through the <code>zoom_step</code> list, around the cursor. <code>clamp_camera</code> keeps the view centre inside the world; when the view is larger than the world on an axis, it centres on that axis. Home key: fit the world.</p>
+<h3>Selection and panel</h3>
+<p>A left click (press and release without dragging) picks the nearest <code>Stats</code> entity within 1 m of the cursor, by a plain scan (2,000 entities, once per click). The right panel shows: species and sex, age / lifespan, generation, the 7 stats as bars, Bio, the current action and its steps with the cursor, the queue, the last outcome, and the path status. The selected creature gets a gizmo ring, its path as a gizmo line, and its vision square. If it dies the panel says so and clears.</p>
+<h3>Overlays</h3>
+<p>Picker: None, Density, Comfort, Nutrition (each for Ground or Crowd), Paths. A map overlay is one more w × h Image at z = 4, alpha 0.55, repainted at most 5 times per real second while visible (density: 0 → block_density on a blue ramp; comfort: −1 red → +1 green; nutrition: 0 → max yellow). Paths draws every creature's <code>Path</code> nodes as gizmo lines. Off = no cost.</p>
+<h3>Top bar and log</h3>
+<p>Load…, Restart (+ new seed), the input name, speed buttons x0.5 / x1 / x2 / x3 / x4 (write <code>SimSpeed</code> and <code>SimSettings.speed</code>, since sim's apply_speed reads the latter), Pause, Step (<code>SimControl</code>), the dim slider. Readouts: sim time, tick, FPS, achieved speed (red with “cap” when <code>SimStats.cap_hit</code>), entity count, population per species. Text updates at 4 Hz. The log panel keeps the last 8 lines from <code>stats::Died</code>, <code>dna::Born</code> and <code>SpeciesBorn</code> messages, plus load errors.</p>
+<h3>Threading</h3>
+<p>The browser build is single-threaded (Bevy has no WASM multithreading). The game only reads sim components and writes its own resources and Images, so there is one writer per component.</p>
+
+<h2>7. Plugin and order</h2>
+<table><tr><th>Schedule</th><th>System</th><th>When</th></tr>
+<tr><td>FixedFirst</td><td>store_prev (before count_tick)</td><td>every tick</td></tr>
+<tr><td>PostUpdate</td><td>interpolate_sprites (before TransformSystems::Propagate)</td><td>every frame</td></tr>
+<tr><td>Startup</td><td>spawn camera, layer sprites, background, UI; insert GameSettings, LayerTextures, Selected; set speed x1</td><td>once</td></tr>
+<tr><td>PreUpdate</td><td>ui buttons → SimSpeed / SimControl / settings (before core's apply_controls)</td><td>every frame</td></tr>
+<tr><td>Update</td><td>camera_input → clamp; click_select; attach_sprites; repaint_statics (run_if changed); overlay_repaint (5 Hz, run_if visible); gizmos; load dialog poll; log; readouts (4 Hz)</td><td>every frame</td></tr>
+<tr><td>Last</td><td>perf_line (after measure_speed)</td><td>every 5 s</td></tr></table>
+
+<h2>8. Web build</h2>
+<p><code>cd crates/game; trunk serve --release</code>. index.html is a full-window canvas. Trunk.toml has no pre-build test hook (the testbed has it already) and a post-build hook that logs the .wasm size. <code>perf.rs</code> logs, on the first frame, the time since navigation start (<code>performance.now()</code>) as the load time. Release profile for WASM: <code>opt-level = "s"</code>, <code>lto = "thin"</code> in a <code>[profile.wasm-release]</code>; a wasm-opt pass if trunk finds it.</p>
+<p>There is no testbed tab: the game page is its own host. The perf line is the metrics panel's equivalent:</p>
+<pre>{"t_wall":5.0,"fps":60.1,"frame_ms_p99":18.2,"entities":2140,"creatures":202,"speed":1.0,"achieved":1.0,"cap_hit":false,"ticks":150}
+{"load_ms":840,"wasm_bytes":14200000}       // browser, once</pre>
+
+<h2>9. Perf</h2>
+<p>No examples and no desktop runs. Performance is read from the perf line in the browser console (§8).</p>
+
+<h2>10. Tests</h2>
+<p>Guarantees only (inputs, formulas, UI contracts), never creature behaviour.</p>
+<table><tr><th>Id</th><th>Test</th><th>How</th></tr>
+<tr><td>G1</td><td>Frame rate</td><td>Logged, not asserted: the perf line in the browser console, laptop browser, with a 2,000-creature input. Passes when FPS ≥ 60 (p99 frame ≤ 20 ms). The result goes in the README.</td></tr>
+<tr><td>G2</td><td>Speed UI</td><td>Headless app (SimPlugin on test_pond input + the game's control systems, no render, ManualDuration 1/60 s). Pressing each speed button through the same handler gives 0.5, 1, 2, 3, 4 ticks per frame on average over 60 frames; Pause gives 0; Step gives exactly 1. With ManualDuration 1/10 s at x4 the tick count per frame is 8 and <code>cap_hit</code> is true, and the readout text contains “cap”.</td></tr>
+<tr><td>G3</td><td>Camera</td><td><code>clamp_camera</code> over a grid of centres, view sizes and every zoom step: the centre stays inside the world, and a view larger than the world is centred. <code>zoom_step</code> never leaves the list. <code>screen_to_world(world_to_screen(p)) == p</code>.</td></tr>
+<tr><td>G4</td><td>Smooth x0.5</td><td>Manual check. Supported by a unit test: <code>lerp_pos</code> at alpha 0, 0.5, 1 gives prev, midpoint, cur.</td></tr>
+<tr><td>G5</td><td>Build</td><td>Logged per build: wasm_bytes (trunk hook) and load_ms (first frame).</td></tr>
+</table>
+<p>G6 dropped (2026-12-12). input.json is tested by the sim session (I15), not here.</p>
+
+<h2>11. Decisions</h2>
+<p><b>Settled 2026-12-12:</b> reload the app for Load and Restart, no saving; weed 75 % opaque; creatures, corpses and poop as plain coloured rect sprites with lerp (no images); G6 dropped; input.json is exactly the headless sim session's, built there; render settings in their own file, render.ron; game is built only after sim rev 4 is finished.</p>
+<ul>
+<li><b>lower_dim = 0.6</b> on Ground and LowerGrass. Starting value, in render.ron.</li>
+<li><b>Click selects, drag pans</b> with the left button (a move of more than drag_px is a drag). Recommended.</li>
+</ul>
+
+<h2>12. Definition of done</h2>
+<ul>
+<li>Built on sim rev 4 as delivered: no changes to sim's input format or code; <code>cargo test -p sim --release</code> still passes.</li>
+<li>render.ron loads from the embedded default and Load…; a wrong key names its path; a loaded file applies live.</li>
+<li><code>trunk serve --release</code> in crates/game shows the pond in the browser; Load… opens a picked input.json; Restart works.</li>
+<li>Pan, zoom, speed buttons, Pause, Step, the cap readout, click-to-select panel, the overlays and the log all work; lower layers are darker.</li>
+<li><code>cargo test -p game</code> passes G2, G3, G4 (unit); G1 and G5 numbers are in the README.</li>
+</ul>
+</body></html>

@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button><button data-tab="grass">Grass</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -433,6 +433,38 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
   </div>
 </div>
+<!-- Grass tab -->
+<div id="page-grass" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Map (256 x 160 texels at x4): rocks and grass only, no creatures</h3>
+      <div class="range">
+        View <select id="gr_view">
+          <option value="0">LowerGrass colour (mask)</option>
+          <option value="1">HigherGrass colour (mask)</option>
+          <option value="2">seen Lower</option>
+          <option value="3">seen Higher</option>
+          <option value="4">plants in their colour under their mask</option>
+        </select>
+      </div>
+      <canvas id="grmap" width="1024" height="640"></canvas>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="gr_metrics"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Settings: Apply rebuilds the grass world (speed and pause are kept)</h3>
+      <div class="range">
+        <button id="gr_apply">Apply and reset</button>
+        <button id="gr_defaults">Defaults</button>
+        <span id="gr_err" class="mono"></span>
+      </div>
+      <div id="gr_form" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 10px"></div>
+    </div>
+  </div>
+</div>
+
 <script>
 let W = null;               // window.wasmBindings, set after TrunkApplicationStarted
 let tab = 'core';
@@ -659,6 +691,52 @@ function drawMetrics(m) {
     `entities ${JSON.stringify(m.entities)}   oversize colour ${m.oversize_color}   comfort ${m.oversize_comfort}   statics ${m.statics}`;
 }
 
+// ---- grass ----
+const grCtx = document.getElementById('grmap').getContext('2d');
+grCtx.imageSmoothingEnabled = false;
+const grOff = document.createElement('canvas');
+grOff.width = MAP_W; grOff.height = MAP_H;
+const grOffCtx = grOff.getContext('2d');
+let grDefaults = null;
+const GR_TOP = ['seed', 'rock_spread', 'algae_spread', 'weed_spread', 'age_every', 'seed_every', 'wave_every'];
+// One number box per value: tuples and colours (r, g, b) get one box per component.
+function buildGrassForm(d) {
+  const box = (path, val, label) =>
+    `<label class="mono">${label} <input type="number" step="any" data-path="${path}" value="${val}" style="width:90px"></label>`;
+  const boxes = GR_TOP.map((k) => box(k, d[k], k));
+  for (const kind of ['algae', 'weed']) {
+    for (const [k, v] of Object.entries(d[kind])) {
+      if (Array.isArray(v)) v.forEach((x, i) => boxes.push(box(`${kind}.${k}.${i}`, x, `${kind}.${k}[${i}]`)));
+      else if (typeof v === 'object') ['r', 'g', 'b'].forEach((c) => boxes.push(box(`${kind}.${k}.${c}`, v[c], `${kind}.${k}.${c}`)));
+      else boxes.push(box(`${kind}.${k}`, v, `${kind}.${k}`));
+    }
+  }
+  $('gr_form').innerHTML = boxes.join('');
+}
+function readGrassForm() {
+  const cfg = JSON.parse(JSON.stringify(grDefaults));
+  document.querySelectorAll('#gr_form input').forEach((i) => {
+    const parts = i.dataset.path.split('.');
+    let o = cfg;
+    for (const k of parts.slice(0, -1)) o = o[k];
+    o[parts[parts.length - 1]] = +i.value;
+  });
+  return cfg;
+}
+$('gr_apply').addEventListener('click', () => { $('gr_err').textContent = W.grass_reset(JSON.stringify(readGrassForm())); });
+$('gr_defaults').addEventListener('click', () => { buildGrassForm(grDefaults); $('gr_err').textContent = W.grass_reset(JSON.stringify(grDefaults)); });
+function drawGrass(s) {
+  const bytes = W.grass_view(+$('gr_view').value);
+  grOffCtx.putImageData(new ImageData(new Uint8ClampedArray(bytes), MAP_W, MAP_H), 0, 0);
+  grCtx.drawImage(grOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  const g = s.grass;
+  $('gr_metrics').textContent =
+    `count     algae ${g.count.algae}   weed ${g.count.weed}\n` +
+    `cover     algae ${(g.cover.algae * 100).toFixed(1)} %   weed ${(g.cover.weed * 100).toFixed(1)} %\n` +
+    `seeded ${g.seeded}   blocked ${g.seed_blocked}   old-age deaths ${g.died_old}   eaten ${g.eaten}\n` +
+    `waves ${g.waves}   bake ${g.bake_ms === null ? '-' : g.bake_ms.toFixed(3) + ' ms'} (rolling 30)`;
+}
+
 // ---- status, log, loop ----
 let lastPanelMs = 0;
 function frameLoop(ts) {
@@ -670,6 +748,10 @@ function frameLoop(ts) {
       `achieved ${s.achieved.toFixed(2)}  ${s.cap_hit ? 'CAP HIT  ' : ''}${s.speed}  entities ${s.entities}`;
     if (tab === 'maps') {
       drawMap();
+    }
+    if (tab === 'grass') {
+      if (!grDefaults) { grDefaults = JSON.parse(W.grass_defaults()); buildGrassForm(grDefaults); }
+      drawGrass(s);
     }
     if (tab === 'physics') {
       drawPhysics();

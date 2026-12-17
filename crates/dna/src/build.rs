@@ -218,7 +218,7 @@ pub fn build_poop(dna: &Dna, pos: Vec2) -> impl bevy_ecs::bundle::Bundle {
     let p = PoopGene::from_mat(&dna.mat(ChainKind::Poop, 0));
     (
         Transform2 { pos, size: p.size, layer: Layer::Ground },
-        Render::new(p.color),
+        Render::new(p.color).with_order(ln_core::draw_order::POOP),
         Edible { nutrition: p.nutrition },
         ComfortSource::new(p.comfort),
     )

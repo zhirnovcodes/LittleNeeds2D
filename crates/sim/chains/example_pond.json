@@ -1,0 +1,3852 @@
+{
+  "format": "littleneeds.input",
+  "scenario": {
+    "creatures": [
+      {
+        "count": 120,
+        "father": "minnow_father.ron",
+        "mother": "minnow_mother.ron",
+        "name": "minnow",
+        "sex_ratio": null
+      },
+      {
+        "count": 4,
+        "father": "pike_father.ron",
+        "mother": "pike_mother.ron",
+        "name": "pike",
+        "sex_ratio": null
+      },
+      {
+        "count": 30,
+        "father": "carp_father.ron",
+        "mother": "carp_mother.ron",
+        "name": "carp",
+        "sex_ratio": null
+      },
+      {
+        "count": 40,
+        "father": "snail_father.ron",
+        "mother": "snail_mother.ron",
+        "name": "snail",
+        "sex_ratio": null
+      },
+      {
+        "count": 8,
+        "father": "crayfish_father.ron",
+        "mother": "crayfish_mother.ron",
+        "name": "crayfish",
+        "sex_ratio": null
+      }
+    ],
+    "god_seed": 7,
+    "machine": {
+      "computer": "LAPTOP-9J8J455M",
+      "platform": "windows-x86_64-native"
+    },
+    "params": {
+      "actions": {
+        "arrive": 0.20000000298023224,
+        "cancel_timeout": 3.0,
+        "cover_bonus": 2.0,
+        "flee_dist": 6.0,
+        "full_satiety": 95.0,
+        "reach": 0.30000001192092896,
+        "step_time": {
+          "bite": 10.0,
+          "drop_poop": 3.0,
+          "intercourse": 10.0,
+          "move_to": 5.0,
+          "path_to": 15.0,
+          "sleep": 30.0
+        },
+        "track_radius": 1.0,
+        "wander_radius": 4.0
+      },
+      "dna": {
+        "age_speed": 1.0
+      },
+      "need_ai": {
+        "action_timeout": 10.0,
+        "cancel_margin": 0.20000000298023224
+      },
+      "needs": {
+        "idle_threshold": 0.05000000074505806,
+        "safety_drop": 15.0,
+        "stickiness": 0.15000000596046448
+      },
+      "objects": {
+        "algae": {
+          "colour_old": {
+            "a": 255,
+            "b": 40,
+            "g": 130,
+            "r": 120
+          },
+          "colour_young": {
+            "a": 255,
+            "b": 60,
+            "g": 190,
+            "r": 60
+          },
+          "comfort": 0.0,
+          "cover": 0.699999988079071,
+          "height": [
+            0.0,
+            0.4000000059604645
+          ],
+          "height_per_s": 0.004999999888241291,
+          "high_at": 1.0,
+          "max_age_s": 600.0,
+          "nutrition_per_texel": 2.0,
+          "regen_per_s": 0.05000000074505806,
+          "seed_age_s": 60.0,
+          "seed_cap": 0.20000000298023224,
+          "seed_chance": 0.20000000298023224,
+          "size": [
+            1.0,
+            6.0
+          ],
+          "size_per_s": 0.019999999552965164
+        },
+        "corpse": {
+          "life_s": 30.0,
+          "nutrition_per_texel": 4.0
+        },
+        "poop": {
+          "life_s": 20.0
+        },
+        "rock": {
+          "colour": {
+            "a": 255,
+            "b": 96,
+            "g": 90,
+            "r": 90
+          },
+          "density": 50.0
+        },
+        "weed": {
+          "colour_old": {
+            "a": 255,
+            "b": 30,
+            "g": 80,
+            "r": 70
+          },
+          "colour_young": {
+            "a": 255,
+            "b": 50,
+            "g": 140,
+            "r": 40
+          },
+          "comfort": 0.6000000238418579,
+          "cover": 0.6000000238418579,
+          "height": [
+            0.0,
+            2.0
+          ],
+          "height_per_s": 0.009999999776482582,
+          "high_at": 0.5,
+          "max_age_s": 900.0,
+          "nutrition_per_texel": 0.0,
+          "regen_per_s": 0.0,
+          "seed_age_s": 120.0,
+          "seed_cap": 0.15000000596046448,
+          "seed_chance": 0.10000000149011612,
+          "size": [
+            1.0,
+            12.0
+          ],
+          "size_per_s": 0.029999999329447746
+        }
+      },
+      "pathfinding": {
+        "block_density": 20.0,
+        "budget": 50,
+        "fast_path_cost": 2.0,
+        "replan_dist": 1.0
+      },
+      "physics": {
+        "arrive": 0.5,
+        "bank_density": 100.0,
+        "edge_share": 0.5,
+        "jitter": 0.15000000596046448,
+        "max_push": 3.0,
+        "move_gain": 8.0,
+        "push": 0.10000000149011612,
+        "settle": 0.019999999552965164,
+        "stabilise": 0.25
+      },
+      "stats": {
+        "comfort_ring": 1
+      },
+      "vision": {}
+    },
+    "run": {
+      "curve_nodes": 64,
+      "sample_every_ticks": 30,
+      "seconds": 600.0,
+      "speed": 4.0,
+      "stop_on_extinction": true,
+      "watchdog": null
+    },
+    "score_weights": {
+      "behaviour": 0.15,
+      "performance": 0.2,
+      "reproduction": 0.15,
+      "stability": 0.2,
+      "survival": 0.3
+    },
+    "update_times": {
+      "actions_track": 5,
+      "dna_age": 15,
+      "dna_expire": 30,
+      "dna_take": 5,
+      "grass_age": 150,
+      "grass_seed": 300,
+      "grass_wave": 8,
+      "maps_comfort": 15,
+      "needs_score": 15,
+      "path_check": 10,
+      "path_nav_refresh": 15,
+      "stats_comfort": 15,
+      "stats_communication": 30,
+      "stats_health": 15,
+      "stats_nutrition": 30,
+      "stats_safety": 15,
+      "stats_social": 15,
+      "stats_toilet": 15,
+      "vision_scan": 15
+    },
+    "world": {
+      "algae": {
+        "size": [
+          2.0,
+          6.0
+        ],
+        "spread": 0.15000000596046448
+      },
+      "h": 160,
+      "rocks": {
+        "size": [
+          6.0,
+          20.0
+        ],
+        "spread": 0.03999999910593033
+      },
+      "w": 256,
+      "weed": {
+        "size": [
+          4.0,
+          12.0
+        ],
+        "spread": 0.10000000149011612
+      }
+    }
+  },
+  "species": {
+    "carp": {
+      "father": {
+        "action_rates": {
+          "bite_energy": 0.30000001192092896,
+          "bite_interval": 0.5,
+          "bite_power": 20.0,
+          "bite_size": 1,
+          "bite_toilet": 2.0,
+          "energy_move": 0.15000000596046448,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.20000000298023224,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 600,
+                "min": 420
+              },
+              "val_max": 255,
+              "val_min": 50
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 240,
+                "min": 180
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 20.0,
+          "lifespan": 300.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.8999999761581421,
+          "metabolism": 1.2999999523162842,
+          "recovery": 1.0,
+          "size": 13.199999809265137
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 2.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100,
+              "value": 30.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 160,
+            "g": 220,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "carp",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 40.0,
+          "size": 6.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 70,
+            "g": 140,
+            "r": 200
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 70.0,
+          "social": 50.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 20,
+          "sees": "Lower"
+        }
+      },
+      "mother": {
+        "action_rates": {
+          "bite_energy": 0.30000001192092896,
+          "bite_interval": 0.5,
+          "bite_power": 20.0,
+          "bite_size": 1,
+          "bite_toilet": 2.0,
+          "energy_move": 0.15000000596046448,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.20000000298023224,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 600,
+                "min": 420
+              },
+              "val_max": 255,
+              "val_min": 50
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 240,
+                "min": 180
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 20.0,
+          "lifespan": 300.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.8999999761581421,
+          "metabolism": 1.2999999523162842,
+          "recovery": 1.0,
+          "size": 14.0
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 2.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100,
+              "value": 30.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 160,
+            "g": 220,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "carp",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 40.0,
+          "size": 6.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 60,
+            "g": 150,
+            "r": 210
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 70.0,
+          "social": 50.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 20,
+          "sees": "Lower"
+        }
+      }
+    },
+    "crayfish": {
+      "father": {
+        "action_rates": {
+          "bite_energy": 0.20000000298023224,
+          "bite_interval": 0.5,
+          "bite_power": 15.0,
+          "bite_size": 1,
+          "bite_toilet": 1.0,
+          "energy_move": 0.10000000149011612,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.10000000149011612,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 4.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  30.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1535,
+                "min": 0
+              },
+              "val_max": 130,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 3,
+            "gene": {
+              "atten": 10.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 380,
+                "min": 300
+              },
+              "val_max": 255,
+              "val_min": 150
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  20.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 50,
+                "min": 10
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 25.0,
+          "lifespan": 400.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.30000001192092896,
+          "metabolism": 1.0,
+          "recovery": 1.0,
+          "size": 1.899999976158142
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.5,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "crayfish",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 30.0,
+          "size": 3.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 38,
+            "g": 55,
+            "r": 190
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 70.0,
+          "satiety": 70.0,
+          "social": 40.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 14,
+          "sees": "Lower"
+        }
+      },
+      "mother": {
+        "action_rates": {
+          "bite_energy": 0.20000000298023224,
+          "bite_interval": 0.5,
+          "bite_power": 15.0,
+          "bite_size": 1,
+          "bite_toilet": 1.0,
+          "energy_move": 0.10000000149011612,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.10000000149011612,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 4.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  30.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1535,
+                "min": 0
+              },
+              "val_max": 130,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 3,
+            "gene": {
+              "atten": 10.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 380,
+                "min": 300
+              },
+              "val_max": 255,
+              "val_min": 150
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  20.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 50,
+                "min": 10
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 25.0,
+          "lifespan": 400.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.30000001192092896,
+          "metabolism": 1.0,
+          "recovery": 1.0,
+          "size": 2.0
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.5,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "crayfish",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 30.0,
+          "size": 3.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 40,
+            "g": 60,
+            "r": 200
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 70.0,
+          "satiety": 70.0,
+          "social": 40.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 14,
+          "sees": "Lower"
+        }
+      }
+    },
+    "minnow": {
+      "father": {
+        "action_rates": {
+          "bite_energy": 0.30000001192092896,
+          "bite_interval": 0.5,
+          "bite_power": 20.0,
+          "bite_size": 1,
+          "bite_toilet": 2.0,
+          "energy_move": 0.15000000596046448,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.20000000298023224,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 600,
+                "min": 420
+              },
+              "val_max": 255,
+              "val_min": 50
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1060,
+                "min": 990
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 4,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Safety",
+                  60.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 20.0,
+          "lifespan": 300.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 1.2000000476837158,
+          "metabolism": 1.0,
+          "recovery": 1.0,
+          "size": 5.599999904632568
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100,
+              "value": 70.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "minnow",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 40.0,
+          "size": 4.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 205,
+            "g": 165,
+            "r": 112
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 70.0,
+          "social": 50.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 15,
+          "sees": "Lower"
+        }
+      },
+      "mother": {
+        "action_rates": {
+          "bite_energy": 0.30000001192092896,
+          "bite_interval": 0.5,
+          "bite_power": 20.0,
+          "bite_size": 1,
+          "bite_toilet": 2.0,
+          "energy_move": 0.15000000596046448,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.20000000298023224,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 600,
+                "min": 420
+              },
+              "val_max": 255,
+              "val_min": 50
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1060,
+                "min": 990
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 4,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Safety",
+                  60.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 20.0,
+          "lifespan": 300.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 1.2000000476837158,
+          "metabolism": 1.0,
+          "recovery": 1.0,
+          "size": 6.0
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 100,
+              "value": 70.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "minnow",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 40.0,
+          "size": 4.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 210,
+            "g": 170,
+            "r": 120
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 70.0,
+          "social": 50.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 15,
+          "sees": "Lower"
+        }
+      }
+    },
+    "pike": {
+      "father": {
+        "action_rates": {
+          "bite_energy": 0.5,
+          "bite_interval": 0.5,
+          "bite_power": 40.0,
+          "bite_size": 3,
+          "bite_toilet": 2.0,
+          "energy_move": 0.20000000298023224,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.30000001192092896,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 3,
+            "gene": {
+              "atten": 10.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1060,
+                "min": 990
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  30.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 30.0,
+          "lifespan": 400.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 2.0,
+          "metabolism": 1.5,
+          "recovery": 1.0,
+          "size": 20.5
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 3.0,
+          "friction": 2.0,
+          "inertia": 3.0
+        },
+        "dangers": [],
+        "female": {
+          "cooldown": 40.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 150,
+            "g": 170,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 5,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 200,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "pike",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 80.0,
+          "size": 8.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 60,
+            "g": 118,
+            "r": 225
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 80.0,
+          "satiety": 70.0,
+          "social": 30.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 0.0,
+          "lonely_health_loss": 0.0,
+          "safety_recover": 2.0,
+          "social_decay": 0.0,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 40,
+          "sees": "Both"
+        }
+      },
+      "mother": {
+        "action_rates": {
+          "bite_energy": 0.5,
+          "bite_interval": 0.5,
+          "bite_power": 40.0,
+          "bite_size": 3,
+          "bite_toilet": 2.0,
+          "energy_move": 0.20000000298023224,
+          "idle_energy": 0.009999999776482582,
+          "idle_satiety": 0.029999999329447746,
+          "poop_energy": 1.0,
+          "satiety_move": 0.30000001192092896,
+          "sleep_gain": 12.0,
+          "sleep_satiety": 0.029999999329447746,
+          "social_gain": 6.0,
+          "walk_frac": 0.4000000059604645
+        },
+        "advertisers": [
+          {
+            "action": 3,
+            "gene": {
+              "atten": 10.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  40.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1060,
+                "min": 990
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  30.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 200,
+                "min": 60
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 30.0,
+          "lifespan": 400.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 2.0,
+          "metabolism": 1.5,
+          "recovery": 1.0,
+          "size": 22.0
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 3.0,
+          "friction": 2.0,
+          "inertia": 3.0
+        },
+        "dangers": [],
+        "female": {
+          "cooldown": 40.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 150,
+            "g": 170,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 5,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 200,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "pike",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 80.0,
+          "size": 8.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 50,
+            "g": 110,
+            "r": 230
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 80.0,
+          "satiety": 70.0,
+          "social": 30.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 0.0,
+          "lonely_health_loss": 0.0,
+          "safety_recover": 2.0,
+          "social_decay": 0.0,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 40,
+          "sees": "Both"
+        }
+      }
+    },
+    "snail": {
+      "father": {
+        "action_rates": {
+          "bite_energy": 0.10000000149011612,
+          "bite_interval": 1.0,
+          "bite_power": 8.0,
+          "bite_size": 1,
+          "bite_toilet": 1.0,
+          "energy_move": 0.019999999552965164,
+          "idle_energy": 0.004999999888241291,
+          "idle_satiety": 0.019999999552965164,
+          "poop_energy": 0.5,
+          "satiety_move": 0.05000000074505806,
+          "sleep_gain": 10.0,
+          "sleep_satiety": 0.019999999552965164,
+          "social_gain": 2.0,
+          "walk_frac": 0.20000000298023224
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  30.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1535,
+                "min": 0
+              },
+              "val_max": 130,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  20.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 380,
+                "min": 300
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 40.0,
+          "lifespan": 600.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.05000000074505806,
+          "metabolism": 0.30000001192092896,
+          "recovery": 1.0,
+          "size": 0.8999999761581421
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 80,
+                "min": 0
+              },
+              "val_max": 255,
+              "val_min": 120,
+              "value": 30.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "snail",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 20.0,
+          "size": 2.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 105,
+            "g": 175,
+            "r": 145
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 60.0,
+          "social": 40.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 8,
+          "sees": "Lower"
+        }
+      },
+      "mother": {
+        "action_rates": {
+          "bite_energy": 0.10000000149011612,
+          "bite_interval": 1.0,
+          "bite_power": 8.0,
+          "bite_size": 1,
+          "bite_toilet": 1.0,
+          "energy_move": 0.019999999552965164,
+          "idle_energy": 0.004999999888241291,
+          "idle_satiety": 0.019999999552965164,
+          "poop_energy": 0.5,
+          "satiety_move": 0.05000000074505806,
+          "sleep_gain": 10.0,
+          "sleep_satiety": 0.019999999552965164,
+          "social_gain": 2.0,
+          "walk_frac": 0.20000000298023224
+        },
+        "advertisers": [
+          {
+            "action": 2,
+            "gene": {
+              "atten": 6.0,
+              "deltas": [
+                [
+                  "Satiety",
+                  30.0
+                ]
+              ],
+              "force_at": 0.8999999761581421,
+              "full_count": 12,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 1535,
+                "min": 0
+              },
+              "val_max": 130,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 6,
+            "gene": {
+              "atten": 8.0,
+              "deltas": [
+                [
+                  "Social",
+                  20.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 6,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 380,
+                "min": 300
+              },
+              "val_max": 255,
+              "val_min": 120
+            }
+          },
+          {
+            "action": 8,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Energy",
+                  40.0
+                ]
+              ],
+              "force_at": null,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          },
+          {
+            "action": 7,
+            "gene": {
+              "atten": 1.0,
+              "deltas": [
+                [
+                  "Toilet",
+                  -100.0
+                ]
+              ],
+              "force_at": 0.949999988079071,
+              "full_count": 1,
+              "grey": false,
+              "group": null,
+              "hue": null,
+              "val_max": 0,
+              "val_min": 0
+            }
+          }
+        ],
+        "age_curves": [
+          [
+            [
+              0.0,
+              0.30000001192092896
+            ],
+            [
+              30.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.800000011920929
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.5
+            ]
+          ]
+        ],
+        "aging": {
+          "gestation": 40.0,
+          "lifespan": 600.0
+        },
+        "bio": {
+          "layer": "Ground",
+          "max_speed": 0.05000000074505806,
+          "metabolism": 0.30000001192092896,
+          "recovery": 1.0,
+          "size": 1.0
+        },
+        "body": {
+          "cover": "Ground",
+          "density": 1.0,
+          "friction": 2.0,
+          "inertia": 1.0
+        },
+        "dangers": [
+          {
+            "gene": {
+              "atten": 6.0,
+              "grey": false,
+              "group": "Lower",
+              "hue": {
+                "max": 80,
+                "min": 0
+              },
+              "val_max": 255,
+              "val_min": 120,
+              "value": 30.0
+            },
+            "tag": 0
+          }
+        ],
+        "female": {
+          "cooldown": 30.0,
+          "size_mul": 1.0,
+          "tint": {
+            "a": 255,
+            "b": 180,
+            "g": 180,
+            "r": 255
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "genetics": {
+          "anomaly_chance": 0.05000000074505806,
+          "anomaly_scale": 0.20000000298023224,
+          "male_ratio": 0.5,
+          "match_min": 0.6000000238418579,
+          "new_species_chance": 0.009999999776482582,
+          "species_jump": 3.0
+        },
+        "male": {
+          "sample_life": 60.0,
+          "size_mul": 1.0,
+          "spray_every": 2.0,
+          "spray_size": 3,
+          "spray_social": 60.0,
+          "tint": {
+            "a": 255,
+            "b": 255,
+            "g": 200,
+            "r": 200
+          },
+          "tint_w": 0.20000000298023224
+        },
+        "name": "snail",
+        "need_ai": {
+          "cancel_margin": 0.20000000298023224
+        },
+        "need_curves": [
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              50.0,
+              0.5
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              100.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              100.0,
+              1.0
+            ]
+          ]
+        ],
+        "poop": {
+          "color": {
+            "a": 255,
+            "b": 30,
+            "g": 60,
+            "r": 90
+          },
+          "comfort": 0.20000000298023224,
+          "nutrition": 20.0,
+          "size": 2.0
+        },
+        "render": {
+          "color": {
+            "a": 255,
+            "b": 110,
+            "g": 170,
+            "r": 150
+          }
+        },
+        "start_stats": {
+          "comfort": 50.0,
+          "energy": 80.0,
+          "health": 100.0,
+          "safety": 60.0,
+          "satiety": 60.0,
+          "social": 40.0,
+          "toilet": 20.0
+        },
+        "starve_curve": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            10.0,
+            0.0
+          ]
+        ],
+        "stat_rates": {
+          "health_regen": 1.0,
+          "lonely_below": 20.0,
+          "lonely_health_loss": 0.5,
+          "safety_recover": 2.0,
+          "social_decay": 0.20000000298023224,
+          "starve_below": 10.0,
+          "toilet_fill": 0.5,
+          "toilet_per_bite": 2.0
+        },
+        "vision": {
+          "range": 8,
+          "sees": "Lower"
+        }
+      }
+    }
+  },
+  "version": 1
+}

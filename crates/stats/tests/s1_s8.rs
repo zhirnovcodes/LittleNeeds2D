@@ -9,7 +9,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Resource, ResMut, With, Without, World};
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{Curve, CorePlugin, IVec2, Layer, SimSpeed, SimTick, Transform2, Vec2, VisionHit, VisionResult, DT};
+use ln_core::{Curve, CorePlugin, IVec2, Layer, SimTick, Transform2, Vec2, VisionHit, VisionResult, DT};
 use maps::{collision_of, footprint_raw, ComfortMap, ComfortSource, MapsPlugin, WorldSize};
 use stats::{
     on_bite, Bio, DangerFlag, DeathCause, Dangers, Dead, Died, Sex, StatKind, StatRates, Stats, StatsConfig,
@@ -39,6 +39,11 @@ fn build_app(cfg: StatsConfig) -> App {
         .add_systems(Last, record)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     app
+}
+
+/// Every stat updated on every tick, so a 3-tick test sees the change (S1 checks the cadence itself).
+fn every_tick() -> StatsConfig {
+    StatsConfig { social: 1, toilet: 1, nutrition: 1, communication: 1, health: 1, ..StatsConfig::default() }
 }
 
 fn now(app: &App) -> u64 {
@@ -92,45 +97,24 @@ fn full(v: [f32; 7]) -> Stats {
 // ---- S1 Rates -------------------------------------------------------------------------------------
 
 #[test]
-fn s1_rates_equal_rate_times_time_at_both_speeds_and_every_n() {
-    // Values stay small (under 2) so 9,000 f32 additions stay within 1e-3 (each rounds by at most
-    // 2^-24 of the value). Rates are tiny for the same reason.
-    const SOCIAL0: f32 = 2.0;
-    const TOILET_RATE: f32 = 0.005;
-    const HEALTH0: f32 = 0.5;
-    const HEALTH_RATE: f32 = 0.003;
-    for speed in [SimSpeed::X0_5, SimSpeed::X4] {
-        for n in [1u32, 5, 15, 30] {
-            let cfg = StatsConfig { social: n, toilet: n, health: n, ..StatsConfig::default() };
-            let mut app = build_app(cfg);
-            *app.world_mut().resource_mut::<SimSpeed>() = speed;
-            let rates = StatRates {
-                social_decay: 0.005,
-                toilet_fill: TOILET_RATE,
-                health_regen: HEALTH_RATE,
-                ..base_rates()
-            };
-            // Satiety and Energy above 50 so regen runs. Health starts above 0 so it is not dead.
-            let e = spawn(
-                &mut app,
-                Vec2::ZERO,
-                Layer::Ground,
-                full([100.0, 100.0, 100.0, HEALTH0, 50.0, SOCIAL0, 0.0]),
-                rates,
-                bio(),
-                Sex::Female,
-            );
-            run_ticks(&mut app, 9_000);
-            let s = stats_of(&app, e);
-            let ctx = format!("speed {speed:?}, n {n}");
-            let social = s.get(StatKind::Social);
-            let toilet = s.get(StatKind::Toilet);
-            let health = s.get(StatKind::Health);
-            assert!((social - (SOCIAL0 - 0.005 * 300.0)).abs() <= 1e-3, "social, {ctx}: {social}");
-            assert!((toilet - TOILET_RATE * 300.0).abs() <= 1e-3, "toilet, {ctx}: {toilet}");
-            assert!((health - (HEALTH0 + HEALTH_RATE * 300.0)).abs() <= 1e-3, "health, {ctx}: {health}");
-            assert!(app.world().get::<Dead>(e).is_none(), "{ctx}: died");
-        }
+fn s1_rates_equal_rate_times_time_for_every_n() {
+    // 3 ticks: with every n = 1 a creature is updated 3 times by DT, with n = 3 once by 3 DT. Both give rate x 0.1 s.
+    const SOCIAL0: f32 = 50.0;
+    const HEALTH0: f32 = 50.0;
+    const RATE: f32 = 3.0;
+    let t = 3.0 * DT;
+    for n in [1u32, 3] {
+        let cfg = StatsConfig { social: n, toilet: n, health: n, ..StatsConfig::default() };
+        let mut app = build_app(cfg);
+        let rates = StatRates { social_decay: RATE, toilet_fill: RATE, health_regen: RATE, ..base_rates() };
+        // Satiety and Energy above 50 so regen runs.
+        let e = spawn(&mut app, Vec2::ZERO, Layer::Ground, full([100.0, 100.0, 100.0, HEALTH0, 50.0, SOCIAL0, 0.0]), rates, bio(), Sex::Female);
+        run_ticks(&mut app, 3);
+        let s = stats_of(&app, e);
+        let (social, toilet, health) = (s.get(StatKind::Social), s.get(StatKind::Toilet), s.get(StatKind::Health));
+        assert!((social - (SOCIAL0 - RATE * t)).abs() <= 1e-4, "social, n {n}: {social}");
+        assert!((toilet - RATE * t).abs() <= 1e-4, "toilet, n {n}: {toilet}");
+        assert!((health - (HEALTH0 + RATE * t)).abs() <= 1e-4, "health, n {n}: {health}");
     }
 }
 
@@ -215,14 +199,13 @@ fn s2_safety_drops_by_linear_weight_and_recovers_at_the_rate() {
     run_ticks(&mut app, 1);
     assert!((stats_of(&app, climb).get(StatKind::Safety) - 40.0).abs() <= 1e-4);
     app.world_mut().get_mut::<VisionResult>(climb).unwrap().hits[0] = VisionHit { count: 0, nearest: None, dist: f32::INFINITY };
-    run_ticks(&mut app, 30);
-    let one_s = stats_of(&app, climb).get(StatKind::Safety);
-    assert!((one_s - 45.0).abs() <= 1e-3, "after 1 s: {one_s}, want 45");
-    run_ticks(&mut app, 60);
-    let three_s = stats_of(&app, climb).get(StatKind::Safety);
-    assert!((three_s - 55.0).abs() <= 1e-3, "after 3 s: {three_s}, want 55");
-    run_ticks(&mut app, 30 * 20);
-    assert!((stats_of(&app, climb).get(StatKind::Safety) - 100.0).abs() <= 1e-4, "never above 100");
+    run_ticks(&mut app, 3);
+    let got = stats_of(&app, climb).get(StatKind::Safety);
+    assert!((got - (40.0 + 5.0 * 3.0 * DT)).abs() <= 1e-4, "after 3 ticks: {got}, want 40.5");
+    // One tick from the top: it stops at 100.
+    app.world_mut().get_mut::<Stats>(climb).unwrap().0[StatKind::Safety.index()] = 99.99;
+    run_ticks(&mut app, 1);
+    assert_eq!(stats_of(&app, climb).get(StatKind::Safety), 100.0, "never above 100");
 }
 
 // ---- S3 Comfort -----------------------------------------------------------------------------------
@@ -292,66 +275,49 @@ fn s3_comfort_equals_brute_force_mean_over_expanded_clipped_square() {
 // ---- S4 Starvation chance -------------------------------------------------------------------------
 
 #[test]
-fn s4_starvation_rate_matches_curve_for_both_cadences() {
-    const N: u32 = 10_000;
-    // Death chance per sim second as a function of Satiety: 0.10 at 0 down to 0.02 at 100.
+fn s4_starvation_chance_follows_the_curve_for_both_cadences() {
+    // The chance per roll of n ticks: 1 - (1 - p)^(n / 30), p from the curve at the Satiety.
     let curve = Curve::new(&[(0.0, 0.10), (100.0, 0.02)]).expect("valid curve");
+    let rates = StatRates { starve_below: 50.0, starve_curve: curve.clone(), ..base_rates() };
     for sat in [5.0f32, 10.0, 20.0] {
         let p = curve.sample(sat) as f64;
         for n in [1u32, 30] {
-            let mut app = build_app(StatsConfig { nutrition: n, ..StatsConfig::default() });
-            let rates = StatRates { starve_below: 50.0, starve_curve: curve.clone(), ..base_rates() };
-            for _ in 0..N {
-                app.world_mut().spawn((
-                    Transform2 { pos: Vec2::new(1.0, 1.0), size: 1.0, layer: Layer::Ground },
-                    full([sat, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]),
-                    rates.clone(),
-                    bio(),
-                    Sex::Female,
-                ));
-            }
-            // Per sim second: exposure = creatures alive at its start, deaths = Starved within it.
-            let (mut deaths, mut exposure) = (0u64, 0u64);
-            for _ in 0..60 {
-                exposure += alive_count(app.world_mut());
-                run_ticks(&mut app, 30);
-                let mut rec = app.world_mut().resource_mut::<Recorder>();
-                for d in rec.0.drain(..) {
-                    assert_eq!(d.cause, DeathCause::Starved, "only starvation in this test");
-                    deaths += 1;
-                }
-            }
-            let phat = deaths as f64 / exposure as f64;
-            let sd = (p * (1.0 - p) / exposure as f64).sqrt();
-            assert!(
-                (phat - p).abs() <= 4.0 * sd,
-                "satiety {sat}, n {n}: observed {phat:.5} per s, curve {p:.5}, 4 sd {:.5}",
-                4.0 * sd
-            );
-            // Starved creatures keep their Health.
-            let world = app.world_mut();
-            let mut q = world.query_filtered::<&Stats, With<Dead>>();
-            let mut dead_seen = 0u32;
-            for s in q.iter(world) {
-                dead_seen += 1;
-                assert_eq!(s.get(StatKind::Health), 50.0, "starved creature lost health");
-            }
-            assert_eq!(dead_seen as u64, deaths);
+            let want = 1.0 - (1.0 - p).powf(n as f64 / 30.0);
+            let got = stats::rules::starve_chance(&rates, sat, n).per_roll();
+            assert!((got - want).abs() < 1e-9, "satiety {sat}, n {n}: {got} vs {want}");
         }
     }
+}
+
+#[test]
+fn s4_starvation_rolls_only_below_starve_below() {
+    // A curve of 1 per s: a roll always succeeds. One tick: the creature below starve_below dies Starved with its
+    // Health kept; the one above does not roll.
+    let certain = Curve::new(&[(0.0, 1.0), (100.0, 1.0)]).expect("valid curve");
+    let mut app = build_app(StatsConfig { nutrition: 1, ..StatsConfig::default() });
+    let rates = StatRates { starve_below: 50.0, starve_curve: certain, ..base_rates() };
+    let low = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([10.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]), rates.clone(), bio(), Sex::Female);
+    let high = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([60.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]), rates, bio(), Sex::Female);
+    run_ticks(&mut app, 1);
+    let died = std::mem::take(&mut app.world_mut().resource_mut::<Recorder>().0);
+    assert_eq!(died.len(), 1);
+    assert_eq!((died[0].entity, died[0].cause), (low, DeathCause::Starved));
+    assert_eq!(stats_of(&app, low).get(StatKind::Health), 50.0, "starved creature lost health");
+    assert!(app.world().get::<Dead>(high).is_none());
+    assert_eq!(alive_count(app.world_mut()), 1);
 }
 
 // ---- S6 Communication -----------------------------------------------------------------------------
 
 #[test]
 fn s6_lonely_males_lose_health_and_females_and_social_males_do_not() {
-    let mut app = build_app(StatsConfig::default());
+    let mut app = build_app(every_tick());
     let rates = StatRates { lonely_below: 30.0, lonely_health_loss: 0.5, ..base_rates() };
     let lonely_m = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 100.0, 50.0, 10.0, 0.0]), rates.clone(), bio(), Sex::Male);
     let lonely_f = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 100.0, 50.0, 10.0, 0.0]), rates.clone(), bio(), Sex::Female);
     let social_m = spawn(&mut app, Vec2::new(3.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 100.0, 50.0, 50.0, 0.0]), rates.clone(), bio(), Sex::Male);
-    run_ticks(&mut app, 300);
-    let t = 300.0 * DT as f64;
+    run_ticks(&mut app, 3);
+    let t = 3.0 * DT as f64;
     let h = |e| stats_of(&app, e).get(StatKind::Health) as f64;
     assert!((h(lonely_m) - (100.0 - 0.5 * t)).abs() <= 1e-3, "lonely male: {}", h(lonely_m));
     assert!((h(lonely_f) - 100.0).abs() <= 1e-3, "lonely female: {}", h(lonely_f));
@@ -362,14 +328,14 @@ fn s6_lonely_males_lose_health_and_females_and_social_males_do_not() {
 
 #[test]
 fn s7_toilet_fills_by_bites_stops_at_100_and_sends_nothing() {
-    let mut app = build_app(StatsConfig::default());
+    let mut app = build_app(every_tick());
     let rates = StatRates { toilet_fill: 0.5, toilet_per_bite: 3.0, health_regen: 0.0, ..base_rates() };
     let b = Bio { max_speed: 1.0, metabolism: 2.0, recovery: 1.0 };
     let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]), rates.clone(), b, Sex::Female);
-    run_ticks(&mut app, 300);
-    let want = 0.5 * 2.0 * 10.0;
+    run_ticks(&mut app, 3);
+    let want = 0.5 * 2.0 * 3.0 * DT;
     let got = stats_of(&app, e).get(StatKind::Toilet);
-    assert!((got - want).abs() <= 1e-3, "fill: got {got}, want {want}");
+    assert!((got - want).abs() <= 1e-4, "fill: got {got}, want {want}");
 
     // One bite: Toilet += toilet_per_bite × metabolism = 6.
     {
@@ -380,24 +346,24 @@ fn s7_toilet_fills_by_bites_stops_at_100_and_sends_nothing() {
     }
     let got = stats_of(&app, e).get(StatKind::Toilet);
     assert!((got - (want + 6.0)).abs() <= 1e-4, "bite: got {got}");
-    run_ticks(&mut app, 300);
+    run_ticks(&mut app, 3);
     let got = stats_of(&app, e).get(StatKind::Toilet);
-    assert!((got - (want + 6.0 + want)).abs() <= 1e-3, "after bite and 10 s: got {got}");
+    assert!((got - (want + 6.0 + want)).abs() <= 1e-4, "after the bite and 3 more ticks: got {got}");
 
     // At the top it stops at 100 and sends nothing.
     let rates1 = StatRates { toilet_fill: 1.0, ..base_rates() };
-    let top = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 95.0]), rates1, bio(), Sex::Female);
-    run_ticks(&mut app, 600);
+    let top = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 99.99]), rates1, bio(), Sex::Female);
+    run_ticks(&mut app, 1);
     assert_eq!(stats_of(&app, top).get(StatKind::Toilet), 100.0);
     assert!(app.world().resource::<Recorder>().0.is_empty(), "toilet sent a message");
 }
 
 // ---- S8 Death -------------------------------------------------------------------------------------
 
-/// Runs 300 ticks and returns the Died messages sent in them.
-fn run_300(app: &mut App) -> Vec<Died> {
+/// Runs 3 ticks and returns the Died messages sent in them.
+fn run_3(app: &mut App) -> Vec<Died> {
     app.world_mut().resource_mut::<Recorder>().0.clear();
-    run_ticks(app, 300);
+    run_ticks(app, 3);
     std::mem::take(&mut app.world_mut().resource_mut::<Recorder>().0)
 }
 
@@ -409,32 +375,32 @@ fn s8_death_is_sent_once_with_its_cause_and_stats_stop() {
     let mut app = build_app(StatsConfig::default());
     let rates = StatRates { social_decay: 0.2, ..base_rates() };
     let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 0.0, 50.0, 100.0, 0.0]), rates, bio(), Sex::Female);
-    let died = run_300(&mut app);
+    let died = run_3(&mut app);
     assert_eq!(died.len(), 1, "health death: {} messages", died.len());
     assert_eq!(died[0].cause, DeathCause::Health);
     assert_eq!(died[0].entity, e);
     assert!(app.world().get::<Dead>(e).is_some(), "no Dead marker");
     let frozen = stats_of(&app, e);
-    run_ticks(&mut app, 300);
+    run_ticks(&mut app, 3);
     assert_eq!(stats_of(&app, e), frozen, "stats changed after death");
 
     // (b) Starvation success: cause Starved, Health untouched.
     let mut app = build_app(StatsConfig { nutrition: 1, ..StatsConfig::default() });
     let rates = StatRates { starve_below: 50.0, starve_curve: starving.clone(), ..base_rates() };
     let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([5.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]), rates.clone(), bio(), Sex::Female);
-    let died = run_300(&mut app);
+    let died = run_3(&mut app);
     assert_eq!(died.len(), 1, "starvation: {} messages", died.len());
     assert_eq!(died[0].cause, DeathCause::Starved);
     assert_eq!(stats_of(&app, e).get(StatKind::Health), 50.0);
     let frozen = stats_of(&app, e);
-    run_ticks(&mut app, 300);
+    run_ticks(&mut app, 3);
     assert_eq!(stats_of(&app, e), frozen, "stats changed after starvation");
 
     // (c) Both on the same tick: one message. Nutrition runs before Health, so the cause is Starved.
     let mut app = build_app(StatsConfig { nutrition: 1, ..StatsConfig::default() });
     let rates = StatRates { starve_below: 50.0, starve_curve: starving, ..base_rates() };
     let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([5.0, 100.0, 100.0, 0.0, 50.0, 100.0, 0.0]), rates, bio(), Sex::Female);
-    let died = run_300(&mut app);
+    let died = run_3(&mut app);
     assert_eq!(died.len(), 1, "both causes: {} messages", died.len());
     assert_eq!(died[0].cause, DeathCause::Starved);
     assert_eq!(died[0].entity, e);

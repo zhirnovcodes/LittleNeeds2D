@@ -1,27 +1,27 @@
-//! Intercourse: stand still and gain Social until the target. While Social >= spray_social (and spray_every > 0),
+//! Intercourse: mill about slowly near where it started (Drift) and gain Social until the target. While Social >= spray_social (and spray_every > 0),
 //! one SpawnRequest { kind: Dna } every spray_every s, half a body length ahead of the actor. The sub-action never
 //! checks sex: females have spray_social 0, so they never spray.
 
-use ln_core::{Vec2, DT};
+use ln_core::{SimRng, Vec2, DT};
 use stats::StatKind;
 
 use crate::bite::{SpawnKind, SpawnRequest};
 use crate::io::{edge_m, ActionInput, ActionOutput, StepState};
+use crate::subs::drift::Drift;
 
 /// Tolerance for the float countdown, seconds.
 const EPS: f32 = 1e-3;
 
-pub fn update(until_social: f32, next_spray: &mut f32, i: &ActionInput) -> ActionOutput {
+pub fn update(until_social: f32, next_spray: &mut f32, drift: &mut Drift, i: &ActionInput, rng: &mut SimRng) -> ActionOutput {
     if i.cancel {
         return ActionOutput::canceled(i);
     }
-    let mut out = ActionOutput::stop(i);
     let social = i.stats.get(StatKind::Social);
     if social >= until_social {
-        out.state = StepState::Success;
-        return out;
+        return ActionOutput { state: StepState::Success, ..ActionOutput::stop(i) };
     }
-    out.stat_rate[StatKind::Social.index()] = i.rates.social_gain;
+    let mut out = drift.step(i, rng);
+    out.stat_rate[StatKind::Social.index()] += i.rates.social_gain;
     let r = i.rates;
     if r.spray_social > 0.0 && r.spray_every > 0.0 && social >= r.spray_social {
         *next_spray -= DT;

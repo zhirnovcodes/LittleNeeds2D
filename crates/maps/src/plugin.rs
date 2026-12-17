@@ -9,7 +9,9 @@ use crate::density::{DensityMap, PushOutMap};
 use crate::grid::WorldSize;
 use crate::nutrition::{nutrition_map_fill_system, NutritionMap};
 use crate::position_hash::{position_hash_system, PositionHash};
-use crate::statics::{base_version_changed, static_bake_system, statics_changed, StaticBase};
+use crate::statics::{
+    base_version_changed, cover_changed, static_bake_system, static_colour_bake, statics_changed, StaticBase,
+};
 use crate::tiles::FillMode;
 
 /// Size, comfort cadence. Default: 256 x 160 texels, comfort every 15 ticks (0.5 sim s), offset 0.
@@ -73,6 +75,10 @@ impl Plugin for MapsPlugin {
                 FixedUpdate,
                 (
                     static_bake_system.in_set(MapsSet::Bake).run_if(statics_changed),
+                    static_colour_bake
+                        .in_set(MapsSet::Bake)
+                        .after(static_bake_system)
+                        .run_if(cover_changed),
                     position_hash_system.in_set(MapsSet::Hash),
                     color_map_fill_system.in_set(MapsSet::Color),
                     comfort_map_fill_system.in_set(MapsSet::Comfort).run_if(

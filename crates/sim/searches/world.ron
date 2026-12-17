@@ -1,0 +1,23 @@
+// The world search (spec 12.2): which start world gives the best pond. Budget 40 candidates, 2 god seeds each.
+// Full length (600 s per run) takes a long time. For a quick look use:
+//   cargo run -p sim --release --example search -- crates/sim/searches/world.ron --set runs=4 --set 'base_set=["run.seconds=60"]'
+(
+  base: "../scenarios/pond.ron",
+  base_set: [],               // overrides on the base scenario before the search, e.g. ["run.seconds=60"]
+  seed: 1,                    // search RNG: the same seed proposes the same sequence of setups
+  runs: 40,                   // budget: candidates tried
+  repeat: 2,                  // god seeds per candidate; the candidate's value = mean − 0.5 × std
+  good_score: 60.0,           // below → randomise, at or above → nudge
+  random_knobs: 4,            // a random setup changes at most this many knobs from the base
+  nudge_knobs: 2,             // a nudge changes at most this many knobs ...
+  nudge_steps: 1,             // ... by at most this many grid steps
+  use_sim_score: false,       // true: rank by the score without performance
+  space: [
+    (key: "world.rocks.spread",       min: 0.0,  max: 0.10, step: 0.01),
+    (key: "world.algae.spread",       min: 0.05, max: 0.30, step: 0.05),
+    (key: "world.algae.size",         values: ["(2.0, 6.0)", "(4.0, 10.0)"]),
+    (key: "creatures.minnow.count",   min: 40,   max: 200,  step: 20),
+    (key: "creatures.pike.count",     min: 1,    max: 8,    step: 1),
+    (key: "update_times.vision_scan", values: ["5", "10", "15", "30"]),
+  ],
+)

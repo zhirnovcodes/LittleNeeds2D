@@ -1,6 +1,7 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use serde::{Deserialize, Serialize};
 use ln_core::TickSet;
 use maps::WorldSize;
 
@@ -9,7 +10,8 @@ use crate::request::{follow_system, queue_system, solve_system, PathQueue};
 use crate::PathSet;
 
 /// Tunables. Defaults from the spec.
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct NavConfig {
     /// A node whose densest texel is at or above this is a wall.
     pub block_density: f32,
@@ -19,9 +21,11 @@ pub struct NavConfig {
     pub fast_path_cost: f32,
     /// A goal moved more than this (metres) is re-requested.
     pub replan_dist: f32,
-    /// Ticks to refresh the whole nav grid, one slice of rows per tick.
+    /// Ticks to refresh the whole nav grid, one slice of rows per tick. Cadence: set by the sim from update_times.
+    #[serde(skip)]
     pub nav_every: u32,
-    /// Ticks between one path's blocked checks, staggered by entity.
+    /// Ticks between one path's blocked checks, staggered by entity. Cadence: set by the sim from update_times.
+    #[serde(skip)]
     pub check_every: u32,
 }
 

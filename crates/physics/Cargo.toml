@@ -12,6 +12,7 @@ bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 # Metrics clock. "web" gives bevy_platform's Instant a performance.now() backend for the browser.
 bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 serde_json = "1"
