@@ -407,3 +407,36 @@ fn l10_lod_off_is_one_texture() {
     assert!(p.get(bucket_of(BLUE)) == 15 && p.get(bucket_of(RED)) == 15, "M1 through the level-3 read");
 }
 
+/// L11: a coarser texel mixes its 2 x 2 finer ones in equal shares, 25 % each, down the whole chain. Comfort is their exact
+/// mean. Colour is the mean presence of each bucket, rounded up to a whole fifteenth. Three colours and an empty cell in
+/// one block: each colour has 4 of 15 one level down.
+#[test]
+fn l11_lower_levels_mix_a_quarter_of_each_finer_texel() {
+    let mut app = lod_app(WorldSize { w: 2048, h: 2048 });
+    for (x, y, c, v) in [(1000, 1000, RED, 1.0), (1001, 1000, GREEN, -0.5), (1000, 1001, BLUE, 0.25), (1013, 1006, RED, 0.75), (1019, 1021, SILVER, -1.0)] {
+        let e = spawn(&mut app, (x as f32 / 10.0 + 0.05, y as f32 / 10.0 + 0.05), 0.5, Layer::Ground, c);
+        app.world_mut().entity_mut(e).insert(ComfortSource::new(v));
+    }
+    run(&mut app, 1);
+    for c in [RED, GREEN, BLUE] {
+        assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L2, 1000, 1000).get(bucket_of(c)), 4, "L11: one colour of four cells");
+    }
+    let s = st(&app);
+    let comfort = &app.world().resource::<maps::ComfortMap>().layers[CollisionLayer::Ground as usize];
+    for k in [Lod::L2, Lod::L1, Lod::L0] {
+        let (fine, n) = (Lod(k.0 + 1), k.cells_per_texel() as i32);
+        for y in (992..1024).step_by(n as usize) {
+            for x in (992..1024).step_by(n as usize) {
+                let four = [(0, 0), (n / 2, 0), (0, n / 2), (n / 2, n / 2)].map(|(i, j)| IVec2::new(x + i, y + j));
+                let want = four.iter().map(|&c| comfort.get(&s, fine, c).unwrap()).sum::<f32>() / 4.0;
+                let got = comfort.get(&s, k, IVec2::new(x, y)).unwrap();
+                assert!((got - want).abs() <= 1e-6, "L11 comfort {k:?} ({x}, {y}): {got}, want {want}");
+                let p = colour_at(&app, LayerGroup::Lower, k, x, y);
+                for b in 0..32u8 {
+                    let sum: u32 = four.iter().map(|c| colour_at(&app, LayerGroup::Lower, fine, c.x, c.y).get(b) as u32).sum();
+                    assert_eq!(p.get(b) as u32, sum.div_ceil(4), "L11 colour {k:?} ({x}, {y}) bucket {b}");
+                }
+            }
+        }
+    }
+}

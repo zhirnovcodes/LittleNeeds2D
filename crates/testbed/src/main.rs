@@ -438,13 +438,19 @@ pub fn status() -> String {
     })
 }
 
-/// Physics tab. view: bodies | density | push; opt: 0 Ground, 1 Crowd; dmax: the value that is white or full heat.
+/// Physics tab, one map at the picked level. view: density | push; opt: 0 Ground, 1 Crowd; dmax: the value that is white.
 #[wasm_bindgen]
 pub fn physics_view(view: &str, opt: u32, dmax: f32) -> Vec<u8> {
     with(|h| h.physics.view(view, opt, dmax))
 }
 
-/// Flattened x, y, dx, dy, magnitude every 8 texels, for the push arrows.
+/// Physics tab: the bodies and rocks of one layer (0 Ground, 1 Crowd), RGBA.
+#[wasm_bindgen]
+pub fn physics_entities(opt: u32) -> Vec<u8> {
+    with(|h| physics_host::entities_view(&mut h.physics.app, opt))
+}
+
+/// Flattened x, y, dx, dy, magnitude every 8 cells at the picked level, for the push arrows.
 #[wasm_bindgen]
 pub fn physics_arrows(opt: u32) -> Vec<f32> {
     with(|h| h.physics.arrows(opt))
@@ -455,6 +461,18 @@ pub fn physics_arrows(opt: u32) -> Vec<f32> {
 #[allow(clippy::too_many_arguments)]
 pub fn physics_set_config(push: f32, max_push: f32, move_gain: f32, arrive: f32, jitter: f32, bank: f32, stabilise: f32, settle: f32, edge_share: f32) {
     with(|h| h.physics.set_config(push, max_push, move_gain, arrive, jitter, bank, stabilise, settle, edge_share));
+}
+
+/// The level the maps are shown at, 0..=3 (all four are filled every tick).
+#[wasm_bindgen]
+pub fn physics_set_level(level: u32) {
+    with(|h| h.physics.set_level(level));
+}
+
+/// min_turn_speed (m/s) and max_turn_rad_s (0 off).
+#[wasm_bindgen]
+pub fn physics_set_turn(min_turn_speed: f32, max_turn_rad_s: f32) {
+    with(|h| h.physics.set_turn(min_turn_speed, max_turn_rad_s));
 }
 
 /// "random", "pileup" or "wall".
@@ -499,6 +517,18 @@ pub fn paths_set_wander(on: bool, range: f32, every_s: f32, speed: f32) {
     with(|h| h.paths.set_wander(on, range, every_s, speed));
 }
 
+/// The route grid shown, 0..=3 (all four are filled every tick).
+#[wasm_bindgen]
+pub fn paths_set_level(level: u32) {
+    with(|h| h.paths.set_level(level));
+}
+
+/// Size in cells of the walkers spawned by the next respawn; 0 restores the random sizes.
+#[wasm_bindgen]
+pub fn paths_set_body_size(cells: f32) {
+    with(|h| h.paths.set_body_size(cells));
+}
+
 #[wasm_bindgen]
 pub fn paths_clear() {
     with(|h| h.paths.clear());
@@ -519,6 +549,12 @@ pub fn paths_set_config(block_density: f32, budget: u32, fast_path_cost: f32) {
 #[wasm_bindgen]
 pub fn paths_view(opt: u32) -> Vec<u8> {
     with(|h| h.paths.view(opt))
+}
+
+/// Paths tab: the bodies and rocks of one layer (0 Ground, 1 Crowd), RGBA.
+#[wasm_bindgen]
+pub fn paths_entities(opt: u32) -> Vec<u8> {
+    with(|h| physics_host::entities_view(&mut h.paths.app, opt))
 }
 
 /// JSON array of the chosen layer's bodies with their paths (metres).
@@ -614,6 +650,12 @@ pub fn maps_inspect(x: u32, y: u32, level: u32) -> String {
 }
 
 /// Vision tab. Own count and seed.
+/// The level the map is shown at, 0..=3 (all four are filled every tick).
+#[wasm_bindgen]
+pub fn vision_set_level(level: u32) {
+    with(|h| h.vision.set_level(level));
+}
+
 #[wasm_bindgen]
 pub fn vision_respawn(n: u32, seed: u64) {
     with(|h| h.vision.respawn(n.clamp(3, 20_000), seed));
@@ -643,13 +685,25 @@ pub fn vision_set_config(every: u32, scale: f32) {
     with(|h| h.vision.set_config(every, scale));
 }
 
-/// RGBA bytes, 256 x 160. view: layer | seen; opt as in vision_host.
+/// The colours creatures see in one group (0 Lower, 1 Higher) at the picked level, RGBA.
 #[wasm_bindgen]
-pub fn vision_view(view: &str, opt: u32) -> Vec<u8> {
-    with(|h| h.vision.view(view, opt))
+pub fn vision_view(group: u32) -> Vec<u8> {
+    with(|h| h.vision.view(group))
+}
+
+/// The entities of one group (0 Lower, 1 Higher), RGBA.
+#[wasm_bindgen]
+pub fn vision_entities(group: u32) -> Vec<u8> {
+    with(|h| h.vision.entities_view(group))
 }
 
 /// Stats tab. Own count and seed; the top bar's N is for the other tabs.
+/// The level the map is shown at, 0..=3 (all four are filled every tick).
+#[wasm_bindgen]
+pub fn stats_set_level(level: u32) {
+    with(|h| h.stats.set_level(level));
+}
+
 #[wasm_bindgen]
 pub fn stats_respawn(n: u32, seed: u64) {
     with(|h| h.stats.respawn(n, seed));
@@ -680,11 +734,16 @@ pub fn stats_set_config(safety: u32, comfort: u32, social: u32, toilet: u32, nut
     with(|h| h.stats.set_config([safety, comfort, social, toilet, nutrition, communication, health], scale));
 }
 
-/// RGBA bytes, 256 x 160. mode: "colour" or "stat" (stat = stat index); overlay draws the comfort map of layer
-/// 0 Ground or 1 Crowd.
+/// The comfort map of a layer (0 Ground, 1 Crowd) at the picked level, RGBA.
 #[wasm_bindgen]
-pub fn stats_view(mode: &str, stat: u32, overlay: bool, layer: u32) -> Vec<u8> {
-    with(|h| h.stats.view(mode, stat, overlay, layer))
+pub fn stats_view(layer: u32) -> Vec<u8> {
+    with(|h| h.stats.view(layer))
+}
+
+/// The bodies, RGBA. mode: "colour" or "stat" (stat = stat index).
+#[wasm_bindgen]
+pub fn stats_entities(mode: &str, stat: u32) -> Vec<u8> {
+    with(|h| h.stats.entities_view(mode, stat))
 }
 
 /// JSON array of every creature: {x, y, size, c (hex), dead, sel}. Metres.
@@ -985,4 +1044,34 @@ pub fn lod_hue(lvl: u32) -> Vec<u8> {
 #[wasm_bindgen]
 pub fn lod_inspect(lvl: u32, px: f32, py: f32) -> String {
     with(|h| h.lod.inspect(lvl, px, py).to_string())
+}
+
+/// Every moving body of one layer, flattened as x, y (cells), rot, size (cells), for the arrows.
+#[wasm_bindgen]
+pub fn physics_bodies(opt: u32) -> Vec<f32> {
+    with(|h| h.physics.bodies(opt))
+}
+
+/// The selected creature's near-scan texels, each with its level and per-target weights (JSON).
+#[wasm_bindgen]
+pub fn vision_texels() -> String {
+    with(|h| h.vision.texels().to_string())
+}
+
+/// Selects the next creature with long-range vision.
+#[wasm_bindgen]
+pub fn vision_select_long() {
+    with(|h| h.vision.select_long());
+}
+
+/// The long-range demo: coarse candidates and the refined hit of the selected creature (JSON).
+#[wasm_bindgen]
+pub fn vision_long() -> String {
+    with(|h| h.vision.long().to_string())
+}
+
+/// The selected creature's comfort rect and the texels under it, each with its level (JSON).
+#[wasm_bindgen]
+pub fn stats_comfort() -> String {
+    with(|h| h.stats.comfort().to_string())
 }

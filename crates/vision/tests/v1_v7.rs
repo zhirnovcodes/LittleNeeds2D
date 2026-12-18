@@ -31,7 +31,7 @@ fn app(every: u32) -> App {
             comfort_every: 15,
             comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(VisionPlugin)
-        .insert_resource(VisionConfig { every })
+        .insert_resource(VisionConfig { every, long_every: 30 })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     app
 }
@@ -126,6 +126,7 @@ fn v2_hiding() {
         // the count is not asserted here; the presence weighting of the hit belongs to the vision step.
         let under = app.world().resource::<ColorMap>().level3(LayerGroup::Higher, IVec2::new(105, 80));
         assert_eq!(under.get(ln_core::bucket_of(BLUE)), 5, "minnow under weed keeps 5 of 15 presence");
+        assert!((result(&app, pike).hits[0].count - 5.0 / 15.0).abs() < 1e-4, "minnow under weed counts 5/15");
         place(&mut app, minnow, 105, 95);
         run_ticks(&mut app, 1);
         assert_eq!(result(&app, pike).hits[0].count, 1.0, "minnow outside the weed must be seen");
@@ -266,7 +267,7 @@ fn v6_count() {
     let pos = texel_pos(128, 80);
     let centre = pos * TEXELS_PER_METRE;
     let own = footprint(pos, 1.0, ws);
-    let mut counts = [0u32; 3];
+    let mut counts = [0f32; 3];
     let mut scanned = 0u32;
     for y in 0..ws.h as i32 {
         for x in 0..ws.w as i32 {
@@ -277,9 +278,7 @@ fn v6_count() {
             }
             scanned += 1;
             for (i, t) in targets.iter().enumerate() {
-                if seen(&app, t.group, x as u32, y as u32).contains_any(t.mask) {
-                    counts[i] += 1;
-                }
+                counts[i] += presence_sum(&app, t.group, x as u32, y as u32, t.mask) as f32 / 15.0;
             }
         }
     }
@@ -287,7 +286,7 @@ fn v6_count() {
     assert!(scanned > 500, "the test circle should hold plenty of texels, got {scanned}");
     assert_eq!(r.scanned, scanned, "scanned");
     for i in 0..3 {
-        assert_eq!(r.hits[i].count, counts[i] as f32, "count for target {i}");
+        assert!((r.hits[i].count - counts[i]).abs() <= 1e-4, "count for target {i}: {} vs {}", r.hits[i].count, counts[i]);
     }
 }
 
@@ -312,4 +311,10 @@ fn v7_scanned_texels_grow_with_the_range_squared() {
 fn seen(app: &bevy_app::App, g: ln_core::LayerGroup, x: u32, y: u32) -> ln_core::ColorMask {
     let st = app.world().resource::<lod::LodState>();
     app.world().resource::<ColorMap>().at(st, g, ln_core::IVec2::new(x as i32, y as i32)).mask()
+}
+
+/// Presence of a colour mask in one level-3 cell (the sum of its buckets, capped at 15).
+fn presence_sum(app: &bevy_app::App, g: ln_core::LayerGroup, x: u32, y: u32, mask: ln_core::ColorMask) -> u8 {
+    let st = app.world().resource::<lod::LodState>();
+    app.world().resource::<ColorMap>().at(st, g, ln_core::IVec2::new(x as i32, y as i32)).in_range(mask)
 }

@@ -1,6 +1,8 @@
 //! Headless run: a testkit world of drifting bodies; `--creatures` of them carry stats (no physics,
 //! no vision, no stand-in actions, so Satiety only falls by starvation rolls). One JSON line per 10 sim s.
-//! cargo run -p stats --release --example run -- --creatures 2000 --seconds 60
+//!   cargo run -p stats --release --example run -- --creatures 2000 --seconds 60
+//!   cargo run -p stats --release --example run -- --creatures 2000 --seconds 60 --lod --world 1024 --zoom 6
+//! With --lod the camera moves along a fixed diagonal and the JSON adds comfort_reads_per_level.
 
 use std::time::Duration;
 
@@ -9,7 +11,8 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{With, Without, World};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{Curve, CorePlugin, SimRng, SimTick, TickSet, TICK_HZ};
+use lod::{LodSettings, Viewport};
+use ln_core::{Curve, CorePlugin, SimRng, SimTick, TickSet, Vec2, TICK_HZ};
 use maps::testkit::{drift_system, spawn_random, Velocity};
 use maps::{MapsPlugin, WorldSize};
 use stats::{Bio, Dead, Sex, StatRates, Stats, StatsMetrics, StatsPlugin};
@@ -17,20 +20,39 @@ use stats::{Bio, Dead, Sex, StatRates, Stats, StatsMetrics, StatsPlugin};
 const TICK_NS: u64 = 33_333_334;
 const SEED: u64 = 7;
 const PRINT_EVERY_S: u64 = 10;
+/// Ticks per camera step along the fixed path.
+const CAMERA_STEP: u64 = 30;
 
-fn parse_args() -> (u32, u64) {
-    let (mut creatures, mut seconds) = (2000u32, 60u64);
+/// Lod on: a world of `world` cells per side (a multiple of 16). Off: the v0 world.
+#[derive(Clone, Copy)]
+struct Setup {
+    lod: bool,
+    world: WorldSize,
+    zoom: f32,
+    creatures: u32,
+    seconds: u64,
+}
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn parse_args() -> Setup {
     let args: Vec<String> = std::env::args().collect();
-    let mut i = 1;
-    while i + 1 < args.len() {
-        match args[i].as_str() {
-            "--creatures" => creatures = args[i + 1].parse().expect("--creatures takes an integer"),
-            "--seconds" => seconds = args[i + 1].parse().expect("--seconds takes an integer"),
-            _ => {}
-        }
-        i += 2;
-    }
-    (creatures, seconds)
+    let lod = args.iter().any(|a| a == "--lod");
+    let side: u32 = arg(&args, "--world").and_then(|s| s.parse().ok()).unwrap_or(if lod { 1024 } else { 256 });
+    let world = if lod { WorldSize { w: side, h: side } } else { WorldSize::V0 };
+    let zoom: f32 = arg(&args, "--zoom").and_then(|s| s.parse().ok()).unwrap_or(8.0);
+    let creatures: u32 = arg(&args, "--creatures").and_then(|s| s.parse().ok()).unwrap_or(2000);
+    let seconds: u64 = arg(&args, "--seconds").and_then(|s| s.parse().ok()).unwrap_or(60);
+    Setup { lod, world, zoom, creatures, seconds }
+}
+
+/// The camera at step `step` of `of` along the fixed diagonal, in metres.
+fn camera(ws: WorldSize, step: u64, of: u64) -> Vec2 {
+    let f = if of <= 1 { 0.0 } else { step as f32 / (of - 1) as f32 };
+    let fx = 0.2 + 0.6 * f;
+    Vec2::new(ws.w as f32 * fx / 10.0, ws.h as f32 * fx / 10.0)
 }
 
 /// Random rates around sane values, one set per creature.
@@ -100,14 +122,21 @@ fn averages(world: &mut World) -> ([f64; 7], u64) {
     (avg, n)
 }
 
-fn run(creatures: u32, seconds: u64) {
-    let ws = WorldSize::V0;
+fn run(s: Setup) {
+    let (creatures, seconds, ws) = (s.creatures, s.seconds, s.world);
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
+        .add_plugins(MapsPlugin {
+            size: ws,
+            comfort_every: 15,
+            comfort_offset: 0,
+            lod: LodSettings { enabled: s.lod, ..LodSettings::default() },
+            ..MapsPlugin::default()
+        })
         .add_plugins(StatsPlugin)
         .add_systems(FixedUpdate, drift_system.in_set(TickSet::Physics))
+        .insert_resource(Viewport { centre: camera(ws, 0, 1), size_m: Vec2::ZERO, zoom: s.zoom })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     spawn_random(app.world_mut(), ws, creatures, SEED);
     give_stats(&mut app, creatures);
@@ -116,10 +145,17 @@ fn run(creatures: u32, seconds: u64) {
     let window = PRINT_EVERY_S * TICK_HZ as u64;
     let (mut died, mut starved) = (0u64, 0u64);
     let (mut ms, mut updated) = (0f64, 0u64);
+    let mut reads = [0u64; 4];
     let total = seconds * TICK_HZ as u64;
+    let of = (total / CAMERA_STEP).max(2);
     for k in 1..=total {
         let target = app.world().resource::<SimTick>().0 + 1;
         while app.world().resource::<SimTick>().0 < target {
+            if s.lod {
+                let step = app.world().resource::<SimTick>().0 / CAMERA_STEP;
+                let c = camera(ws, step.min(of - 1), of);
+                app.insert_resource(Viewport { centre: c, size_m: Vec2::ZERO, zoom: s.zoom });
+            }
             app.update();
         }
         let m = *app.world().resource::<StatsMetrics>();
@@ -127,7 +163,10 @@ fn run(creatures: u32, seconds: u64) {
         starved += m.starved as u64;
         ms += m.ms;
         updated += m.updated as u64;
-        if k % window == 0 {
+        for i in 0..4 {
+            reads[i] += m.comfort_reads_per_level[i];
+        }
+        if k % (PRINT_EVERY_S * TICK_HZ as u64) == 0 {
             let (avg, alive) = averages(app.world_mut());
             let t = k / TICK_HZ as u64;
             let us_per = if updated == 0 { 0.0 } else { ms * 1000.0 / updated as f64 };
@@ -138,17 +177,25 @@ fn run(creatures: u32, seconds: u64) {
                 }
                 avg_json.push_str(&format!("\"{name}\":{:.2}", avg[i]));
             }
+            let reads_json = if s.lod {
+                format!(
+                    ",\"comfort_reads_per_level\":[{},{},{},{}]",
+                    reads[0], reads[1], reads[2], reads[3]
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "{{\"t\":{t},\"alive\":{alive},\"died\":{died},\"starved\":{starved},\"avg\":{{{avg_json}}},\"us_per_creature\":{us_per:.3},\"ms_per_tick\":{:.4}}}",
+                "{{\"t\":{t},\"alive\":{alive},\"died\":{died},\"starved\":{starved},\"avg\":{{{avg_json}}},\"us_per_creature\":{us_per:.3},\"ms_per_tick\":{:.4}{reads_json}}}",
                 ms / window as f64,
             );
             ms = 0.0;
             updated = 0;
+            reads = [0; 4];
         }
     }
 }
 
 fn main() {
-    let (creatures, seconds) = parse_args();
-    run(creatures, seconds);
+    run(parse_args());
 }

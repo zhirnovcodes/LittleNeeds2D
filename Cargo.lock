@@ -4651,9 +4651,11 @@ dependencies = [
  "arrayvec",
  "bevy_app",
  "bevy_ecs",
+ "bevy_math",
  "bevy_platform",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde",
  "serde_json",
@@ -4685,6 +4687,7 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "bevy_platform",
+ "bevy_tasks",
  "bevy_time",
  "ln_core",
  "lod",
@@ -6003,6 +6006,7 @@ dependencies = [
  "lod",
  "maps",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

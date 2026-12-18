@@ -7,17 +7,19 @@ use std::collections::VecDeque;
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use bevy_time::TimePlugin;
-use ln_core::{in_slice, CorePlugin, Layer, Render, Rgba8, SimRng, SimTick, Transform2, Vec2};
-use maps::{collision_of, footprint, CollisionLayer, CollisionMask, MapsPlugin, WorldSize};
+use lod::LodState;
+use ln_core::{in_slice, CorePlugin, IVec2, Layer, Lod, Rgba8, SimRng, SimTick, Transform2, Vec2};
+use maps::{collision_of, CollisionLayer, CollisionMask, MapsPlugin, WorldSize};
 use pathfinding::{NavConfig, NavGrid, Path, PathMetrics, PathRequest, PathSet, PathStatus, PathfindingPlugin};
 use physics::scenario::{spawn_body, spawn_rock};
 use physics::{Dynamic, MoveIntent, PhysicsPlugin};
 use serde_json::{json, Value};
 
+use crate::lod_host::whole_map;
+use crate::physics_host::layer_of;
 use crate::{despawn_all, log};
 
 const ROLLING: usize = 30;
-const DARK: [u8; 4] = [16, 24, 24, 255];
 
 /// Speed used for the MoveIntents the bridge writes. Set by the last click.
 #[derive(Resource)]
@@ -79,24 +81,47 @@ fn mean(q: &VecDeque<f64>) -> Option<f64> {
     if q.is_empty() { None } else { Some(q.iter().sum::<f64>() / q.len() as f64) }
 }
 
+/// The App, with all 4 levels over the whole map.
+fn build_app(seed: u64) -> App {
+    let (settings, viewport) = whole_map();
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .add_plugins(CorePlugin { seed })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, lod: settings, ..MapsPlugin::default() })
+        .add_plugins(PhysicsPlugin::default())
+        .add_plugins(PathfindingPlugin)
+        .insert_resource(BridgeSpeed(1.0))
+        .insert_resource(Wander { on: true, range: 3.0, every: 120 })
+        .insert_resource(viewport)
+        .add_systems(FixedUpdate, (wander_system.before(PathSet::Queue), bridge_system.after(PathSet::Follow)));
+    // Startup allocates the LOD textures: run it now, so reads before the first frame see the textures.
+    app.world_mut().run_schedule(bevy_app::Startup);
+    app
+}
+
 pub struct PathsHost {
     pub app: App,
     pub resumed: bool,
     n: u32,
     seed: u64,
+    /// The route grid shown, 0..=3.
+    level: u32,
+    /// Size in cells of the walkers spawned by respawn; None for the random sizes 1 to 4.
+    body_size: Option<f32>,
     rolling: [VecDeque<f64>; 2],
 }
 
-/// N bodies (random colour, Ground or Crowd, size 1 to 4, density 0.5 to 2), 8 random rocks (size 10 to 30,
-/// alternately small (GROUND) and high (BOTH)) and one wall of high rocks across the middle with a gap
-/// between y = 6 m and y = 10 m.
-fn spawn_world(world: &mut World, n: u32, seed: u64) {
+/// N bodies (random colour, Ground or Crowd, size 1 to 4 cells unless `body_size` is set, density 0.5 to 2),
+/// 8 random rocks (size 10 to 30, alternately small (GROUND) and high (BOTH)) and one wall of high rocks across
+/// the middle with a gap between y = 6 m and y = 10 m.
+fn spawn_world(world: &mut World, n: u32, seed: u64, body_size: Option<f32>) {
     let mut rng = SimRng::from_seed(seed);
     let (wm, hm) = (25.6f32, 16.0f32);
     for _ in 0..n {
         let colour = Rgba8::rgb(rng.range_u32(40, 256) as u8, rng.range_u32(40, 256) as u8, rng.range_u32(40, 256) as u8);
         let layer = if rng.next_f32() < 0.5 { Layer::Ground } else { Layer::Crowd };
-        let size = rng.range_f32(1.0, 4.0);
+        let random_size = rng.range_f32(1.0, 4.0);
+        let size = body_size.unwrap_or(random_size);
         let density = rng.range_f32(0.5, 2.0);
         let pos = Vec2::new(rng.range_f32(0.5, wm - 0.5), rng.range_f32(0.5, hm - 0.5));
         spawn_body(world, pos, size, layer, density, 1.0, 2.0, Vec2::ZERO, colour);
@@ -114,27 +139,28 @@ fn spawn_world(world: &mut World, n: u32, seed: u64) {
 
 impl PathsHost {
     pub fn new(n: u32, seed: u64) -> Self {
-        let mut app = App::new();
-        app.add_plugins(TimePlugin)
-            .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
-            .add_plugins(PhysicsPlugin::default())
-            .add_plugins(PathfindingPlugin)
-            .insert_resource(BridgeSpeed(1.0))
-            .insert_resource(Wander { on: true, range: 3.0, every: 120 })
-            .add_systems(FixedUpdate, (wander_system.before(PathSet::Queue), bridge_system.after(PathSet::Follow)));
-        let mut host = PathsHost { app, resumed: true, n, seed, rolling: Default::default() };
+        let mut host = PathsHost { app: build_app(seed), resumed: true, n, seed, level: 3, body_size: None, rolling: Default::default() };
         host.respawn(n, seed);
         host
+    }
+
+    pub fn set_level(&mut self, level: u32) {
+        self.level = level.min(3);
+    }
+
+    /// Walkers spawned from now on (by respawn) get this size in cells; 0 or less restores the random sizes.
+    pub fn set_body_size(&mut self, cells: f32) {
+        self.body_size = if cells > 0.0 { Some(cells) } else { None };
     }
 
     /// Own count and seed: the Paths tab does not follow the top bar's N.
     pub fn respawn(&mut self, n: u32, seed: u64) {
         self.n = n;
         self.seed = seed;
+        let body_size = self.body_size;
         let world = self.app.world_mut();
         despawn_all(world);
-        spawn_world(world, n, seed);
+        spawn_world(world, n, seed, body_size);
         log::push("info", format!("paths: {n} bodies, seed {seed}"));
     }
 
@@ -215,49 +241,36 @@ impl PathsHost {
             "fast_paths": m.fast_paths,
             "astar": m.astar,
             "failed": m.failed,
+            "level": self.level,
+            "solves_per_level": m.solves_per_level,
+            "refined": m.refined,
             "max_expanded": m.max_expanded,
             "config": { "block_density": c.block_density, "budget": c.budget, "fast_path_cost": c.fast_path_cost },
         })
     }
 
-    /// RGBA bytes, 256 x 160 texels: nav node shade per layer (opt 0 Ground, 1 Crowd), walls dark red,
-    /// bodies of that layer drawn over their footprints.
-    pub fn view(&mut self, opt: u32) -> Vec<u8> {
-        let cl = if opt == 0 { CollisionLayer::Ground } else { CollisionLayer::Crowd };
-        let ws = *self.app.world().resource::<WorldSize>();
-        let mut pic = vec![DARK; (ws.w * ws.h) as usize];
-        {
-            let nav = self.app.world().resource::<NavGrid>();
-            let layer = &nav.layers[cl as usize];
-            let nn = pathfinding::NODE as i32;
-            for y in 0..ws.h as i32 {
-                for x in 0..ws.w as i32 {
-                    let (nx, ny) = (x / nn, y / nn);
-                    let i = (y as u32 * ws.w + x as u32) as usize;
-                    pic[i] = if layer.blocked(nx, ny) {
-                        [120, 20, 20, 255]
-                    } else {
-                        let g = (255.0 / (1.0 + layer.cost[layer.idx(nx, ny)])) as u8;
-                        [g, g, g, 255]
-                    };
-                }
+    /// RGBA bytes, 256 x 160 cells: the picked level's route grid for a layer (opt 0 Ground, 1 Crowd). Every cell shows
+    /// the node that holds it, so lower levels look blockier: a wall is dark red, the rest is darker the more it costs.
+    pub fn view(&self, opt: u32) -> Vec<u8> {
+        let w = self.app.world();
+        let ws = *w.resource::<WorldSize>();
+        let st = w.resource::<LodState>();
+        let lod = Lod::ALL[self.level as usize];
+        let layer = &w.resource::<NavGrid>().layers[layer_of(opt) as usize][self.level as usize];
+        let mut out = Vec::with_capacity((ws.w * ws.h * 4) as usize);
+        for y in 0..ws.h as i32 {
+            for x in 0..ws.w as i32 {
+                let node = lod.texel_of(IVec2::new(x, y));
+                let px = if layer.blocked(st, node) {
+                    [120, 20, 20, 255]
+                } else {
+                    let g = (255.0 / (1.0 + layer.cost_at(node))) as u8;
+                    [g, g, g, 255]
+                };
+                out.extend_from_slice(&px);
             }
         }
-        let world = self.app.world_mut();
-        let mut q = world.query::<(&Transform2, &Render)>();
-        for (t, r) in q.iter(world) {
-            if collision_of(t.layer.group()) != cl {
-                continue;
-            }
-            let c = r.color();
-            let px = [c.r, c.g, c.b, 255];
-            let fp = footprint(t.pos, t.size, ws);
-            for y in fp.y0..fp.y1 {
-                let row = (y as u32 * ws.w) as usize;
-                pic[row + fp.x0 as usize..row + fp.x1 as usize].fill(px);
-            }
-        }
-        pic.into_iter().flatten().collect()
+        out
     }
 
     /// Bodies of the chosen layer with their path: [{x, y, status, goal, nodes, cursor}] (metres).
@@ -286,6 +299,7 @@ impl PathsHost {
                 "goal": [req.goal.x, req.goal.y],
                 "nodes": nodes,
                 "cursor": path.map_or(0, |p| p.cursor),
+                "lod": path.map_or(3, |p| p.lod.0),
             }));
         }
         Value::Array(out)

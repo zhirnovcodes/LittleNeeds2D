@@ -221,6 +221,11 @@ pub fn static_index_system(
     m.static_overflow = index.overflowed;
 }
 
+/// What static_raster_system rasterised this tick: (level, chunk rect in cells). Cleared at the start of every
+/// static_raster_system run (MapsSet::Bake, every tick). physics redoes its density on exactly these jobs.
+#[derive(Resource, Default, Debug)]
+pub struct RasterJobs(pub Vec<(Lod, TexRect)>);
+
 /// Every tick: redoes the rasters of the exposed windows. When the index changed (or the textures were reallocated),
 /// every active window is redone. Serial.
 pub fn static_raster_system(
@@ -230,6 +235,7 @@ pub fn static_raster_system(
     mut base: ResMut<StaticBase>,
     mut exposed: MessageReader<ChunksExposed>,
     mut m: ResMut<MapsMetrics>,
+    mut jobs_out: ResMut<RasterJobs>,
     mut seen: Local<Option<(u64, u32)>>,
     mut sc: Local<RasterScratch>,
 ) {
@@ -241,6 +247,7 @@ pub fn static_raster_system(
     } else {
         msgs.iter().map(|e| (e.lod, e.rect)).collect()
     };
+    jobs_out.0.clear();
     let chunk = CHUNK_CELLS;
     let RasterScratch { cells: scratch, ids } = &mut *sc;
     for (lod, rect) in jobs {
@@ -260,6 +267,7 @@ pub fn static_raster_system(
                     }
                 });
                 m.raster_chunks += 1;
+                jobs_out.0.push((lod, c));
                 cx += chunk;
             }
             cy += chunk;

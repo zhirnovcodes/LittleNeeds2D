@@ -1,8 +1,13 @@
+# One build only: always release, also without --release.
+[build]
+release = true
+
 [watch]
 watch = ["../core/src", "../maps/src", "../actions/src", "../physics/src", "../pathfinding/src", "../vision/src", "src", "index.html"]
 
-# Runs the workspace tests before every build. A failing test fails the build, by design.
+# Runs the workspace tests before every build, with the same command as a full test run, so both share one build
+# (--exclude or -p would change Bevy's features and compile a second copy). A failing test fails the build, by design.
 [[hooks]]
 stage = "pre_build"
 command = "cargo"
-command_arguments = ["test", "--manifest-path", "../../Cargo.toml", "--workspace", "--exclude", "testbed", "--release"]
+command_arguments = ["test", "--manifest-path", "../../Cargo.toml", "--workspace", "--release"]

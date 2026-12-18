@@ -35,7 +35,7 @@ pub use presence::Presence32;
 pub use rocks::{perlin2, rock_bits_system, rock_bucket, RockBits, RockColour};
 pub use shape::{blob_depth, BlobShape};
 pub use statics::{
-    base_version_changed, statics_changed, static_index_system, static_raster_system, MapStatic, StaticBase,
+    base_version_changed, statics_changed, static_index_system, static_raster_system, MapStatic, RasterJobs, StaticBase,
     StaticEntry, StaticIndex,
 };
 pub use tiles::{run_fill, FillMode, TileBins, TileId, TileWriter};

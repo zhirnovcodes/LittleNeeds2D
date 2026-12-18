@@ -2,12 +2,15 @@ use bevy_ecs::prelude::{Query, Res, ResMut, Without};
 use bevy_ecs::system::Local;
 use bevy_platform::time::Instant;
 use ln_core::{SimRng, Transform2, Vec2};
+use lod::LodState;
+use ln_core::{rot_from_velocity, to_texel, Lod};
 use maps::{collision_of, DensityMap, MapStatic, PushOutMap, WorldSize};
 
 use crate::components::{Dynamic, MoveIntent, PushSmooth, RigidBody};
 use crate::config::PhysicsConfig;
 use crate::plugin::PhysicsMetrics;
 use crate::push_out::{mean_density_at, sample_push_at, Coverage};
+use std::f32::consts::{PI, TAU};
 
 /// Below this, a body with no intent and no push snaps to rest (P3).
 const REST_SPEED: f32 = 0.001;
@@ -53,11 +56,18 @@ fn clamp_len(v: Vec2, max: f32) -> Vec2 {
     if len > max { v * (max / len) } else { v }
 }
 
-/// Friction, push shift (divided by inertia, never into velocity), integration and the world bounds (4.4).
+/// Wraps an angle into (-pi, pi], the range of Transform2.rot.
+fn wrap_angle(a: f32) -> f32 {
+    PI - (PI - a).rem_euclid(TAU)
+}
+
+/// Friction, push shift (divided by inertia, never into velocity), integration, facing (P-D3) and the world bounds (4.4).
+/// A body works at its finest level, resolve(3) of its centre cell.
 pub fn dynamics_system(
     cfg: Res<PhysicsConfig>,
     time: Res<bevy_time::Time>,
     ws: Res<WorldSize>,
+    st: Res<LodState>,
     density: Res<DensityMap>,
     push: Res<PushOutMap>,
     mut rng: bevy_ecs::system::Local<SimRng>,
@@ -73,12 +83,15 @@ pub fn dynamics_system(
     let base = *base.get_or_insert_with(|| rng.next_u64());
     let (wm, hm) = (ws.w as f32 / 10.0, ws.h as f32 / 10.0);
     let mut max_speed = 0.0f32;
+    m.bodies_per_level = [0; 4];
     for (e, mut t, mut d, mut smooth, rb, intent) in &mut q {
         let cl = collision_of(t.layer.group());
-        let cov = Coverage::new(t.pos, t.size, *ws);
-        let sample = sample_push_at(&push, cl, cov);
+        let lod: Lod = st.resolve(3, to_texel(t.pos));
+        m.bodies_per_level[lod.0 as usize] += 1;
+        let cov = Coverage::new(t.pos, t.size, lod, *ws);
+        let sample = sample_push_at(&push, &st, cl, cov);
         let mut p = sample * cfg.push;
-        let overlap = (mean_density_at(&density, cl, cov) - rb.density * cov.self_share(cfg.edge_share)).max(0.0);
+        let overlap = (mean_density_at(&density, &st, cl, cov) - rb.density * cov.self_share(cfg.edge_share)).max(0.0);
         // 4.3 stacked bodies: a push weaker than the jitter itself is "nearly 0", so the jitter replaces it.
         let jit = cfg.jitter * overlap;
         if overlap > MIN_OVERLAP && p.length() < jit {
@@ -128,6 +141,16 @@ pub fn dynamics_system(
 
         t.pos = pos;
         d.velocity = v;
+        // Facing from the velocity only (P-D3); a turn is at most max_turn_rad_s x dt when that is on.
+        let prev = t.rot;
+        let mut turn = wrap_angle(rot_from_velocity(v, prev, cfg.min_turn_speed) - prev);
+        if cfg.max_turn_rad_s > 0.0 {
+            let lim = cfg.max_turn_rad_s * dt;
+            turn = turn.clamp(-lim, lim);
+        }
+        if turn != 0.0 {
+            t.rot = wrap_angle(prev + turn);
+        }
         max_speed = max_speed.max(v.length());
     }
     m.max_speed = max_speed;

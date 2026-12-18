@@ -17,7 +17,7 @@ use crate::nutrition::{nutrition_map_fill_system, NutritionMap};
 use crate::position_hash::{position_hash_system, PositionHash};
 use crate::presence::Presence32;
 use crate::rocks::{rock_bits_system, RockBits, RockColour};
-use crate::statics::{base_version_changed, static_index_system, static_raster_system, statics_changed, StaticBase, StaticIndex};
+use crate::statics::{base_version_changed, static_index_system, static_raster_system, statics_changed, RasterJobs, StaticBase, StaticIndex};
 use crate::tiles::FillMode;
 
 /// Size, comfort cadence, LOD settings. Default: 256 x 160 texels, comfort every 15 ticks (0.5 sim s), offset 0, LOD
@@ -191,6 +191,7 @@ impl Plugin for MapsPlugin {
             .insert_resource(RockBits::new(ws))
             .insert_resource(self.rock_colour)
             .init_resource::<FillMode>()
+            .init_resource::<RasterJobs>()
             .init_resource::<ColourPasses>()
             .init_resource::<MapsMetrics>()
             .configure_sets(FixedUpdate, (MapsSet::Bake, MapsSet::Hash).chain().in_set(TickSet::Physics))

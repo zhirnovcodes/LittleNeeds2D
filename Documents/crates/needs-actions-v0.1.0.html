@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>needs, actions v0.1.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-18 · rev 2 · v0.1.0 build step 4 (second half)</span>
+<h1>needs, actions v0.1.0: far targets, and bites that work at every level</h1>
+<div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0"><b>Rev 2 (2026-12-18): testbed.</b> The Actions tab shows the bite map. The level picker sets the level the simulation calculates at, not only the level drawn. No zoom and no viewport control: every level fills the whole map. This needs one small lod setting, <code>min_shift</code> (section 7, test O12, decision T-D1).</div>
+<p class="lead">needs starts reading <code>LongVisionResult</code>: when the near scan has no match for a colour, the long-range match is used. actions moves its <code>BiteMap</code> to <code>LodTex</code> and reads food and colour at each cell's finest level. Attack bites are weakened by cover, sized so that they work the same at every level. Tracking reuses vision's scan. With LOD off, the only changes in behaviour are the ones listed in section 5.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> needs (near + long lookup, one metric), actions (<code>BiteMap</code> per level, bite strength, tracking, flee cover), one small public function in vision, one setting in lod (<code>min_shift</code>), the Needs and Actions tabs, both <code>examples/run.rs</code>, tests N9–N11, O12 and A16–A21, READMEs.</li>
+<li><b>No change:</b> need_based_ai. <code>Decision</code> keeps its fields, and <code>order_of</code> already passes the target's position, layer and colour.</li>
+<li><b>Out:</b> giving species <code>LongRangeVision</code> (dna and creatures, step 5); <code>DnaMap</code> per level (step 5); LOD settings in sim and game (step 6). Until step 5 no sim creature has long-range vision, so there the needs half changes nothing yet.</li>
+<li><b>Dependencies:</b> actions gains <code>lod</code> (today only a dev-dependency) and <code>vision</code>. needs gains nothing.</li>
+<li><b>Bevy first:</b> systems, sets, <code>par_iter_mut</code>, <code>Parallel</code> buffers and messages stay as they are. Bevy has no CPU grid with levels, so the bite map uses our <code>LodTex</code>.</li>
+</ul>
+<p><b>Words.</b> A <i>cell</i> is 0.1 m. A level-k <i>texel</i> is <code>cpt(k)</code> cells per side (8, 4, 2, 1 for levels 0–3). A cell's <i>hi</i> is its finest level: 3 near the camera, 0 far away, and always 3 with LOD off. <i>Presence</i> (0–15) is the share of a texel that a colour fills. Grass lowers it.</p>
+
+<h2>2. needs</h2>
+<h3>2.1 Near first, then long</h3>
+<pre>/// What a creature sees: the near result, and the long one if it has LongRangeVision.
+#[derive(Clone, Copy)]
+pub struct Seen&lt;'a&gt; { pub near: &amp;'a VisionResult, pub long: Option&lt;&amp;'a LongVisionResult&gt; }
+
+/// The near hit if it has a position, else the long hit if it has one, else the near hit (count 0).
+/// The flag is true when the long hit was used. None: the colour is not registered.
+pub fn find_hit&lt;'a&gt;(mask: ColorMask, group: LayerGroup, targets: &amp;VisionTargets, seen: Seen&lt;'a&gt;)
+    -&gt; Option&lt;(&amp;'a VisionHit, bool)&gt;;
+
+pub fn choose(ads, targets, seen: Seen, stats, curves, current, pos, cfg) -&gt; Choice;
+pub struct Choice { pub decision: Decision, pub forced: bool, pub long: bool }
+// decide() takes Seen as well and returns Choice.decision</pre>
+<p>Both results answer the same <code>VisionTargets</code> by index, so one lookup serves both. The near hit wins even when the long one is closer, because the near scan runs twice as often (every 15 ticks against 30) and reads fine texels.</p>
+<p><code>score_system</code> adds <code>Option&lt;&amp;LongVisionResult&gt;</code> to its query. <code>NeedsMetrics</code> gains <code>long: u32</code>: decisions this tick whose target came from the long result. <code>attach_system</code>, <code>interrupt_system</code>, <code>NeedsConfig</code> and the sets do not change.</p>
+
+<h3>2.2 What this does to choices</h3>
+<ul>
+<li><b>The formula is unchanged:</b> W = colour × stat × distance. An advertiser's <code>atten</code> (the distance at which its weight reaches 0) already decides how far an action is worth going. An advertiser with <code>atten</code> 4 m ignores food at 12 m, so no new setting is needed (N-D2).</li>
+<li><b>Forced actions ignore <code>atten</code>, as in v0.</b> A starving creature now walks to food that only its long-range vision sees. A creature forced to flee keeps fleeing while its long-range vision still sees the danger, until its Safety recovers below the forcing level.</li>
+<li><b>Counts are approximate far away.</b> Presence rounds up, so a single 1-cell animal counts as 4.3 cells in a level-0 texel. With <code>full_count</code> 12 its colour weight is 0.36 instead of 0.08.</li>
+<li><b>Long walks come in pieces.</b> need_based_ai cancels an action after 10 s. needs then scores again and usually orders the same trip from the new position.</li>
+</ul>
+
+<h2>3. actions: the bite map</h2>
+<h3>3.1 Data</h3>
+<pre>#[derive(Resource)]
+pub struct BiteMap {
+    pub hurt: [LodTex&lt;f32&gt;; 2],   // Health a body loses if it lies wholly in this texel
+    pub want: [LodTex&lt;f32&gt;; 2],   // food asked from this texel, in total (same unit as NutritionMap)
+    pub dirty: Vec&lt;(CollisionLayer, Lod, IVec2)&gt;,   // texels stamped this tick
+}
+pub struct Bite {
+    pub cell: IVec2, pub layer: CollisionLayer, pub size: u8,   // the square, in cells, as v0
+    pub power: f32,   // most food the bite takes (ActionRates.bite_power)
+    pub hurt: f32,    // Health: bite_power × hit_factor for Attack, 0 for Eat (A-D2)
+}</pre>
+<p>Each bite writes, and is read, only at its cells' hi level. The map is <b>not downsampled</b>, because nobody reads it at a coarser level. The crates page listed a Sum downsample, which would be wasted work every tick (A-D3).</p>
+
+<h3>3.2 Stamp and apply</h3>
+<p>All three steps split a rectangle into hi-level texels with maps' <code>for_hi_texels</code>. It gives each texel once, with the number of the rectangle's cells inside it, and is correct across zone borders.</p>
+<pre>stamp   for each texel t the bite square touches:   hurt[t] += bite.hurt
+                                                    want[t] += power / size² × cells of the square in t
+body    loss = Σt (hurt[t] − own hurt in t) × body cells in t / body cells
+actor   gain = Σt min(food[t], want[t]) × own want in t / want[t]
+food    loss = Σt min(food[t], want[t]) × own food in t / food[t]        // food = NutritionMap at hi</pre>
+<ul>
+<li>On level 3 a texel is one cell and these are v0's formulas. Food is exact at every level: what the biters gain is what the food loses.</li>
+<li>On a coarse level the bite covers whole texels, so it reaches its target anywhere inside the texel. That is needed because the target's position is only known to the texel.</li>
+<li><code>dirty</code> stores the level and texel, not the square. The camera may move before the next tick, and the same cells would then map to another level and leave old bites behind.</li>
+<li>When <code>dirty</code> is empty, the creature and food passes return at once.</li>
+</ul>
+
+<h3>3.3 How hard a bite hits</h3>
+<p>The crates page says power × presence / 15. On level 3 that is right: a minnow under thick weed has presence 5, so the bite does a third. On level 0 it fails, because presence there also measures how little of the texel a small animal fills. A lone 2 × 2 minnow has presence 1, so each bite would do 1/15 of its power, and attacks far from the camera would almost never kill. The proposed rule turns presence back into cells first (A-D1):</p>
+<pre>/// p: presence of the target's colour in its texel. n2: cells in the texel. size: the bite square's side.
+pub fn hit_factor(p: u8, n2: u32, size: u8) -&gt; f32 {
+    let m = p as f32 / 15.0 * n2 as f32;          // cells of that colour in the texel
+    let a = (size as f32).powi(2);                // cells the bite covers
+    m.min(1.0).min(a / m)                         // cover, then the bite shared over those cells
+}   // callers never pass p = 0. A target without a colour uses m = n2.</pre>
+<table><tr><th>Case</th><th>p</th><th>Bite</th><th>Page rule</th><th>New rule: share of power lost per bite</th></tr>
+<tr><td>Level 3, in the open</td><td>15</td><td>any</td><td>1</td><td>1</td></tr>
+<tr><td>Level 3, under weed (hide 0.7)</td><td>5</td><td>any</td><td>0.33</td><td>0.33</td></tr>
+<tr><td>Level 2, 2 × 2 minnow filling the texel</td><td>15</td><td>1 × 1</td><td>1</td><td>0.25, as v0 (1 of its 4 cells bitten)</td></tr>
+<tr><td>Level 0, one 2 × 2 minnow</td><td>1</td><td>3 × 3</td><td>0.07</td><td>1, as v0 (all 4 cells bitten)</td></tr>
+<tr><td>Level 0, one 2 × 2 minnow</td><td>1</td><td>1 × 1</td><td>0.07</td><td>0.23 (v0: 0.25)</td></tr>
+<tr><td>Level 0, a texel full of minnows</td><td>15</td><td>3 × 3</td><td>1 to each of them</td><td>0.14 to each (9 of 64 cells)</td></tr></table>
+<p><b>Limits on coarse levels.</b> Grass protects a small animal fully on level 3, partly on level 2, and hardly at all on levels 1 and 0. A bite there also hurts animals of other colours in the same texel, as v0's square did within its cells.</p>
+
+<h2>4. actions: reading through LOD</h2>
+<pre>// vision::scan, new and public: the target's presence in the cell's hi texel, minus what the viewer itself wrote there.
+pub fn seen_at(map: &amp;ColorMap, st: &amp;LodState, v: &amp;View, t: &amp;VisionTarget, cell: IVec2) -&gt; (u8, Lod);
+
+ActionInput, Ctx   + st: &amp;LodState, own: TexRect /* footprint */, own_colour: Option&lt;(LayerGroup, u8)&gt; /* from Render */
+run_system         + Res&lt;LodState&gt;, Option&lt;&amp;Render&gt; in the query</pre>
+<table><tr><th>Where</th><th>v0</th><th>v0.1.0</th></tr>
+<tr><td>Tracking (<code>io.rs</code>)</td><td>Own loop over level-3 cells within <code>track_radius</code></td><td>If <code>seen_at</code> still finds the colour in the target's texel, the target stays. Otherwise <code>vision::scan</code> runs, centred on the last position, with radius <code>track_radius</code> and this one target. Same levels and weights as near vision, and the hand-written loop goes away. The actor's own colour is ignored, so a creature following its own kind no longer tracks itself.</td></tr>
+<tr><td>Eat bite</td><td>Food at the level-3 cell</td><td><code>NutritionMap::read</code> at the cell's hi level. <code>hurt</code> = 0.</td></tr>
+<tr><td>Attack bite: is the prey there?</td><td>Any colour in the cell</td><td>The <b>target's</b> colour in the texel (<code>seen_at</code> &gt; 0). Coarse texels nearly always hold some colour, so the v0 test would never end. A target without a colour keeps the v0 test.</td></tr>
+<tr><td>Attack bite: when it ends</td><td>Cell empty, or food there</td><td>When the target's colour is gone, tracking looks once more, at once. If it finds the prey, the attack follows it; if not, the attack succeeds and Eat comes next. Food ends an attack only if the target has no colour: on a coarse level, algae nearby would otherwise stop every attack after one bite.</td></tr>
+<tr><td>Flee cover (<code>move_to.rs</code>)</td><td>+ <code>cover_bonus</code> if the cell has any colour</td><td>+ <code>cover_bonus</code> × total presence / 15 at hi, so thin cover counts less.</td></tr>
+<tr><td>PathTo, Sleep, Intercourse, DropPoop, Idle</td><td colspan="2">No change. Pathfinding already picks its own level.</td></tr></table>
+
+<h3>Schedule (TickSet::Behaviour)</h3>
+<table><tr><th>Set</th><th>Systems</th></tr>
+<tr><td>ActionSet::Attach</td><td><b>bite_ensure_system</b> (new: reallocates when <code>LodState.generation</code> changes, and clears <code>dirty</code>), attach_system</td></tr>
+<tr><td>ActionSet::Run</td><td>run_system, parallel, writes only the creature itself</td></tr>
+<tr><td>ActionSet::Stamp</td><td>stamp_system, the single writer of <code>BiteMap</code></td></tr>
+<tr><td>ActionSet::Apply</td><td>apply_creatures, apply_food, despawn_eaten, emit_spawns</td></tr></table>
+<p><code>ActionsMetrics</code> gains <code>bites_per_level: [u32; 4]</code> and <code>bytes_bite: [usize; 4]</code>. <code>ActionsConfig</code> and <code>ActionRates</code> do not change, so species files still load.</p>
+<p><b>Memory:</b> <code>BiteMap</code> is 16 B per texel over all levels: 5.2 MB for 1024² and 10 MB for 4096² (zoom_max 8), and 0.7 MB with LOD off at 256 × 160, as in v0.</p>
+
+<h2>5. What changes with LOD off</h2>
+<ol>
+<li>Attack bites on a target under grass are weaker (presence / 15).</li>
+<li>Eat bites no longer hurt animals on the same cells (A-D2).</li>
+<li>An attack follows its own prey's colour instead of any colour, and looks again before it ends.</li>
+<li>A creature no longer tracks its own colour.</li>
+<li>Creatures given <code>LongRangeVision</code> act on far targets.</li>
+</ol>
+
+<h2>6. Files</h2>
+<pre>crates/needs/src/score.rs      Seen, Choice, find_hit, choose, decide
+crates/needs/src/plugin.rs     query + metric            tests/n9_n11.rs  new
+crates/vision/src/scan.rs      seen_at
+crates/lod/src/settings.rs     min_shift                 tests/o1_o11.rs  + O12
+crates/actions/src/bite.rs     BiteMap, Bite, hit_factor, stamp, apply, bite_ensure_system
+crates/actions/src/io.rs       ActionInput, tracking through vision::scan
+crates/actions/src/subs/       bite.rs, move_to.rs
+crates/actions/src/{chain,plugin}.rs, Cargo.toml         tests/a16_a21.rs new
+crates/testbed/src/{needs,actions,ai}_host.rs, index.html</pre>
+
+<h2>7. Testbed</h2>
+<p>Both tabs are laid out like the Maps tab: the whole 256 × 160 map is on screen and every level fills all of it. There is no zoom, no camera and no viewport control. N and seed are adjustable as in v0. A slider fades between the entities and the map, and the status line shows frame time split into simulation and drawing.</p>
+<h3>7.1 The level picker sets the level of the calculation</h3>
+<p>Picking 3, 2, 1 or 0 makes that level the finest one everywhere on the map. Every system in the tab then works at it: physics, vision, tracking, the food map, stamping and applying bites. The map view shows the same level. The creatures stay as they are, so you can switch while they run and compare.</p>
+<pre>// lod: LodSettings gains one field. Default 0, so nothing else changes.
+pub min_shift: u8,      // 0..=3. Every zone is at least this many levels coarser.
+shift_of(zoom, s, world) = max(v0.1.0 result, s.min_shift)
+
+picked level k  →  min_shift = 3 − k  →  hi = k in every cell; levels k … 0 are filled, finer ones are off</pre>
+<p>The zoom can't do this: on a map this small, the windows of levels 1 to 3 all cover the whole map, so zooming out jumps from level 3 straight to level 0. Changing <code>min_shift</code> goes through the existing settings-changed path in lod, which reallocates the maps and refills them on the next tick.</p>
+<h3>7.2 Actions tab: the bite map</h3>
+<ul>
+<li><b>Map views:</b> bite hurt, bite want, food, colour. A Ground / Crowd switch picks the collision layer (for colour: Lower / Higher).</li>
+<li><b>Bite hurt</b> runs from black through red to yellow, <b>bite want</b> from black to green. Each texel is drawn at its real size, so at level 0 one bite lights up an 8 × 8-cell block.</li>
+<li><b>Fading trail:</b> a bite lives in the map for one tick, too short to see. The tab keeps its own copy and fades it over 0.5 s. With the trail off, or when paused, the view shows exactly what <code>BiteMap</code> holds now.</li>
+<li><b>Hover</b> a texel: its level, hurt, want, food and colours.</li>
+<li><b>Selected creature:</b> its bite square in cells, the texels actually stamped, its target, and the presence and <code>hit_factor</code> of its last bite.</li>
+<li><b>Metrics:</b> bites per level, kills, bytes of the bite map. <b>Log:</b> kills, failures, reallocations.</li>
+</ul>
+<h3>7.3 Needs tab</h3>
+<ul>
+<li>A long-range switch and range slider (cells) for the selected creature.</li>
+<li>Its score table marks each row near, long or unseen. A line runs to the chosen target, dashed when it came from the long result. Metric: long decisions.</li>
+</ul>
+
+<h2>8. examples/run.rs</h2>
+<p>Both accept <code>--lod --world 1024 --zoom 6</code>, with the camera on a fixed path. needs adds <code>--long &lt;cells&gt;</code> and prints <code>long</code>. actions prints <code>bites_per_level</code> and <code>bytes_bite</code>. Output is JSON lines only.</p>
+
+<h2>9. Tests</h2>
+<p>These follow the tests skill: guarantees only, at most 3 frames, fixed set-ups, exact values. LOD-on tests use maps' layout: a 2048² map, zoom 8, camera at cell (1024, 1024). The crates page's A11 becomes A16 and A17, because the v0 tests already use A11–A15.</p>
+<table><tr><th>Id</th><th>Passes when</th><th>How</th></tr>
+<tr><td>N9</td><td>A near hit wins over a long hit</td><td>Pure. Near hit at 3 m, long hit for the same target at 2 m: the decision's target is the near cell, and <code>long</code> is false.</td></tr>
+<tr><td>N10</td><td>Without a near match the long hit is scored by the same formula</td><td>Pure. Near empty, long hit at 12 m, count 6, <code>full_count</code> 12. With <code>atten</code> 24 the score is 0.5 × stat weight × 0.5, the target is the long cell and <code>long</code> is true. With <code>atten</code> 10: Wander.</td></tr>
+<tr><td>N11</td><td>Vision's long result reaches needs</td><td>App, all cadences 1, LOD off. A hungry creature with near range 15 and long range 100 cells, algae 5 m away. Within 3 ticks the decision is Eat, its target is on the algae, and <code>metrics.long</code> is 1.</td></tr>
+<tr><td>O12</td><td><code>min_shift</code> sets the finest level everywhere</td><td>Pure. The testbed's settings on a 256 × 160 map, <code>min_shift</code> 0, 1, 2, 3: <code>hi_at</code> is 3, 2, 1, 0 at the centre and at all four corners, and <code>has_rect</code> of that level is the whole map.</td></tr>
+<tr><td>A16</td><td><code>hit_factor</code> matches its formula</td><td>Pure. The six rows of the table in 3.3 (1e-4).</td></tr>
+<tr><td>A17</td><td>An attack bite is written and felt at the cell's hi level</td><td>App, 1 tick, prey in zone B (level 2), Attack set at its Bite step. <code>hurt</code> at the level-2 texel is bite_power × hit_factor, and level 3 has no value there. The prey's Health falls by hurt × its share in the stamped texels. The attacker loses none.</td></tr>
+<tr><td>A18</td><td>Food is conserved at every level, and an Eat bite hurts nobody</td><td>App, 1 tick, injected Eat bites: one in zone D, one across the zone A/B border. The actor's gain equals the food's loss (1e-4) and is at most the power. The Health of a creature in the same texel is unchanged.</td></tr>
+<tr><td>A19</td><td>No old bite survives a camera move</td><td>App, 2 ticks. A bite just inside zone A, then the camera moves so that the cell is in zone B: every texel of <code>hurt</code> and <code>want</code> at every level is 0.</td></tr>
+<tr><td>A20</td><td>Tracking works on a coarse level and ignores the actor's own colour</td><td>Pure. Zone D, the prey's colour in the level-0 texel next to the target's: the target moves to that texel's centre cell. With only the actor's own presence of that colour there: the target stays.</td></tr>
+<tr><td>A21</td><td>An attack depends on the target's colour only</td><td>Pure. After one bite, with another colour and food in the texel and the prey's colour still there: Running. Prey's colour one cell away, not a tracking tick: the target moves and the state is Running. Prey's colour nowhere near: Success, with Eat next.</td></tr></table>
+<p><b>v0 tests.</b> Call sites change for <code>Seen</code>, the new <code>ActionInput</code> fields, <code>Bite.hurt</code> and the <code>BiteMap</code> reads (A1, A6, A7, A10, N3, N5, N7, N8). Their asserted values stay. A8 is rewritten: today it counts successes over 100 seeds, which the test rules forbid. The new A8 uses one fixed scene and expects the candidate point with the best score by the formula.</p>
+
+<h2>10. Decisions for you</h2>
+<p><b>N-D1 Near first, long only when near has nothing.</b> The alternative is to score both and take the better one. That lets an older, coarser position beat a fresh one. Recommended: near first.</p>
+<p><b>N-D2 No extra weight for long-range targets.</b> <code>atten</code> already sets how far each action is worth going. For creatures to use long-range vision, the species files need <code>atten</code> values beyond the near range (step 5). Recommended.</p>
+<p><b>A-D1 Bite strength by <code>hit_factor</code></b> instead of the crates page's power × presence / 15. It is the same on level 3, and keeps bites close to v0 strength on coarse levels. Recommended. With the page rule, attacks far from the camera would almost never kill.</p>
+<p><b>A-D2 Eat bites take food and hurt nobody.</b> In v0 a snail grazing hurts whoever shares its cells. On level 0 that area is 0.8 × 0.8 m, so grazing groups would kill each other. This also changes behaviour with LOD off. Recommended.</p>
+<p><b>A-D3 The bite map is not downsampled.</b> Nothing reads the coarser levels. Recommended.</p>
+<p><b>A-D4 An attack looks once more before it ends.</b> Otherwise prey that moves between two tracking ticks counts as killed. Recommended.</p>
+<p><b>A-D5 actions depends on vision,</b> to reuse its scan and own-colour rule. The alternative is a second copy of the level walk inside actions. Recommended: depend on vision.</p>
+<p><b>T-D1 The picker drives the simulation through <code>LodSettings.min_shift</code>.</b> The alternative is four copies of the simulation, one per level, which costs four times the work and can't switch one run. Recommended: one setting in lod. The Maps, Physics, Pathfinding, Vision and Stats tabs keep a picker that only changes the view; they can use the same setting later.</p>
+
+<h2>11. Definition of done</h2>
+<ul>
+<li><code>cargo test --workspace --release</code> passes, with N9–N11, O12, A16–A21 and the rewritten A8.</li>
+<li>Both examples print valid JSON, with and without <code>--lod</code>.</li>
+<li>The testbed builds with trunk and runs in the browser on localhost. On the Needs tab a creature with long-range vision heads for food outside its near circle. On the Actions tab, Eat and Attack work at each of the 4 picked levels, and the bite map shows their bites in texels of that level.</li>
+<li>No <code>level3</code> or <code>level3_mask</code> calls remain in <code>crates/actions/src</code>. The READMEs of needs and actions describe the new contract.</li>
+</ul>
+</body>
+</html>

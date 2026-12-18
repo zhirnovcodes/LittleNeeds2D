@@ -261,7 +261,7 @@ fn path_with(status: PathStatus, nodes: &[Vec2]) -> Path {
         v.push(*n);
     }
     // The goal the PathTo tests use (6, 2): a route counts only for its own goal.
-    Path { nodes: v, cursor: 0, status, goal: Vec2::new(6.0, 2.0), partial: false }
+    Path { nodes: v, cursor: 0, status, goal: Vec2::new(6.0, 2.0), partial: false, lod: ln_core::Lod::L3 }
 }
 
 fn empty_path() -> Path {
@@ -507,7 +507,9 @@ fn a3_attack_success_puts_eat_on_the_same_cell() {
 fn a4_cancel_mid_move() {
     let mut app = app();
     let c = creature(&mut app, (5.0, 5.0), 1.0, G, [50.0; 7], 1.0, true);
-    push(&mut app, c, order(WANDER, None));
+    // A Wander walking to a fixed point 4 m away (a random one can be so close that the move ends in one tick).
+    let walk = Sub::MoveTo { goal: Goal::Random { radius: 5.0 }, gait: Gait::Walk, point: Vec2::new(9.0, 5.0) };
+    set_running(&mut app, c, order(WANDER, None), &[walk]);
     push(&mut app, c, order(SLEEP, None));
     push(&mut app, c, order(WANDER, None));
     run_ticks(&mut app, 1);
@@ -746,16 +748,16 @@ fn a10_step_order_and_one_tick_trace() {
 fn a11_queue_order_force_and_full_queue() {
     let mut app = app();
     // The queue keeps push order, and the front starts on the next frame.
-    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
-    push(&mut app, c, order(WANDER, None));
+    let c = creature(&mut app, (8.0, 8.0), 1.0, G, [50.0, 10.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);
     push(&mut app, c, order(SLEEP, None));
+    push(&mut app, c, order(WANDER, None));
     push(&mut app, c, order(IDLE, None));
     let queued: Vec<ActionId> = chain_of(&app, c).queue.iter().map(|o| o.action).collect();
-    assert_eq!(queued, vec![WANDER, SLEEP, IDLE]);
+    assert_eq!(queued, vec![SLEEP, WANDER, IDLE]);
     app.update();
     let ch = chain_of(&app, c);
-    assert_eq!(ch.current_action(), Some(WANDER));
-    assert_eq!(ch.queue.iter().map(|o| o.action).collect::<Vec<_>>(), vec![SLEEP, IDLE]);
+    assert_eq!(ch.current_action(), Some(SLEEP));
+    assert_eq!(ch.queue.iter().map(|o| o.action).collect::<Vec<_>>(), vec![WANDER, IDLE]);
 
     // force(Idle) during a Sleep: Sleep stops, the queue is cleared, Idle runs.
     let s = creature(&mut app, (4.0, 4.0), 1.0, G, [50.0, 10.0, 50.0, 100.0, 50.0, 50.0, 0.0], 1.0, true);

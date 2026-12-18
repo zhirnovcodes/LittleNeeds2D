@@ -34,4 +34,4 @@ Stop and wait. Revise with small edits until the user approves. Tests need no se
 
 ## 3. Implementation (low-cost agent)
 
-After approval, spawn one `Agent` with `model: "haiku"` with the approved document path as its spec. It implements the crate, the host page and the tests, and runs `cargo test -p <crate>`. Review its work, report results honestly (failing tests included).
+After approval, spawn one `Agent` with `model: "haiku"` with the approved document path as its spec. It implements the crate, the host page and the tests, and runs `cargo test --workspace --release` (always the whole workspace and always release: `-p` or a debug build makes a second copy of Bevy in `target/`; add `--test <name>` to build and run one test file). Review its work, report results honestly (failing tests included).

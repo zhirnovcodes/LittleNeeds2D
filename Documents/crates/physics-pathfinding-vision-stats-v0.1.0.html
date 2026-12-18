@@ -54,7 +54,7 @@ PushOutMap { layers: [LodTex&lt;[f32; 3]&gt;; 2] } // [-gx, -gy, |g|], per cell,
 <p>This replaces v0's <code>density_bake_system</code> and its <code>base_version_changed</code> condition. The static index is maps'. physics looks up <code>RigidBody</code> and <code>BlobShape</code> by the entity each <code>StaticEntry</code> holds.</p>
 
 <h3>2.3 Push-out per level</h3>
-<p><b>Physics reads local index 3</b>, the finest level of each cell (<code>st.resolve(3, cell)</code> = hi). Bodies write density there, and push-out is computed there. <code>push_out_system</code> runs for each active level k over the texels whose cells have hi == k, plus a ring of 2 texels into the finer zone next to it, so a body on a zone border reads computed push under its whole footprint. Each texel is a gather that writes only itself, in parallel rows.</p>
+<p><b>Physics reads local index 3</b>, the finest level of each cell (<code>st.resolve(3, cell)</code> = hi). Bodies write density there, and push-out is computed there. <code>push_out_system</code> runs for each active level k over every texel of that level's window, including those under a finer zone, so a body of any size on a zone border reads computed push under its whole footprint. Each texel is a gather that writes only itself, in parallel blocks of rows. Texels whose four neighbours all have level k read that level's texture directly; only the texels at the border of the level's area look up each neighbour's level.</p>
 <pre>d(t)  = DensityMap.sample(st, k, centre cell of texel t)   // a neighbour with hi &lt; k reads its hi;
                                                           // same unit, so no seam
       = bank_density outside the world
@@ -85,7 +85,7 @@ PhysicsMetrics { /* v0 */ pub bodies_per_level: [u32; 4], pub raster_jobs: u32, 
 <pre>size_level(size) = coarsest k with cpt(k) ≤ size (cells)    // size = Transform2.size, in cells
                  = L0 for size ≥ 8, L1 for ≥ 4, L2 for ≥ 2, else L3
 NavConfig { /* v0 */ pub size_cells: [f32; 3] /* [8, 4, 2]: the thresholds for L0, L1, L2 */ }</pre>
-<p>A big pike (1 m, 10 cells) routes on 8-cell nodes, so gaps narrower than its body close. A minnow (1–2 cells) routes on fine nodes and slips through them. With a node no larger than the body, a free node always means room to pass.</p>
+<p>A big pike (1 m, 10 cells) routes on 8-cell nodes, so gaps that leave no whole 8-cell node free are closed to it. A minnow (1–2 cells) routes on fine nodes and slips through them. This is approximate: a node can be up to half the body's width, so a free node does not guarantee that the whole body fits. Push-out handles the rest.</p>
 <pre>pub struct NavLevel {
     pub lod: Lod,
     pub side: UVec2,              // nodes = texels of the level's window (LOD off: the map / cpt)
@@ -98,9 +98,9 @@ impl NavLevel { pub fn covers(&amp;self, st: &amp;LodState, node: IVec2) -&gt; b
 
 <h3>3.2 Solve and follow</h3>
 <ul>
-<li><b>Level choice (F-D2):</b> <code>want = size_level(size)</code>. The route level is <code>min(want, hi(start), hi(goal))</code>: the body's level if both ends have it, else the finer of the ends' finest levels. If the route level is coarser than <code>min(want, hi(start))</code>, the first leg (start → first waypoint) is solved again at that finer level and replaces it. The path is then cut to <code>MAX_NODES</code> with <code>partial = true</code>, so the body asks again when it reaches the end. Near the camera a body nearly always routes at its own level.</li>
+<li><b>Level choice (F-D2):</b> <code>want = size_level(size)</code>. The route level is <code>min(want, hi(start), hi(goal))</code>: the body's level if both ends have it, else the coarser of the ends' finest levels. If the route level is coarser than <code>min(want, hi(start))</code>, the first leg (start → first waypoint) is solved again at that finer level and replaces it. If the first waypoint is outside the finer level's window, the leg goes to the last point inside the window on the straight line to it, and the whole coarse route follows. If the leg can't be solved, the coarse route stays. The path is then cut to <code>MAX_NODES</code> with <code>partial = true</code>, so the body asks again when it reaches the end. Near the camera a body nearly always routes at its own level.</li>
 <li><code>solve</code> takes <code>&amp;NavLevel</code>. A* and <code>line_clear</code> work in node coordinates of that level. <code>node_of</code> and <code>node_centre</code> take the level. <code>Scratch</code> is sized for the largest level.</li>
-<li><code>Path</code> gains <code>lod: Lod</code> (the level of its first leg). <code>follow_system</code> checks walls at that level, or at the body's finest level if that is coarser.</li>
+<li><code>Path</code> gains <code>lod: Lod</code> (the level of its first leg). <code>follow_system</code> checks walls at that level, or at the finest level that both the body and its next node have if that is coarser.</li>
 <li><code>PathMetrics</code> gains <code>solves_per_level: [u32; 4]</code> and <code>refined: u32</code>. <code>max_expanded</code> shows the cost of fine levels.</li>
 </ul>
 
@@ -114,7 +114,7 @@ dist     = |texel centre − viewer| in metres</pre>
 <p><b>The viewer itself (V-D2).</b> At level 3 the own footprint is skipped, as in v0. At a coarser level that would hide everything in a texel 0.8 m wide. So in the texels its footprint covers, the viewer's own presence <code>ceil(15 × share)</code> is subtracted from its own bucket instead. maps' write rule gives the same number.</p>
 <pre>// core: VisionHit changes (V-D1)
 pub struct VisionHit { pub count: f32 /* was u32 */, pub nearest: Option&lt;IVec2&gt; /* a cell */, pub dist: f32, pub lod: Lod }</pre>
-<p>Rows still run top to bottom and left to right, finest level first, so a tie keeps the first texel. <code>VisionMetrics</code> gains <code>texels_per_level: [u64; 4]</code>.</p>
+<p>Rows still run top to bottom and left to right, finest level first, so a tie keeps the first texel. Each level's area is one rect minus the finer level's rect. The scan therefore finds the texels of a row once and reads them straight from the texture. It skips a texel with none of the target colours after one comparison. <code>VisionMetrics</code> gains <code>texels_per_level: [u64; 4]</code> and <code>long_ms</code>.</p>
 
 <h3>4.2 Long range (new)</h3>
 <pre>#[derive(Component)] pub struct LongRangeVision { pub range: u16 /* cells */, pub groups: Groups, pub refine_k: u8 /* 4 */ }
@@ -138,12 +138,12 @@ VisionConfig { pub every: u32 /* 15 */, pub long_every: u32 /* 30 */ }</pre>
 <p>DensityMap, PushOutMap and the static density baseline are already counted in maps v0.1.0 (section 8).</p>
 
 <h2>7. Testbed</h2>
-<p>All four tabs get maps' shared LOD strip: LOD on/off, a draggable camera rect, a zoom slider (zoom_min..zoom_max), a level picker (3 / 2 / 1 / 0, or a local index 0..3 resolved per cell), and the window outlines. The N and seed set-up is the same as v0.</p>
+<p>All four tabs are laid out like the Maps tab: the viewport is the whole map, so all 4 levels are filled over every cell each tick. There is no camera or zoom. A level picker (3 / 2 / 1 / 0) selects the level shown, and a map visibility slider fades between the entities (0) and the map (1). The status line of every tab shows the frame time, and how much of it the simulation and the drawing take. The N and seed set-up is the same as v0.</p>
 <ul>
-<li><b>Physics:</b> density and push-out heat maps at the picked level. Bodies are drawn as arrows rotated by <code>rot</code> and tinted by their hi level. A min_turn_speed slider. Metrics: bodies per level, raster jobs, bytes. Log: raster jobs and reallocations.</li>
-<li><b>Pathfinding:</b> nav cost and walls for the picked level, and a body-size slider (in cells) for the spawned walkers. Paths are drawn per leg, coloured by level, with refined legs dashed. Metrics: solves per level, refined, failed.</li>
-<li><b>Vision:</b> the near circle with each scanned texel outlined at its level. Weights are shown on hover. A long-range demo draws the coarse candidates, then the refined hit. Metrics: texels per level, near and long scans.</li>
-<li><b>Stats:</b> the comfort rect drawn over the texels it read, with the level per cell. Stat bars as v0.</li>
+<li><b>Physics:</b> density (black to white) or push-out strength. Bodies are drawn in their colour, with an arrow along <code>rot</code>. A min_turn_speed slider. Metrics: raster jobs, bytes per level. Log: raster jobs and reallocations.</li>
+<li><b>Pathfinding:</b> nav cost and walls for the picked level, and a body-size slider (in cells) for the spawned walkers. Paths are coloured by the level they were solved on. Every cell has level 3 here, so no leg is refined (F7 covers that). Metrics: solves per level, failed.</li>
+<li><b>Vision:</b> the near circle with each scanned texel outlined (level 3 here). Weights are shown on hover. One creature in 10 has long-range vision (3 × its near range) and is ringed. When its near scan finds nothing, it heads for the nearest chase target of the long scan. For the selected one, the page draws the coarse candidates, then the refined hit. State marks (fleeing, chasing, wandering) have a checkbox each. Metrics: texels per level, near and long scans.</li>
+<li><b>Stats:</b> the comfort map, and the selected creature's comfort rect drawn over the texels it read. Stat bars as v0.</li>
 </ul>
 
 <h2>8. examples/run.rs</h2>
@@ -156,12 +156,14 @@ VisionConfig { pub every: u32 /* 15 */, pub long_every: u32 /* 30 */ }</pre>
 <tr><td>P11</td><td>Push-out at a level-0 wall points away from it</td><td>A Ground rock 2 m wide (density 50) in zone D at cell (1900, 1900). A body just right of it: its hi is L0, and after 1 tick the push at its texel has x &gt; 0 and |y| &lt; |x|.</td></tr>
 <tr><td>P12</td><td>A moving body writes its hi level as the mean of its cells, and every coarser level is the Mean</td><td>Density 4. Zone D, 8 × 8 cells on one level-0 texel: L0 = 4.0. 4 × 4 cells: L0 = 1.0. Zone B, 2 × 2 cells on one level-2 texel: L2 = 4.0, L1 = 1.0, L0 = 0.25 (the full chain). L3 has no value (get is None).</td></tr>
 <tr><td>P13</td><td>Statics reduce by Max, and DensityMap = base + moving</td><td>A 1-cell rock line, density 50, in zone D: StaticBase L0 = 50. The P12 body (4 × 4 cells) on the same texel: DensityMap L0 = 51.0.</td></tr>
+<tr><td>P14</td><td>The push is the density gradient at every texel</td><td>Pure. With LOD off, one screen over the whole map, zones in a 2048² map, and zoomed out: fill the density with fixed uneven values. The push at every texel of every level equals the 2.3 formula, read texel by texel through <code>sample</code> (1e-4).</td></tr>
 <tr><td>F7</td><td>The nav level follows body size and the ends' levels</td><td>Pure: size_level gives L3, L2, L1, L0 for sizes 1, 3, 5, 10 cells. App, nav_every 1, both ends in zone A: bodies of size 1 and 10 get Path.lod L3 and L0, and every node is free at that level. A size-1 body in zone A with its goal in zone D: the route is on L0, the first leg on L3, partial = true.</td></tr>
 <tr><td>F8</td><td>A node reads the density at its own level</td><td>Statics only, edge_share 1. A level-1 node in zone A over a rock cell of density 30 and 15 empty cells: the level-1 static texel is 30 (Max), so cost 31 and a wall. A level-0 node in zone D whose density texel holds 3: cost 4, not a wall. LOD off: a level-1 node equals v0's 16-cell node.</td></tr>
 <tr><td>F9</td><td>Nodes entering a window are rebuilt in the same tick</td><td>A rock just outside window 1. Move the camera so that it enters, then 1 tick: the new L1 node is a wall, while nav_every is 1000.</td></tr>
 <tr><td>V8</td><td>Long range (level 0, then the finest level) finds the same nearest cell as a full fine scan</td><td>A hand-filled presence map with 3 matching spots across zones A, B and D, each in a different level-0 texel. The long-range nearest cell and dist equal a brute-force scan of the same circle at each cell's finest level.</td></tr>
 <tr><td>V9</td><td>A near hit read at level 1 reports its level and texel centre</td><td>A match in zone C: hit.lod = L1, nearest = texel × 4 + 2, dist to that centre (1e-6).</td></tr>
 <tr><td>V10</td><td>The results are separate</td><td>A creature with both visions, 1 tick at long_every 1: LongVisionResult is filled. VisionResult equals a creature's that has near vision only.</td></tr>
+<tr><td>V13</td><td>The near scan equals the 4.1 rules texel by texel</td><td>Pure. Uneven presence on every level and both groups, LOD on and off. For circles inside zones, across zone borders and at the world's edge: texels scanned, count, nearest and level equal a plain loop over the rules.</td></tr>
 <tr><td>V11</td><td>The count is weighted by presence, in cells</td><td>3 minnow cells at L3 with presence 5 (under weed 0.7): count 1.0. One L1 texel with presence 4: count 4/15 × 16 (1e-5).</td></tr>
 <tr><td>V12</td><td>The viewer's own presence is subtracted at a coarse level</td><td>A viewer alone in a level-0 texel, targeting its own bucket: count 0. A second 1-cell creature of that colour in the same texel: count 1/15 × 64.</td></tr>
 <tr><td>S9</td><td>Comfort is the mean over cells, each read at its hi level</td><td>Comfort fill off, texels set by hand. A creature in zone B: equals the brute-force mean of ComfortMap.at per cell. A rect across the A/B border: the same check, exact to 1e-6.</td></tr></table>
@@ -171,7 +173,7 @@ VisionConfig { pub every: u32 /* 15 */, pub long_every: u32 /* 30 */ }</pre>
 <p><b>P-D2 One density unit (per cell) at every level,</b> with the gradient divided by <code>cpt</code>. The v0 tunables keep their meaning, and zone borders need no conversion. Recommended.</p>
 <p><b>P-D3 Facing from the velocity only,</b> not the push. <code>max_turn_rad_s</code> 0 (off) by default. Recommended.</p>
 <p><b>P-D4 maps gets <code>RasterJobs</code></b>, so physics rasterises density on exactly the chunks maps did. Recommended (a 5-line maps edit).</p>
-<p><b>F-D1 Nav level by body size:</b> the coarsest level whose node is no larger than the body (thresholds <code>size_cells</code> [8, 4, 2]). Big creatures route cheaply and keep out of gaps they can't fit. Small ones route on fine nodes. Cost: a 1-cell minnow searches 1-cell nodes, 16 times more nodes per metre than v0. Watch <code>max_expanded</code>, and raise the L3 threshold if it is too slow. Recommended.</p>
+<p><b>F-D1 Nav level by body size:</b> the coarsest level whose node is no larger than the body (thresholds <code>size_cells</code> [8, 4, 2]). Big creatures route cheaply and keep out of most gaps they can't fit (approximate, see 3.1). Small ones route on fine nodes. Cost: a 1-cell minnow searches 1-cell nodes, 16 times more nodes per metre than v0. Watch <code>max_expanded</code>, and raise the L3 threshold if it is too slow. Recommended.</p>
 <p><b>F-D2 Route level = min(body level, the finest level of both ends).</b> When that is coarser than the start allows, the first leg is refined at the body's level and the path is marked partial. Recommended.</p>
 <p><b>V-D1 <code>VisionHit.count</code> becomes f32, in cells' worth,</b> plus <code>lod</code>. <code>nearest</code> stays a cell. needs' <code>h.count as f32</code> becomes <code>h.count</code>. The alternative keeps <code>count: u32</code> and adds a <code>weight: f32</code>, which leaves 2 numbers to choose between. Recommended: f32.</p>
 <p><b>V-D2 The viewer's own presence is subtracted at coarse levels</b> instead of skipping its texels. Recommended.</p>
@@ -182,7 +184,7 @@ VisionConfig { pub every: u32 /* 15 */, pub long_every: u32 /* 30 */ }</pre>
 <ul>
 <li><code>cargo test -p physics -p pathfinding -p vision -p stats</code> passes the v0 tests (V2, V6 and S3 rewritten, F1–F6 at body size 4) and P10–P13, F7–F9, V8–V12, S9. <code>cargo test --workspace</code> passes.</li>
 <li>Every <code>examples/run.rs</code> prints valid JSON, with and without <code>--lod</code>.</li>
-<li>The testbed builds with trunk (localhost). In each of the four tabs, LOD can be switched on, the camera dragged and the levels picked. Bodies face their motion. Paths show the level of each leg, chosen by body size. Long range shows its candidates and the refined hit. The comfort rect shows the level of each cell.</li>
+<li>The testbed builds with trunk (localhost). Each of the four tabs shows any of the 4 levels over the whole map, and fades between the entities and the map. Every tab shows its frame time. Bodies face their motion. Paths show their level, chosen by body size. Long range shows its candidates and the refined hit. The comfort rect shows the level of each cell.</li>
 </ul>
 </body>
 </html>

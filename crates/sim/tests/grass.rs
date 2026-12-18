@@ -299,6 +299,7 @@ fn g4_a_wave_repaints_colour_only() {
     world.insert_resource(DensityMap::new(&st));
     world.insert_resource(PushOutMap::new(&st));
     world.insert_resource(StaticBase::new(&st));
+    world.init_resource::<maps::RasterJobs>();
     world.insert_resource(StaticIndex::new(ws, 8));
     world.insert_resource(maps::RockBits::new(ws));
     world.insert_resource(maps::RockColour::default());

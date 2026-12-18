@@ -3,6 +3,7 @@
 
 [build]
 target = "index.html"
+release = true
 
 [[hooks]]
 stage = "post_build"

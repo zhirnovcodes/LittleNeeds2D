@@ -375,3 +375,16 @@ fn colour_texel(colour: &LodTex<ColorMask>, k: Lod, cell: IVec2) -> &ColorMask {
 pub fn lod_config_text(text: &str) -> Result<LodConfig, String> {
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
+
+/// The layout of the tabs without a camera (physics, paths, vision, stats), as in the Maps tab: a screen of 1024 x 256 px at the only
+/// zoom, 8, gives a level-3 window over the whole 256 x 160 map, so every cell has all 4 levels.
+pub fn whole_map() -> (LodSettings, Viewport) {
+    let settings = LodSettings {
+        enabled: true,
+        zoom_min: 8.0,
+        zoom_max: 8.0,
+        screen_px: bevy_math::UVec2::new(1024, 256),
+        ..LodSettings::default()
+    };
+    (settings, Viewport { centre: Vec2::new(12.8, 8.0), size_m: Vec2::new(25.6, 16.0), zoom: 8.0 })
+}

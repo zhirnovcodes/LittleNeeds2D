@@ -142,7 +142,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-paths" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Nav grid (4 x 4 texel nodes; shade = cost, dark red = wall) with bodies and paths</h3>
+      <h3>Route grid with bodies and paths</h3>
       <div class="range">
         Layer <select id="pa_layer"><option value="0">Ground</option><option value="1">Crowd</option></select>
         <label><input id="pa_show" type="checkbox" checked> paths</label>
@@ -152,6 +152,16 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
         every <input id="pa_every" type="range" min="0.5" max="10" step="0.5" value="4"> <span class="mono" id="pa_everyVal">4.0</span> s
         speed <input id="pa_speed" type="range" min="0.1" max="4" step="0.1" value="1"> <span class="mono" id="pa_speedVal">1.0</span> m/s
       </div>
+      <div class="range">
+        LOD level <select id="pa_level">
+          <option value="3">3 (1 cell per node)</option><option value="2">2 (2 x 2 cells)</option>
+          <option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option>
+        </select>
+        Map visibility <input id="pa_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="pa_visVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+      </div>
+      <div class="mono">All 4 route grids are filled over the whole map; the picture shows the one selected. Darker = costs more, dark red = wall.</div>
+      <div class="mono">Each body routes on the grid that fits its size: <span style="color:#7de06b">L3 under 2 cells</span>, <span style="color:#ffd23d">L2 from 2</span>, <span style="color:#ff8a3d">L1 from 4</span>, <span style="color:#ff4040">L0 from 8</span>. Its path has that colour.</div>
       <canvas id="paths" width="1024" height="640"></canvas>
       <div class="range mono">Wander: every body picks a random point within the range of itself, each on its own clock, and routes there. Left click (wander off works best): layer bodies go to the click. Shift click: place a high rock (both layers). Alt click: a small rock (Ground only). Right click: clear all requests. Dotted: queued. Red cross: failed.</div>
     </div>
@@ -163,6 +173,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
     <div class="panel">
       <h3>Metrics</h3>
+      <div class="range"><span style="min-width:200px">walker size (cells, 0 = random; applies on respawn)</span><input id="pa_size" type="range" min="0" max="10" step="0.5" value="0"><span class="mono" id="pa_sizeVal">random</span></div>
       <div class="mono" id="pa_metrics"></div>
     </div>
   </div>
@@ -174,12 +185,28 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     <div class="panel wide">
       <h3>Creatures: circles of sight, nearest hits and states (selected circle lightened)</h3>
       <div class="range">
-        View <select id="vview"><option value="layer">raw layer</option><option value="seen">seen (grass on top)</option></select>
-        Layer <select id="vopt"></select>
+        Layer <select id="vopt"><option value="0">Lower (Ground and its grass)</option><option value="1">Higher (Crowd and its grass)</option></select>
         <label><input id="vall" type="checkbox"> outline every circle</label>
       </div>
+      <div class="range">
+        LOD level <select id="vi_level">
+          <option value="3">3 (1 cell per texel)</option><option value="2">2 (2 x 2 cells)</option>
+          <option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option>
+        </select>
+        Map visibility <input id="vi_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="vi_visVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+      </div>
+      <div class="range">
+        Marks
+        <label style="color:#ff4040"><input id="vm_flee" type="checkbox"> &times; fleeing (sees a colour that hunts it)</label>
+        <label style="color:#ff8a3d"><input id="vm_chase" type="checkbox"> &#9632; chasing (sees a colour it hunts)</label>
+        <label style="color:#8a9a98"><input id="vm_wander" type="checkbox"> &#9679; wandering (sees neither)</label>
+        <label style="color:#40e0ff"><input id="vm_long" type="checkbox" checked> &#9675; has long-range vision</label>
+        <button id="vi_nextlong">Select next long-range creature</button>
+      </div>
+      <div class="mono">The map holds the colours creatures see. All 4 LOD levels are filled over the whole map every tick; the picture shows the one selected.</div>
       <canvas id="vis" width="1024" height="640"></canvas>
-      <div class="range mono">Left click: select the nearest creature. Shift click: drop a 1-texel probe of the selected creature's target 0 colour. Right click: clear the selection. Marks: orange square chasing, red cross fleeing, grey dot wandering. Solid line: chase hit. Dashed red: run-away hit.</div>
+      <div class="range mono">Left click: select the nearest creature. Shift click: drop a 1-texel probe of the selected creature's target 0 colour. Right click: clear the selection. Solid line: chase hit. Dashed red: run-away hit. 1 creature in 10 has long-range vision, 3 times its near range: when nearby it sees nothing to flee or chase, it heads for the nearest colour it hunts that the long scan found.</div>
     </div>
     <div class="panel">
       <h3>Config (live)</h3>
@@ -188,6 +215,9 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
     <div class="panel">
       <h3>Metrics</h3>
+      <div class="range"><label><input id="vtex" type="checkbox" checked> scanned texels (outline at their level)</label> <label><input id="vi_long" type="checkbox" checked> long-range search of the selected creature</label></div>
+      <div class="mono" id="vi_long_info"></div>
+      <div class="mono" id="vi_hover">hover a texel for its weight</div>
       <div class="mono" id="vi_metrics"></div>
       <h3>Selected creature</h3>
       <div class="mono" id="vi_sel">none selected</div>
@@ -199,15 +229,23 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-stats" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Creatures: species colour or one stat (red 0 to green 100), comfort map under the bodies</h3>
+      <h3>Creatures: species colour or one stat (red 0 to green 100), with the comfort map</h3>
       <div class="range">
         Colour <select id="st_view"><option value="colour">species colour</option><option value="stat">stat</option></select>
         Stat <select id="st_stat"><option value="0">Satiety</option><option value="1">Energy</option><option value="2">Safety</option><option value="3">Health</option><option value="4">Comfort</option><option value="5">Social</option><option value="6">Toilet</option></select>
-        <label><input id="st_overlay" type="checkbox"> comfort map</label>
-        Layer <select id="st_clayer"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        Comfort layer <select id="st_clayer"><option value="0">Ground</option><option value="1">Crowd</option></select>
         N <input id="st_n" type="number" min="20" max="2000" value="200"> seed <input id="st_seed" type="number" value="1">
         <button id="st_respawn">Respawn</button>
       </div>
+      <div class="range">
+        LOD level <select id="st_level">
+          <option value="3">3 (1 cell per texel)</option><option value="2">2 (2 x 2 cells)</option>
+          <option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option>
+        </select>
+        Map visibility <input id="st_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="st_visVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+      </div>
+      <div class="mono">The map is comfort: red -1, grey 0, green +1. All 4 LOD levels are filled over the whole map; the picture shows the one selected.</div>
       <canvas id="stc" width="1024" height="640"></canvas>
       <div class="range mono">Left click: select the nearest creature. Shift click: drop food (creatures within 1 m take a bite). Right click: clear the selection. Dashed red: a danger not in view; solid red: a danger in view. The stand-ins (wander, run from danger, sleep, socialise, poop) are the page's own, until the actions crate exists.</div>
     </div>
@@ -376,17 +414,26 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-physics" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>World (256 x 160 texels at x4; click moves bodies, right click clears intents)</h3>
+      <h3>World (256 x 160 cells at x4; click moves bodies, right click clears intents)</h3>
       <div class="range">
-        View <select id="pview">
-          <option value="bodies">bodies</option>
-          <option value="density">density</option>
-          <option value="push">push-out magnitude</option>
+        Map <select id="pview">
+          <option value="density">density (black to white)</option>
+          <option value="push">push-out strength (black, red, yellow, white)</option>
         </select>
         Layer <select id="popt"><option value="0">Ground</option><option value="1">Crowd</option></select>
-        white at <input id="pdmax" type="number" min="0.1" max="200" step="0.5" value="10">
-        <label><input id="parrows" type="checkbox" checked> arrows</label>
+        LOD level <select id="plevel">
+          <option value="3">3 (1 cell per texel)</option><option value="2">2 (2 x 2 cells)</option>
+          <option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option>
+        </select>
+        white at <input id="pdmax" type="number" min="0.1" max="200" step="0.5" value="3">
       </div>
+      <div class="range">
+        Map visibility <input id="pvis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="pvisVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+        <label><input id="parrows" type="checkbox" checked> push arrows (with the map)</label>
+        <label><input id="pbodies" type="checkbox" checked> body arrows (with the entities)</label>
+      </div>
+      <div class="mono">All 4 LOD levels are filled over the whole map every tick; the picture shows the one selected.</div>
       <canvas id="phys" width="1024" height="640"></canvas>
       <div class="range">
         Presets <button data-preset="random">Random</button> <button data-preset="pileup">Pile-up</button> <button data-preset="wall">Rock wall</button>
@@ -398,6 +445,8 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
     <div class="panel">
       <h3>Config (live)</h3>
+      <div class="range"><span style="min-width:220px">min turn speed (m/s, facing)</span><input id="p_minturn" type="range" min="0" max="1" step="0.01" value="0.05"><span class="mono" id="p_minturnVal">0.05</span></div>
+      <div class="range"><span style="min-width:220px">max turn (rad/s, 0 off)</span><input id="p_maxturn" type="range" min="0" max="6" step="0.1" value="0"><span class="mono" id="p_maxturnVal">0.0</span></div>
       <div id="pcfg"></div>
     </div>
     <div class="panel">
@@ -795,11 +844,25 @@ function drawGrass(s) {
 
 // ---- status, log, loop ----
 let lastPanelMs = 0;
+// Frame time in the status line of every tab, averaged over the last 30 frames: between frames, then the part spent in
+// the simulation and the part spent on the picture and the panels.
+const FT = { last: 0, frame: [], sim: [], draw: [] };
+const ftPush = (q, v) => { q.push(v); if (q.length > 30) q.shift(); };
+const ftMean = (q) => (q.length ? q.reduce((a, b) => a + b, 0) / q.length : 0);
+function frameTimeText() {
+  const ms = ftMean(FT.frame);
+  return `frame ${ms.toFixed(1)} ms (${ms > 0 ? (1000 / ms).toFixed(0) : '-'} fps)  simulation ${ftMean(FT.sim).toFixed(1)} ms  drawing ${ftMean(FT.draw).toFixed(1)} ms`;
+}
 function frameLoop(ts) {
   if (W) {
+    if (FT.last) ftPush(FT.frame, ts - FT.last);
+    FT.last = ts;
+    const t0 = performance.now();
     W.frame(+$('lag').value);
+    const t1 = performance.now();
+    ftPush(FT.sim, t1 - t0);
     const s = JSON.parse(W.status());
-    $('status').textContent =
+    $('status').textContent = frameTimeText() + '   ' +
       `${s.tab}  tick ${s.tick}  sim ${s.sim_s.toFixed(2)} s  ticks/frame ${s.ticks_this_frame}  ` +
       `achieved ${s.achieved.toFixed(2)}  ${s.cap_hit ? 'CAP HIT  ' : ''}${s.speed}  entities ${s.entities}`;
     if (tab === 'maps') {
@@ -876,6 +939,7 @@ function frameLoop(ts) {
       }
     }
     pollLog();
+    ftPush(FT.draw, performance.now() - t1);
   }
   requestAnimationFrame(frameLoop);
 }
@@ -897,11 +961,26 @@ function pollLog() {
 }
 $('copyLog').addEventListener('click', () => navigator.clipboard.writeText($('log').innerText));
 
+// ---- map over entities (physics, paths, vision, stats) ----
+// The entities, then the map over them at the slider's opacity (1 hides the entities). What is hidden is not computed.
+// Both pictures are RGBA, 256 x 160 cells.
+const cellsOff = document.createElement('canvas');
+cellsOff.width = 256; cellsOff.height = 160;
+const cellsCtx = cellsOff.getContext('2d');
+function blend(ctx, vis, entities, map) {
+  const layer = (bytes, alpha) => {
+    cellsCtx.putImageData(new ImageData(new Uint8ClampedArray(bytes), 256, 160), 0, 0);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(cellsOff, 0, 0, 256 * SCALE, 160 * SCALE);
+  };
+  if (vis < 1) layer(entities(), 1);
+  if (vis > 0) layer(map(), vis);
+  ctx.globalAlpha = 1;
+}
+['pvis', 'pa_vis', 'vi_vis', 'st_vis'].forEach((id) => $(id).addEventListener('input', () => { $(id + 'Val').textContent = (+$(id).value).toFixed(2); }));
+
 // ---- physics ----
 const PHYS_W = 256, PHYS_H = 160;
-const physOff = document.createElement('canvas');
-physOff.width = PHYS_W; physOff.height = PHYS_H;
-const physOffCtx = physOff.getContext('2d');
 const physCtx = $('phys').getContext('2d');
 physCtx.imageSmoothingEnabled = false;
 // The nine PhysicsConfig fields (see physics/src/config.rs); defaults match physics::PhysicsConfig::default().
@@ -939,12 +1018,13 @@ $('phys').addEventListener('click', (ev) => {
 });
 $('phys').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.physics_clear_intents(); });
 function drawPhysics() {
-  const v = $('pview').value, o = +$('popt').value || 0, dmax = +$('pdmax').value || 10;
-  physOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.physics_view(v, o, dmax)), PHYS_W, PHYS_H), 0, 0);
-  physCtx.drawImage(physOff, 0, 0, PHYS_W * SCALE, PHYS_H * SCALE);
-  if ($('parrows').checked) {
+  const o = +$('popt').value, vis = +$('pvis').value;
+  W.physics_set_level(+$('plevel').value);
+  blend(physCtx, vis, () => W.physics_entities(o), () => W.physics_view($('pview').value, o, +$('pdmax').value || 3));
+  if (vis > 0 && $('parrows').checked) {
     const a = W.physics_arrows(o);
-    physCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+    physCtx.globalAlpha = vis;
+    physCtx.strokeStyle = '#ffb060';
     physCtx.lineWidth = 1.5;
     physCtx.beginPath();
     for (let i = 0; i + 4 < a.length; i += 5) {
@@ -956,20 +1036,40 @@ function drawPhysics() {
     }
     physCtx.stroke();
   }
+  if (vis < 1 && $('pbodies').checked) {
+    physCtx.globalAlpha = 1 - vis;
+    drawBodyArrows(W.physics_bodies(o));
+  }
+  physCtx.globalAlpha = 1;
+}
+// Every moving body as an arrow along its rot (x, y, rot, size per body, in cells), all in one path.
+function drawBodyArrows(b) {
+  const a = 0.45;
+  physCtx.strokeStyle = '#ffffff';
+  physCtx.lineWidth = 1.5;
+  physCtx.beginPath();
+  for (let i = 0; i + 3 < b.length; i += 4) {
+    const px = b[i] * SCALE, py = b[i + 1] * SCALE, rot = b[i + 2], len = Math.max(6, b[i + 3] * SCALE * 1.2 + 4);
+    const ex = px + Math.cos(rot) * len, ey = py + Math.sin(rot) * len, hl = len * 0.35;
+    physCtx.moveTo(px, py);
+    physCtx.lineTo(ex, ey);
+    physCtx.lineTo(ex - Math.cos(rot - a) * hl, ey - Math.sin(rot - a) * hl);
+    physCtx.moveTo(ex, ey);
+    physCtx.lineTo(ex - Math.cos(rot + a) * hl, ey - Math.sin(rot + a) * hl);
+  }
+  physCtx.stroke();
 }
 function drawPhysMetrics(s) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
   $('pmetrics').textContent =
     `density ${f(s.density_ms)} ms   push-out ${f(s.push_ms)} ms   motion ${f(s.motion_ms)} ms (rolling 30)\n` +
     `bodies ${s.bodies}   oversize ${s.oversize}   max density ${f(s.max_density)}   max speed ${f(s.max_speed)} m/s\n` +
-    `non-finite fixes ${s.nan_fixes}`;
+    `non-finite fixes ${s.nan_fixes}` +
+    `\nshowing L${s.level}   raster jobs ${s.raster_jobs}   moving density bytes per level (L0 to L3) ${s.bytes_moving.join(" / ")}`;
 }
 
 // ---- paths ----
 const PA_W = 256, PA_H = 160;
-const paOff = document.createElement('canvas');
-paOff.width = PA_W; paOff.height = PA_H;
-const paOffCtx = paOff.getContext('2d');
 const paCtx = $('paths').getContext('2d');
 paCtx.imageSmoothingEnabled = false;
 function paLayer() { return +$('pa_layer').value || 0; }
@@ -999,8 +1099,8 @@ $('paths').addEventListener('click', (ev) => {
 $('paths').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.paths_clear(); });
 function drawPaths() {
   const o = paLayer();
-  paOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.paths_view(o)), PA_W, PA_H), 0, 0);
-  paCtx.drawImage(paOff, 0, 0, PA_W * SCALE, PA_H * SCALE);
+  W.paths_set_level(+$('pa_level').value);
+  blend(paCtx, +$('pa_vis').value, () => W.paths_entities(o), () => W.paths_view(o));
   if (!$('pa_show').checked) return;
   const toPx = (m) => m * 10 * SCALE;
   // The path list is rebuilt at most 10 times a second: building and parsing it every frame cost
@@ -1033,7 +1133,9 @@ function drawPaths() {
       return;
     }
     if (b.status === 'ready' && b.nodes.length) {
-      paCtx.strokeStyle = '#ff8a3d';
+      // A path has the colour of the route grid it was solved on (L0 red .. L3 green).
+      paCtx.lineWidth = 2;
+      paCtx.strokeStyle = LEG_COL[b.lod];
       paCtx.beginPath();
       paCtx.moveTo(x0, y0);
       for (let i = b.cursor; i < b.nodes.length; i++) paCtx.lineTo(toPx(b.nodes[i][0]), toPx(b.nodes[i][1]));
@@ -1041,29 +1143,22 @@ function drawPaths() {
     }
   });
 }
+const LEG_COL = ['#ff4040', '#ff8a3d', '#ffd23d', '#7de06b'];
 function drawPathsMetrics(s) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
   $('pa_metrics').textContent =
     `nav ${f(s.nav_ms)} ms   solve ${f(s.solve_ms)} ms (rolling 30)\n` +
     `queued ${s.queued}   solved this tick ${s.solved_this_tick}\n` +
     `fast paths ${s.fast_paths}   A* ${s.astar}   failed ${s.failed}\n` +
-    `most nodes expanded by one request ${s.max_expanded}`;
+    `most nodes expanded by one request ${s.max_expanded}\n` +
+    `showing L${s.level}   solves per level (L0 to L3) ${s.solves_per_level.join(" / ")}`;
 }
 
 // ---- vision ----
 const VI_W = 256, VI_H = 160;
-const viOff = document.createElement('canvas');
-viOff.width = VI_W; viOff.height = VI_H;
-const viOffCtx = viOff.getContext('2d');
 const viCtx = $('vis').getContext('2d');
 viCtx.imageSmoothingEnabled = false;
-const VI_OPTS = { layer: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass'], seen: ['Lower', 'Higher'] };
-const VI_MARK = { chase: '#ff8a3d', flee: '#ff4040', wander: '#8a9a98' };
-function fillVisOpts() {
-  $('vopt').innerHTML = VI_OPTS[$('vview').value].map((t, i) => `<option value="${i}">${t}</option>`).join('');
-}
-$('vview').addEventListener('change', fillVisOpts);
-fillVisOpts();
+const VI_MARK = { chase: '#ff8a3d', flee: '#ff4040', wander: '#8a9a98', seek: '#40e0ff', long: '#40e0ff' };
 function sendVisCfg() {
   $('vi_everyVal').textContent = $('vi_every').value;
   $('vi_scaleVal').textContent = (+$('vi_scale').value).toFixed(2);
@@ -1080,9 +1175,9 @@ $('vis').addEventListener('click', (ev) => {
 });
 $('vis').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.vision_deselect(); });
 function drawVision() {
-  const v = $('vview').value, o = +$('vopt').value || 0;
-  viOffCtx.putImageData(new ImageData(new Uint8ClampedArray(W.vision_view(v, o)), VI_W, VI_H), 0, 0);
-  viCtx.drawImage(viOff, 0, 0, VI_W * SCALE, VI_H * SCALE);
+  const o = +$('vopt').value;
+  W.vision_set_level(+$('vi_level').value);
+  blend(viCtx, +$('vi_vis').value, () => W.vision_entities(o), () => W.vision_view(o));
   const toPx = (m) => m * 10 * SCALE;
   const cs = JSON.parse(W.vision_creatures());
   if ($('vall').checked) {
@@ -1095,19 +1190,29 @@ function drawVision() {
       viCtx.stroke();
     });
   }
+  // State marks, each with its own checkbox; only the creatures of the layer shown.
+  const on = { chase: $('vm_chase').checked, flee: $('vm_flee').checked, wander: $('vm_wander').checked, long: $('vm_long').checked };
   cs.forEach((c) => {
+    if (c.g !== o) return;
     const x = toPx(c.x), y = toPx(c.y);
-    if (c.s === 'chase') {
-      viCtx.fillStyle = VI_MARK.chase;
+    if (on.long && c.l) {
+      viCtx.strokeStyle = VI_MARK.long;
+      viCtx.lineWidth = 2;
+      viCtx.beginPath();
+      viCtx.arc(x, y, 9, 0, 2 * Math.PI);
+      viCtx.stroke();
+    }
+    if ((c.s === 'chase' || c.s === 'seek') && on.chase) {
+      viCtx.fillStyle = VI_MARK[c.s];
       viCtx.fillRect(x - 4, y - 4, 8, 8);
-    } else if (c.s === 'flee') {
+    } else if (c.s === 'flee' && on.flee) {
       viCtx.strokeStyle = VI_MARK.flee;
       viCtx.lineWidth = 1.5;
       viCtx.beginPath();
       viCtx.moveTo(x - 4, y - 4); viCtx.lineTo(x + 4, y + 4);
       viCtx.moveTo(x + 4, y - 4); viCtx.lineTo(x - 4, y + 4);
       viCtx.stroke();
-    } else {
+    } else if (c.s === 'wander' && on.wander) {
       viCtx.fillStyle = VI_MARK.wander;
       viCtx.beginPath();
       viCtx.arc(x, y, 2.5, 0, 2 * Math.PI);
@@ -1117,6 +1222,7 @@ function drawVision() {
   const s = JSON.parse(W.vision_selected());
   if (!s) {
     $('vi_sel').textContent = 'none selected';
+    $('vi_long_info').textContent = '';
     return;
   }
   const x0 = toPx(s.pos[0]), y0 = toPx(s.pos[1]);
@@ -1137,6 +1243,8 @@ function drawVision() {
     viCtx.stroke();
   });
   viCtx.setLineDash([]);
+  drawVisionTexels();
+  drawVisionLong();
   $('vi_sel').textContent =
     `creature ${s.index}  state ${s.state}  range ${s.range} texels  groups ${s.groups}\n` +
     `last scan tick ${s.tick}  texels in view ${s.scanned}\n` +
@@ -1145,20 +1253,77 @@ function drawVision() {
       `nearest ${t.nearest ? `(${t.nearest[0]}, ${t.nearest[1]}) texel` : '-'}  ` +
       `dist ${t.dist === null ? '-' : t.dist.toFixed(2) + ' m'}`).join('\n');
 }
+// The selected creature's near-scan texels, each outlined at its own level (LO_LEVEL_COL). Kept for the hover readout.
+let viTexels = [];
+function drawVisionTexels() {
+  viTexels = [];
+  if (!$('vtex').checked) return;
+  const k = SCALE, t = JSON.parse(W.vision_texels()).texels;
+  viTexels = t;
+  viCtx.lineWidth = 1;
+  for (const e of t) {
+    viCtx.strokeStyle = LO_LEVEL_COL[e.lod];
+    viCtx.strokeRect(e.x0 * k + 0.5, e.y0 * k + 0.5, (e.x1 - e.x0) * k - 1, (e.y1 - e.y0) * k - 1);
+  }
+}
+// The long-range demo: the level-0 candidates (dashed; solid when refined), then the refined hit (white cross).
+function drawVisionLong() {
+  if (!$('vi_long').checked) { $('vi_long_info').textContent = 'long-range search: not shown'; return; }
+  const L = JSON.parse(W.vision_long()), k = SCALE;
+  if (!L.on) { $('vi_long_info').textContent = 'long-range search: the selected creature has near vision only'; return; }
+  let refined = 0;
+  viCtx.strokeStyle = VI_MARK.long;
+  viCtx.lineWidth = 1.5;
+  viCtx.setLineDash([8, 5]);
+  viCtx.beginPath();
+  viCtx.arc(L.centre[0] * k, L.centre[1] * k, L.range * k, 0, 2 * Math.PI);
+  viCtx.stroke();
+  viCtx.lineWidth = 1.5;
+  for (const c of L.candidates) {
+    if (c.refine) refined++;
+    viCtx.setLineDash(c.refine ? [] : [4, 3]);
+    viCtx.strokeStyle = '#ffe14d';
+    viCtx.strokeRect(c.x0 * k + 1, c.y0 * k + 1, (c.x1 - c.x0) * k - 2, (c.y1 - c.y0) * k - 2);
+  }
+  viCtx.setLineDash([]);
+  if (!L.target) { $('vi_long_info').textContent = `long range ${L.range} cells: it hunts no colour on the layers it looks at`; return; }
+  let info = `long range ${L.range} cells, looking for ${L.target}, coarse pass L${L.coarse}: ${L.candidates.length} candidates (${refined} refined)`;
+  if (L.hit && L.hit.nearest) {
+    const px = L.hit.nearest[0] * k + k / 2, py = L.hit.nearest[1] * k + k / 2;
+    viCtx.strokeStyle = '#ffffff';
+    viCtx.lineWidth = 2;
+    viCtx.beginPath();
+    viCtx.moveTo(px - 7, py - 7); viCtx.lineTo(px + 7, py + 7);
+    viCtx.moveTo(px + 7, py - 7); viCtx.lineTo(px - 7, py + 7);
+    viCtx.stroke();
+    info += `\nrefined hit: nearest (${L.hit.nearest[0]}, ${L.hit.nearest[1]}) at L${L.hit.lod}, ${L.hit.dist.toFixed(2)} m, count ${L.hit.count.toFixed(2)}`;
+  } else {
+    info += '\nrefined hit: none in the last long scan';
+  }
+  $('vi_long_info').textContent = info;
+}
+// Hover readout: the level, the texel and each target's weight (presence in its buckets / 15 x cells per texel squared).
+$('vis').addEventListener('mousemove', (ev) => {
+  const [cx, cy] = cellOfEvent($('vis'), ev);
+  const e = viTexels.find((t) => cx >= t.x0 && cx < t.x1 && cy >= t.y0 && cy < t.y1);
+  $('vi_hover').textContent = e
+    ? `L${e.lod} texel (${e.x0}, ${e.y0}) to (${e.x1}, ${e.y1})  weight per target: ${e.w.map((x) => x.toFixed(3)).join(', ')}`
+    : 'no scanned texel here (outside the circle, or not read at this level)';
+});
+$('vi_nextlong').addEventListener('click', () => { if (W) W.vision_select_long(); });
 function drawVisionMetrics(s) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
   $('vi_metrics').textContent =
-    `chasing ${s.chasing}   fleeing ${s.fleeing}   wandering ${s.wandering}   creatures ${s.creatures}\n` +
+    `chasing ${s.chasing}   heading for a far target ${s.seeking}   fleeing ${s.fleeing}   wandering ${s.wandering}   creatures ${s.creatures}   with long range ${s.long_creatures}\n` +
     `scans this tick ${s.scans}   texels this tick ${s.texels}\n` +
     `scan ${f(s.scan_ms)} ms   ${f(s.us_per_creature)} us per scan   ${f(s.texels_per_creature)} texels per scan\n` +
-    `slice every ${s.every} ticks   range scale ${f(s.range_scale)}`;
+    `slice every ${s.every} ticks   range scale ${f(s.range_scale)}` +
+    `\nshowing L${s.level}   texels per level (L0 to L3) ${s.texels_per_level.join(" / ")}\n` +
+    `long-range scans this tick ${s.long_scans}   ${f(s.long_ms)} ms   texels ${s.long_texels}`;
 }
 
 // ---- stats (stand-ins play the actions' part; see crates/testbed/src/stats_host.rs) ----
 const ST_W = 256, ST_H = 160;
-const stOff = document.createElement('canvas');
-stOff.width = ST_W; stOff.height = ST_H;
-const stOffCtx = stOff.getContext('2d');
 const stCtx = $('stc').getContext('2d');
 stCtx.imageSmoothingEnabled = false;
 const ST_KEYS = ['safety', 'comfort', 'social', 'toilet', 'nutrition', 'comm', 'health'];
@@ -1186,10 +1351,8 @@ $('stc').addEventListener('click', (ev) => {
 });
 $('stc').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.stats_deselect(); });
 function drawStats() {
-  const mode = $('st_view').value;
-  const pic = new Uint8ClampedArray(W.stats_view(mode, +$('st_stat').value, $('st_overlay').checked, +$('st_clayer').value));
-  stOffCtx.putImageData(new ImageData(pic, ST_W, ST_H), 0, 0);
-  stCtx.drawImage(stOff, 0, 0, ST_W * SCALE, ST_H * SCALE);
+  W.stats_set_level(+$('st_level').value);
+  blend(stCtx, +$('st_vis').value, () => W.stats_entities($('st_view').value, +$('st_stat').value), () => W.stats_view(+$('st_clayer').value));
   if (!stSel || stSel.dead) return;
   const toPx = (m) => m * 10 * SCALE;
   const x0 = toPx(stSel.pos[0]), y0 = toPx(stSel.pos[1]);
@@ -1209,6 +1372,29 @@ function drawStats() {
   stCtx.beginPath();
   stCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
   stCtx.stroke();
+  drawStatsComfort();
+}
+// The selected creature's comfort rect, and the texels it reads outlined at their level (labelled L0..L3 when large).
+function drawStatsComfort() {
+  const c = JSON.parse(W.stats_comfort());
+  if (!c.rect) return;
+  const k = SCALE;
+  stCtx.font = '10px monospace';
+  for (const t of c.texels) {
+    stCtx.strokeStyle = LO_LEVEL_COL[t.lod];
+    stCtx.lineWidth = 1;
+    stCtx.strokeRect(t.x0 * k + 0.5, t.y0 * k + 0.5, (t.x1 - t.x0) * k - 1, (t.y1 - t.y0) * k - 1);
+    if ((t.x1 - t.x0) * k >= 14) {
+      stCtx.fillStyle = LO_LEVEL_COL[t.lod];
+      stCtx.fillText(`L${t.lod}`, t.x0 * k + 3, t.y0 * k + 11);
+    }
+  }
+  const [x0, y0, x1, y1] = c.rect;
+  stCtx.setLineDash([6, 4]);
+  stCtx.strokeStyle = '#ffffff';
+  stCtx.lineWidth = 2;
+  stCtx.strokeRect(x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k);
+  stCtx.setLineDash([]);
 }
 function drawStatsMetrics(s) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
@@ -1218,7 +1404,8 @@ function drawStatsMetrics(s) {
     `average  satiety ${f(a.satiety)}  energy ${f(a.energy)}  safety ${f(a.safety)}  health ${f(a.health)}\n` +
     `         comfort ${f(a.comfort)}  social ${f(a.social)}  toilet ${f(a.toilet)}\n` +
     `this tick: updates ${s.updated}  died ${s.died_tick}  starved ${s.starved_tick}\n` +
-    `stats ${f(s.stats_ms)} ms per tick   ${f(s.us_per_creature)} us per update   rate scale ${f(s.rate_scale)}`;
+    `stats ${f(s.stats_ms)} ms per tick   ${f(s.us_per_creature)} us per update   rate scale ${f(s.rate_scale)}` +
+    `\nshowing L${s.level}   comfort reads per level (L0 to L3) ${s.comfort_reads_per_level.join(" / ")}`;
 }
 function drawStatsSelected() {
   const s = stSel;
@@ -1683,6 +1870,20 @@ function drawDnaSelected() {
   $('dn_info').textContent = rows.join('\n') + `\n\nchains ${c.chains.length} (first four values each)\n` + chains.join('\n');
 }
 
+// ---- turn and body-size sliders ----
+function sendTurn() {
+  $('p_minturnVal').textContent = (+$('p_minturn').value).toFixed(2);
+  $('p_maxturnVal').textContent = (+$('p_maxturn').value).toFixed(1);
+  if (W) W.physics_set_turn(+$('p_minturn').value, +$('p_maxturn').value);
+}
+['p_minturn', 'p_maxturn'].forEach((id) => $(id).addEventListener('input', sendTurn));
+function sendPaSize() {
+  const v = +$('pa_size').value;
+  $('pa_sizeVal').textContent = v > 0 ? v.toFixed(1) + ' cells' : 'random';
+  if (W) W.paths_set_body_size(v);
+}
+$('pa_size').addEventListener('input', sendPaSize);
+
 // ---- boot ----
 buildRange(document.querySelector('[data-range="core"]'), 'core');
 buildRange(document.querySelector('[data-range="maps"]'), 'maps');
@@ -1699,6 +1900,8 @@ addEventListener('TrunkApplicationStarted', () => {
   sendWander();
   sendVisCfg();
   sendStatsCfg();
+  sendTurn();
+  sendPaSize();
   sendNeedsCfg();
   sendActionsCfg();
   sendAiCfg();

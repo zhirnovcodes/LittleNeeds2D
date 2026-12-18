@@ -60,6 +60,8 @@ pub struct StatsMetrics {
     pub starved: u32,
     /// Wall time of the stat systems this tick.
     pub ms: f64,
+    /// Cells read by the comfort system this tick, per level of the cell read (index = level 0..=3).
+    pub comfort_reads_per_level: [u64; 4],
 }
 
 /// Needs CorePlugin and MapsPlugin added before this plugin (ComfortMap and WorldSize come from maps).

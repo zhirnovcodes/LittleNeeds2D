@@ -188,6 +188,24 @@ impl LodState {
         lod <= self.hi_at(cell)
     }
 
+    /// Every cell of the world that has this level (has() is true inside, false outside): the zones are nested, so it is
+    /// one rect. Empty when no cell has it.
+    pub fn has_rect(&self, lod: Lod) -> TexRect {
+        let world = TexRect { x0: 0, y0: 0, x1: self.world.w as i32, y1: self.world.h as i32 };
+        if !self.enabled {
+            return if lod == Lod::L3 { world } else { TexRect::default() };
+        }
+        if lod == Lod::L0 {
+            return world;
+        }
+        let zone = 3 - self.shift as i32 - lod.0 as i32;
+        if zone < 0 {
+            return TexRect::default();
+        }
+        let r = self.zone_rects[zone as usize];
+        TexRect { x0: r.x0.max(0), y0: r.y0.max(0), x1: r.x1.min(world.x1), y1: r.y1.min(world.y1) }
+    }
+
     /// The level a read of `want` at the cell uses: want, or hi_at when want is finer than the cell
     /// has. LOD off: 3.
     pub fn clamp_level(&self, want: Lod, cell: IVec2) -> Lod {

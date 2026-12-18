@@ -193,6 +193,7 @@ pub fn attach_system(
                 status: PathStatus::Arrived,
                 goal: t.pos,
                 partial: false,
+                lod: ln_core::Lod::L3,
             },
         ));
     }

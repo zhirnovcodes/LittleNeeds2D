@@ -47,8 +47,13 @@ impl ComfortMap {
 
     /// Comfort at a cell, read at local level 3 (the cell's hi level when it is coarser). Clamped to -1..=1.
     pub fn read(&self, st: &LodState, cl: CollisionLayer, cell: IVec2) -> f32 {
+        self.read_at(st, cl, Lod::L3, cell)
+    }
+
+    /// Comfort at a cell read at the wanted level, or the finest level that holds the cell when that is coarser.
+    pub fn read_at(&self, st: &LodState, cl: CollisionLayer, want: Lod, cell: IVec2) -> f32 {
         self.layers[cl as usize]
-            .sample(st, Lod::L3, cell)
+            .sample(st, want, cell)
             .map_or(0.0, |(v, _)| v)
             .clamp(-1.0, 1.0)
     }

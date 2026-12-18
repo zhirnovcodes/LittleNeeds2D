@@ -3,18 +3,19 @@
 //! part of the actions crate (not built yet): wander, run from danger, sleep, socialise, poop. They are
 //! host-only; the stats crate only sees Stats, StatRates, Bio, Sex and Dangers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::TimePlugin;
+use lod::LodState;
 use ln_core::{
     texel_centre, ColorMask, Curve, CorePlugin, IVec2, Layer, LayerGroup, Render, Rgba8, SimRng, SimTick, TickSet,
-    Transform2, Vec2, VisionHit, VisionResult, DT,
+    Lod, Transform2, Vec2, VisionHit, VisionResult, DT,
 };
-use maps::{footprint, CollisionLayer, ComfortMap, ComfortSource, MapStatic, MapsPlugin, WorldSize};
+use maps::{footprint, ComfortMap, ComfortSource, MapStatic, MapsPlugin, WorldSize};
 use physics::scenario::spawn_body;
 use physics::{MoveIntent, PhysicsPlugin};
 use serde_json::{json, Value};
@@ -24,6 +25,8 @@ use stats::{
 };
 use vision::{Groups, NearSightedVision, VisionSet, VisionTarget, VisionTargets};
 
+use crate::lod_host::whole_map;
+use crate::physics_host::layer_of;
 use crate::{despawn_all, hex_of, log};
 
 const DARK: [u8; 4] = [16, 24, 24, 255];
@@ -366,35 +369,50 @@ fn stat_px(v: f32) -> [u8; 4] {
     [(255.0 * (1.0 - t)) as u8, (255.0 * t) as u8, 40, 255]
 }
 
+/// The App, with all 4 levels over the whole map.
+fn build_app(seed: u64) -> App {
+    let (settings, viewport) = whole_map();
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .add_plugins(CorePlugin { seed })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, lod: settings, ..MapsPlugin::default() })
+        .add_plugins(PhysicsPlugin::default())
+        .add_plugins(vision::VisionPlugin)
+        .add_plugins(StatsPlugin)
+        .insert_resource(Selected::default())
+        .insert_resource(RateScale(1.0))
+        .insert_resource(viewport)
+        .init_resource::<Deaths>()
+        .init_resource::<Hist>()
+        .add_systems(
+            FixedUpdate,
+            (wander_system.after(VisionSet::Scan), kin_system, poop_system, dot_system)
+                .in_set(TickSet::Behaviour),
+        )
+        .add_systems(FixedUpdate, (death_system, corpse_system, history_system).after(StatsSet::Health));
+    // Startup allocates the LOD textures: run it now, so reads before the first frame see the textures.
+    app.world_mut().run_schedule(bevy_app::Startup);
+    app
+}
+
 pub struct StatsHost {
     pub app: App,
     pub resumed: bool,
     n: u32,
     seed: u64,
+    /// The level the map is shown at, 0..=3.
+    level: u32,
 }
 
 impl StatsHost {
     pub fn new(n: u32, seed: u64) -> Self {
-        let mut app = App::new();
-        app.add_plugins(TimePlugin)
-            .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
-            .add_plugins(PhysicsPlugin::default())
-            .add_plugins(vision::VisionPlugin)
-            .add_plugins(StatsPlugin)
-            .insert_resource(Selected::default())
-            .insert_resource(RateScale(1.0))
-            .init_resource::<Deaths>()
-            .init_resource::<Hist>()
-            .add_systems(
-                FixedUpdate,
-                (wander_system.after(VisionSet::Scan), kin_system, poop_system, dot_system)
-                    .in_set(TickSet::Behaviour),
-            )
-            .add_systems(FixedUpdate, (death_system, corpse_system, history_system).after(StatsSet::Health));
-        let mut host = StatsHost { app, resumed: true, n, seed };
+        let mut host = StatsHost { app: build_app(seed), resumed: true, n, seed, level: 3 };
         host.respawn(n, seed);
         host
+    }
+
+    pub fn set_level(&mut self, level: u32) {
+        self.level = level.min(3);
     }
 
     /// Called from the top bar's respawn with its N and seed (the page's own N slider is separate).
@@ -502,6 +520,8 @@ impl StatsHost {
         let scale = w.resource::<RateScale>().0;
         json!({
             "alive": alive,
+            "level": self.level,
+            "comfort_reads_per_level": sm.comfort_reads_per_level,
             "deaths_min_health": by_health,
             "deaths_min_starved": by_starved,
             "avg": {
@@ -579,27 +599,31 @@ impl StatsHost {
         })
     }
 
-    /// RGBA bytes, 256 x 160. mode "colour" (species colours) or "stat" (stat = index into KINDS, red 0 to green
-    /// 100). overlay: the comfort map under the bodies, of layer 0 Ground or 1 Crowd.
-    pub fn view(&mut self, mode: &str, stat: u32, overlay: bool, layer: u32) -> Vec<u8> {
-        let ws = *self.app.world().resource::<WorldSize>();
-        let mut pic: Vec<u8> = Vec::with_capacity((ws.w * ws.h * 4) as usize);
-        let cl = if layer == 1 { CollisionLayer::Crowd } else { CollisionLayer::Ground };
-        {
-            let map = self.app.world().resource::<ComfortMap>();
-            for y in 0..ws.h {
-                for x in 0..ws.w {
-                    let px = if overlay {
-                        let v = map.level3(cl, ln_core::IVec2::new(x as i32, y as i32)).clamp(-1.0, 1.0);
-                        let grey = [50u8, 50, 56];
-                        if v < 0.0 { lerp_px(grey, [200, 50, 50], -v) } else { lerp_px(grey, [50, 190, 80], v) }
-                    } else {
-                        DARK
-                    };
-                    pic.extend_from_slice(&px);
-                }
+    /// RGBA bytes, 256 x 160 cells: the comfort map of a layer (0 Ground, 1 Crowd) at the picked level, red -1 to green +1.
+    /// Every cell shows the texel that holds it.
+    pub fn view(&self, layer: u32) -> Vec<u8> {
+        let w = self.app.world();
+        let ws = *w.resource::<WorldSize>();
+        let map = w.resource::<ComfortMap>();
+        let st = w.resource::<LodState>();
+        let want = Lod::ALL[self.level as usize];
+        let cl = layer_of(layer);
+        let mut pic = Vec::with_capacity((ws.w * ws.h * 4) as usize);
+        for y in 0..ws.h as i32 {
+            for x in 0..ws.w as i32 {
+                let v = map.read_at(st, cl, want, IVec2::new(x, y));
+                let grey = [50u8, 50, 56];
+                pic.extend_from_slice(&if v < 0.0 { lerp_px(grey, [200, 50, 50], -v) } else { lerp_px(grey, [50, 190, 80], v) });
             }
         }
+        pic
+    }
+
+    /// RGBA bytes, 256 x 160 cells: the bodies. mode "colour" (species colours) or "stat" (stat = index into KINDS, red 0
+    /// to green 100).
+    pub fn entities_view(&mut self, mode: &str, stat: u32) -> Vec<u8> {
+        let ws = *self.app.world().resource::<WorldSize>();
+        let mut pic = DARK.repeat((ws.w * ws.h) as usize);
         let stat = if mode == "stat" { Some(KINDS[(stat as usize).min(6)]) } else { None };
         let w = self.app.world_mut();
         let mut q = w.query::<(&Transform2, &Render, Option<&Stats>, Option<&Dead>)>();
@@ -728,5 +752,33 @@ fn spawn_creatures(world: &mut World, n: u32, seed: u64, scale: f32) {
             VisionTargets(targets.into_iter().collect()),
         ));
         world.get_mut::<Brain>(e).expect("creature has a Brain").foes = foe_ids;
+    }
+}
+
+impl StatsHost {
+    /// The selected creature's comfort rect (stats::rules::comfort_rect, as comfort_system reads it) and the
+    /// distinct texels under it, each with the level it is read at (its cells' hi level).
+    pub fn comfort(&self) -> Value {
+        let w = self.app.world();
+        let Some(e) = w.resource::<Selected>().0 else { return json!({ "rect": null, "texels": [] }) };
+        let Some(t) = w.get::<Transform2>(e) else { return json!({ "rect": null, "texels": [] }) };
+        let ring = w.resource::<StatsConfig>().comfort_ring;
+        let ws = *w.resource::<WorldSize>();
+        let r = stats::rules::comfort_rect(t.pos, t.size, ring, ws);
+        let st = w.resource::<LodState>();
+        let mut seen = HashSet::new();
+        let mut texels = Vec::new();
+        for y in r.y0..r.y1 {
+            for x in r.x0..r.x1 {
+                let cell = IVec2::new(x, y);
+                let lod = st.hi_at(cell);
+                let tx = lod.texel_of(cell);
+                if seen.insert((lod.0, tx.x, tx.y)) {
+                    let tr = lod.texel_rect(tx);
+                    texels.push(json!({ "x0": tr.x0, "y0": tr.y0, "x1": tr.x1, "y1": tr.y1, "lod": lod.0 }));
+                }
+            }
+        }
+        json!({ "rect": [r.x0, r.y0, r.x1, r.y1], "texels": texels })
     }
 }

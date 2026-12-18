@@ -13,7 +13,7 @@ goto run
 
 :build
 echo Compiling sim_chain.exe (release). Only needed once, or after the sim's code changed.
-cargo build -q -p sim --release --example chain
+cargo build -q --workspace --release --example chain
 if errorlevel 1 (
   echo Build failed.
   pause

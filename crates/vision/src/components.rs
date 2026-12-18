@@ -41,3 +41,14 @@ pub struct VisionTarget {
 /// Up to MAX_VISION_TARGETS (8). VisionResult.hits[i] answers targets[i].
 #[derive(Component, Clone, Debug, Default)]
 pub struct VisionTargets(pub ArrayVec<VisionTarget, MAX_VISION_TARGETS>);
+
+/// Long-range eyes (4.2): the same targets as NearSightedVision (VisionTargets), read by the coarse pass and refined at
+/// the finest level. Its result is LongVisionResult in core, never VisionResult.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct LongRangeVision {
+    /// Circle radius in cells.
+    pub range: u16,
+    pub groups: Groups,
+    /// Level-0 candidates kept per target for the refine (capped at 8).
+    pub refine_k: u8,
+}

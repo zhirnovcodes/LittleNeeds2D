@@ -15,6 +15,18 @@ impl Presence32 {
         if b % 2 == 0 { byte & 15 } else { byte >> 4 }
     }
 
+    /// All nibbles as one number: bucket b is bits 4b..4b + 4. `bits() & bits_of(mask)` is 0 when no bucket of the mask is
+    /// present.
+    #[inline]
+    pub fn bits(&self) -> u128 {
+        u128::from_le_bytes(self.0)
+    }
+
+    /// The bits of every bucket in the mask, for bits().
+    pub fn bits_of(mask: ColorMask) -> u128 {
+        mask.iter().fold(0, |m, b| m | (15u128 << (4 * b as u32)))
+    }
+
     fn set(&mut self, bucket: u8, n: u8) {
         let b = bucket as usize;
         let byte = &mut self.0[b / 2];

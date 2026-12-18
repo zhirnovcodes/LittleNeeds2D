@@ -1,7 +1,7 @@
 //! The ECS systems: thin wrappers over rules.rs. Each sliced system touches creature e on the ticks
 //! where in_slice(e.index, n, tick), with dt = n × DT. Death is sent here and only here.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageWriter;
@@ -72,15 +72,23 @@ pub fn comfort_system(
     let ring = cfg.comfort_ring;
     let map: &ComfortMap = &map;
     let touched = AtomicU32::new(0);
+    let reads: [AtomicU64; 4] = [(); 4].map(|_| AtomicU64::new(0));
     q.par_iter_mut().for_each(|(e, t, mut s)| {
         if !in_slice(e.index_u32(), n, now) {
             return;
         }
         let cl = rules::comfort_layer(t.layer);
-        let mean = rules::comfort_mean(map, &lod_state, cl, rules::comfort_rect(t.pos, t.size, ring, ws));
+        let mut r = [0u64; 4];
+        let mean = rules::comfort_mean_counted(map, &lod_state, cl, rules::comfort_rect(t.pos, t.size, ring, ws), &mut r);
+        for k in 0..4 {
+            reads[k].fetch_add(r[k], Ordering::Relaxed);
+        }
         s.set(StatKind::Comfort, rules::comfort_from_mean(mean));
         touched.fetch_add(1, Ordering::Relaxed);
     });
+    for k in 0..4 {
+        m.comfort_reads_per_level[k] += reads[k].load(Ordering::Relaxed);
+    }
     m.updated += touched.into_inner();
     m.ms += t0.elapsed().as_secs_f64() * 1000.0;
 }

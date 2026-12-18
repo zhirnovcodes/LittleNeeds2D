@@ -89,8 +89,9 @@ fn p2_rock_pushes_a_walker_out() {
         let c = to_texel(pos(&app, e));
         assert!(!rock_fp.contains(c.x, c.y), "P2: the walker's centre entered the rock on frame {frame}");
     }
-    let cov = Coverage::new(pos(&app, e), 2.0, ws);
-    let p = physics::sample_push_at(app.world().resource::<PushOutMap>(), CollisionLayer::Ground, cov);
+    let cov = Coverage::new(pos(&app, e), 2.0, Lod::L3, ws);
+    let st = app.world().resource::<lod::LodState>().clone();
+    let p = physics::sample_push_at(app.world().resource::<PushOutMap>(), &st, CollisionLayer::Ground, cov);
     assert!(p.x < 0.0, "P2: the push on the walker does not point out of the rock (west): {p:?}");
 }
 
@@ -188,7 +189,7 @@ fn p5_layers_apart() {
     // Texels each rock covers fully. Density is a pyramid (full at the centre, edge_share at the edge),
     // so the check is presence on the right layers, at least the edge value.
     let full = |pos: Vec2| {
-        let cov = Coverage::new(pos, 20.0, WorldSize::V0);
+        let cov = Coverage::new(pos, 20.0, Lod::L3, WorldSize::V0);
         cov.rect.cells().filter(move |&(x, y)| cov.weight(x, y) >= 1.0).collect::<Vec<_>>()
     };
     let (small_full, high_full) = (full(small_pos), full(high_pos));

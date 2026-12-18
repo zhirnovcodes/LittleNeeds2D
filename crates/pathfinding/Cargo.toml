@@ -9,6 +9,8 @@ publish.workspace = true
 bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 ln_core = { path = "../core" }
 maps = { path = "../maps" }
+lod = { path = "../lod" }
+bevy_math = { version = "0.20.1", features = ["serialize"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 arrayvec = "0.7"

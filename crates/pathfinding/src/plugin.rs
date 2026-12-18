@@ -3,7 +3,6 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use serde::{Deserialize, Serialize};
 use ln_core::TickSet;
-use maps::WorldSize;
 
 use crate::grid::{build_nav_system, NavGrid};
 use crate::request::{follow_system, queue_system, solve_system, PathQueue};
@@ -27,6 +26,8 @@ pub struct NavConfig {
     /// Ticks between one path's blocked checks, staggered by entity. Cadence: set by the sim from update_times.
     #[serde(skip)]
     pub check_every: u32,
+    /// Body size (cells) thresholds for routing: L0 at size >= [0], L1 at >= [1], L2 at >= [2], else L3 (3.1).
+    pub size_cells: [f32; 3],
 }
 
 impl Default for NavConfig {
@@ -38,6 +39,7 @@ impl Default for NavConfig {
             replan_dist: 1.0,
             nav_every: 15,
             check_every: 10,
+            size_cells: [8.0, 4.0, 2.0],
         }
     }
 }
@@ -55,6 +57,10 @@ pub struct PathMetrics {
     pub astar: u32,
     pub failed: u32,
     pub max_expanded: u32,
+    /// Solves by the level of the path's first leg (the route level, or the refined level), running total.
+    pub solves_per_level: [u32; 4],
+    /// Paths whose first leg was refined to a finer level, running total.
+    pub refined: u32,
 }
 
 /// Needs CorePlugin and MapsPlugin, added before this plugin (the nav grid is sized from WorldSize).
@@ -62,12 +68,9 @@ pub struct PathfindingPlugin;
 
 impl Plugin for PathfindingPlugin {
     fn build(&self, app: &mut App) {
-        let ws = *app
-            .world()
-            .get_resource::<WorldSize>()
-            .expect("PathfindingPlugin needs MapsPlugin added first (WorldSize)");
+        assert!(app.world().get_resource::<lod::LodState>().is_some(), "PathfindingPlugin needs MapsPlugin added first (LodState)");
         app.insert_resource(NavConfig::default())
-            .insert_resource(NavGrid::new(ws))
+            .insert_resource(NavGrid::new())
             .init_resource::<PathQueue>()
             .init_resource::<PathMetrics>()
             .configure_sets(

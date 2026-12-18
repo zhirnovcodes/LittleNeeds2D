@@ -26,6 +26,10 @@ pub struct PhysicsConfig {
     /// share at its edge (0..1; 1 = flat square). The slope gives a push everywhere inside a body or
     /// rock, pointing to its nearest edge, and the step at the edge keeps rocks firm.
     pub edge_share: f32,
+    /// Facing (P-D3): below this speed, m/s, the body keeps its facing.
+    pub min_turn_speed: f32,
+    /// Facing: the most a body turns per second, rad/s. 0 = no limit (the facing snaps to the velocity).
+    pub max_turn_rad_s: f32,
 }
 
 impl Default for PhysicsConfig {
@@ -40,6 +44,8 @@ impl Default for PhysicsConfig {
             stabilise: 0.25,
             settle: 0.02,
             edge_share: 0.5,
+            min_turn_speed: 0.05,
+            max_turn_rad_s: 0.0,
         }
     }
 }

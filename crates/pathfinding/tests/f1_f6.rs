@@ -8,7 +8,9 @@ use bevy_ecs::entity::Entity;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{CorePlugin, IVec2, Layer, SimTick, Transform2, Vec2};
 use maps::{CollisionLayer, DensityMap, MapsPlugin, WorldSize};
-use pathfinding::{line_clear, node_of, NavConfig, NavGrid, NavLayer, Path, PathMetrics, PathRequest, PathStatus, PathfindingPlugin};
+use lod::LodState;
+use ln_core::Lod;
+use pathfinding::{line_clear, node_of, NavConfig, NavGrid, NavLevel, Path, PathMetrics, PathRequest, PathStatus, PathfindingPlugin};
 
 /// One tick per app.update(): 33,333,334 ns is just over 1/30 s.
 const TICK_NS: u64 = 33_333_334;
@@ -46,7 +48,7 @@ fn body(app: &mut App, pos: Vec2) -> Entity {
     app.world_mut()
         .spawn(Transform2 {
             pos,
-            size: 1.0,
+            size: 4.0,
             layer: Layer::Ground,
             rot: 0.0,
         })
@@ -78,16 +80,16 @@ fn fill_ground(app: &mut App, x0: u32, y0: u32, x1: u32, y1: u32, v: f32) {
     }
 }
 
-fn ground_nav(app: &App) -> &NavLayer {
-    &app.world().resource::<NavGrid>().layers[0]
+fn ground_nav(app: &App) -> &NavLevel {
+    &app.world().resource::<NavGrid>().layers[0][1]
 }
 
 /// Every consecutive segment, starting at `start`, passes the clear-line test.
-fn assert_segments_clear(nav: &NavLayer, start: Vec2, nodes: &[Vec2], cost_limit: f32) {
-    let mut prev = node_of(start);
+fn assert_segments_clear(nav: &NavLevel, st: &LodState, start: Vec2, nodes: &[Vec2], cost_limit: f32) {
+    let mut prev = node_of(start, Lod::L1);
     for n in nodes {
-        let cur = node_of(*n);
-        assert!(line_clear(nav, prev, cur, cost_limit), "segment to {n:?} is not clear");
+        let cur = node_of(*n, Lod::L1);
+        assert!(line_clear(nav, st, prev, cur, cost_limit), "segment to {n:?} is not clear");
         prev = cur;
     }
 }
@@ -144,12 +146,14 @@ fn f2_around_wall_every_node_free() {
     assert_eq!(p.status, PathStatus::Ready);
     assert!(p.nodes.len() > 1, "expected a detour, got {} node(s)", p.nodes.len());
 
+    let st = app.world().resource::<LodState>().clone();
     let nav = ground_nav(&app);
     for n in &p.nodes {
-        let c = node_of(*n);
-        assert!(!nav.blocked(c.x, c.y), "node {n:?} is a wall");
+        let c = node_of(*n, Lod::L1);
+        assert!(!nav.blocked(&st, c), "node {n:?} is a wall");
     }
-    assert_segments_clear(nav, start, &p.nodes, 2.0);
+    let st = app.world().resource::<LodState>().clone();
+    assert_segments_clear(nav, &st, start, &p.nodes, 2.0);
 
     assert!(walk(&mut app, e, 5000), "test body did not reach the goal");
     let body_pos = app.world().get::<Transform2>(e).unwrap().pos;
@@ -230,13 +234,15 @@ fn f5_blocked_route_is_requested_again() {
     let p = path(&app, e);
     assert_eq!(p.status, PathStatus::Ready);
     assert!(p.nodes.len() > 1, "new route should detour");
+    let st = app.world().resource::<LodState>().clone();
     let nav = ground_nav(&app);
     for n in &p.nodes {
-        let c = node_of(*n);
-        assert!(!nav.blocked(c.x, c.y), "new route uses wall node {c:?}");
+        let c = node_of(*n, Lod::L1);
+        assert!(!nav.blocked(&st, c), "new route uses wall node {c:?}");
         assert!(!(c.x == 25 && (15..=24).contains(&c.y)), "new route crosses the wall at {c:?}");
     }
-    assert_segments_clear(nav, Vec2::new(2.0, 8.0), &p.nodes, 2.0);
+    let st = app.world().resource::<LodState>().clone();
+    assert_segments_clear(nav, &st, Vec2::new(2.0, 8.0), &p.nodes, 2.0);
 }
 
 /// F6: a crowd band (density 5) is avoided when a detour is free, and crossed when the detour is walled off.
@@ -258,7 +264,7 @@ fn f6_crowds_cost_not_walls() {
         let p = path(&app, e);
         assert_eq!(p.status, PathStatus::Ready, "crowd band must never fail a path");
         for n in &p.nodes {
-            assert!(!in_band(node_of(*n)), "detour case: path enters the band at {n:?}");
+            assert!(!in_band(node_of(*n, Lod::L1)), "detour case: path enters the band at {n:?}");
         }
     }
 
@@ -273,7 +279,7 @@ fn f6_crowds_cost_not_walls() {
         let p = path(&app, e);
         assert_eq!(p.status, PathStatus::Ready, "crowd band must never fail a path");
         assert!(
-            p.nodes.iter().any(|n| in_band(node_of(*n))),
+            p.nodes.iter().any(|n| in_band(node_of(*n, Lod::L1))),
             "walled-off case: path should cross the band"
         );
     }

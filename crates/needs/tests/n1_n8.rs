@@ -121,7 +121,7 @@ fn app(every: u32) -> App {
         .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(VisionPlugin)
         .add_plugins(NeedsPlugin)
-        .insert_resource(VisionConfig { every: 1 })
+        .insert_resource(VisionConfig { every: 1, long_every: 30 })
         .insert_resource(NeedsConfig { every, ..NeedsConfig::default() })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     app

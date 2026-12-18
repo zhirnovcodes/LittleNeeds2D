@@ -62,7 +62,12 @@ impl ColorMap {
 
     /// The presence of a cell at its hi level (what the cell has, clamped). Zero outside the world.
     pub fn at(&self, st: &LodState, g: LayerGroup, cell: IVec2) -> Presence32 {
-        self.layers[group_index(g)].sample(st, Lod::L3, cell).map_or(Presence32::default(), |(p, _)| p)
+        self.at_level(st, g, Lod::L3, cell)
+    }
+
+    /// The presence of a cell at the wanted level, or the finest level that holds it when that is coarser.
+    pub fn at_level(&self, st: &LodState, g: LayerGroup, want: Lod, cell: IVec2) -> Presence32 {
+        self.layers[group_index(g)].sample(st, want, cell).map_or(Presence32::default(), |(p, _)| p)
     }
 
     /// A local detail (0 = coarsest ..= 3 = finest) resolved at the cell: the value and the level it came from.

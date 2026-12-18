@@ -25,8 +25,8 @@ matching, anomalies and species recognition. The design is in `Documents/crates/
 
 ## Tests
 
-- `cargo test -p dna`: unit tests in `mix.rs` and `aging.rs`, and the integration tests D1 to D16 in `tests/d1_d16.rs`.
+- `cargo test -p dna --release`: unit tests in `mix.rs` and `aging.rs`, and the integration tests D1 to D16 in `tests/d1_d16.rs`.
 
 ## Example
 
-- `cargo run -p dna --example run`: a headless scenario that prints one JSON line of cumulative metrics per sim second.
+- `cargo run -p dna --release --example run`: a headless scenario that prints one JSON line of cumulative metrics per sim second.
