@@ -111,7 +111,7 @@ pub fn cover_share(cover: f32) -> u8 {
 pub fn grass_bundle(kind: GrassKind, o: &GrassObj, pos: Vec2, side: f32, age_s: f32, seed: u32) -> impl Bundle {
     let height = (o.height.0 + o.height_per_s * age_s).min(o.height.1);
     (
-        Transform2 { pos, size: side, layer: layer_of(o, height) },
+        Transform2 { pos, size: side, layer: layer_of(o, height), rot: 0.0 },
         Render::new(stage_colour(o, age_s)),
         MapStatic,
         Grass { kind, age_s, height },

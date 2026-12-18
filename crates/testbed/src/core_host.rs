@@ -7,8 +7,8 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use bevy_time::{Real, Time, TimePlugin};
 use ln_core::{
-    ChancePerSec, ColorRange, ColorRangeError, Curve, CorePlugin, HueSpan, Layer, Render, Rgba8, SimControl,
-    SimRng, SimSpeed, SimStats, SimTick, TickSet, Transform2, Vec2, TICK_HZ,
+    rot_from_velocity, ChancePerSec, ColorRange, ColorRangeError, Curve, CorePlugin, HueSpan, Layer, Render, Rgba8, SimControl,
+    SimRng, SimSpeed, SimStats, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ,
 };
 use serde_json::{json, Value};
 
@@ -48,6 +48,30 @@ impl HostChance {
 
     fn reset(&mut self, every: u32) {
         *self = Self::new(self.p, every);
+    }
+}
+
+/// Drift velocity in metres per second. Moves the entity and sets its facing from it.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Drift(pub Vec2);
+
+/// Speed below which the facing is kept (metres per second).
+const FACING_MIN_SPEED: f32 = 0.05;
+
+/// Moves every entity by its drift, bounces it off the world edges, and turns it to face its velocity.
+fn drift_system(mut q: Query<(&mut Transform2, &mut Drift)>) {
+    let (max_x, max_y) = (25.6f32, 16.0f32);
+    for (mut t, mut d) in &mut q {
+        t.pos += d.0 * DT;
+        if t.pos.x < 0.0 || t.pos.x > max_x {
+            d.0.x = -d.0.x;
+            t.pos.x = t.pos.x.clamp(0.0, max_x);
+        }
+        if t.pos.y < 0.0 || t.pos.y > max_y {
+            d.0.y = -d.0.y;
+            t.pos.y = t.pos.y.clamp(0.0, max_y);
+        }
+        t.rot = rot_from_velocity(d.0, t.rot, FACING_MIN_SPEED);
     }
 }
 
@@ -129,7 +153,8 @@ impl CoreHost {
             .add_plugins(CorePlugin { seed })
             .insert_resource(ChanceEvery(1))
             .insert_resource(RngStrip { rng: SimRng::from_seed(seed ^ 0x5EED), rows: VecDeque::new() })
-            .add_systems(FixedUpdate, (chance_system, rng_strip_system).in_set(TickSet::Behaviour));
+            .add_systems(FixedUpdate, (chance_system, rng_strip_system).in_set(TickSet::Behaviour))
+            .add_systems(FixedUpdate, drift_system.in_set(TickSet::Physics));
         let mut host = CoreHost { app, spark: VecDeque::new(), dropped: 0.0, cap_clock: 1.0, resumed: true };
         host.respawn(n, seed);
         host
@@ -151,10 +176,12 @@ impl CoreHost {
             let size = rng.range_f32(0.25, 4.5);
             let pos = Vec2::new(rng.range_f32(0.0, 25.6), rng.range_f32(0.0, 16.0));
             let p = rng.range_f32(0.0, 0.5);
+            let drift = Vec2::new(rng.range_f32(-0.8, 0.8), rng.range_f32(-0.8, 0.8));
             world.spawn((
-                Transform2 { pos, size, layer },
+                Transform2 { pos, size, layer, rot: 0.0 },
                 Render::new(rgb),
                 HostChance::new(p, every),
+                Drift(drift),
             ));
         }
         log::push("info", format!("core: spawned {n} entities, seed {seed}"));
@@ -259,6 +286,8 @@ impl CoreHost {
             })
             .collect();
 
+
+
         let rng: Vec<Vec<u8>> = self.app.world().resource::<RngStrip>().rows.iter().map(|r| r.to_vec()).collect();
 
         let lin = Curve::linear();
@@ -283,6 +312,17 @@ impl CoreHost {
             "rng": rng,
             "curves": { "linear": samples(&lin), "square": samples(&sq) },
         })
+    }
+
+    /// Entities for the world canvas, drawn every frame: flat [x m, y m, size texels, facing rad,
+    /// bucket] per entity.
+    pub fn world_floats(&mut self) -> Vec<f32> {
+        let world = self.app.world_mut();
+        let mut out = Vec::new();
+        for (t, r) in world.query::<(&Transform2, &Render)>().iter(world) {
+            out.extend_from_slice(&[t.pos.x, t.pos.y, t.size, t.rot, r.bucket() as f32]);
+        }
+        out
     }
 
     /// Range editor: the buckets of to_mask(), entities in them, and entities where contains() holds.

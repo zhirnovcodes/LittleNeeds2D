@@ -138,7 +138,7 @@ pub fn build_nav_system(
                 let (mut sum, mut peak) = (0.0f32, 0.0f32);
                 for ty in 0..NODE {
                     for tx in 0..NODE {
-                        let v = src.get(nx * NODE + tx, ny * NODE + ty);
+                        let v = *src.texel_ref(ln_core::Lod::L3, ln_core::IVec2::new((nx * NODE + tx) as i32, (ny * NODE + ty) as i32));
                         sum += v;
                         peak = peak.max(v);
                     }

@@ -49,7 +49,7 @@ fn set_paused(app: &mut bevy::app::App, f: impl FnOnce(&mut SimControl)) {
 }
 
 /// G2. At 1/30 s frames (one tick of real time each) the speed buttons give 1, 2, 3, 4 ticks a frame and x0.5 one
-/// tick every second frame. Pause gives 0, Step gives exactly 1, and at x4 with 1/10 s frames the frame is capped at 8
+/// tick in three frames (1.5 ticks of time). Pause gives 0, Step gives exactly 1, and at x4 with 1/10 s frames the frame is capped at 8
 /// ticks, cap_hit is set and the readout says "cap". Every check runs one or two frames after a settle frame.
 #[test]
 fn g2_speed_ui() {
@@ -65,7 +65,9 @@ fn g2_speed_ui() {
     }
     set_speed(&mut app, SimSpeed::X0_5);
     run_frames(&mut app, 1);
-    assert_eq!(run_frames(&mut app, 2), 1, "x0.5: one tick in two 1/30 s frames");
+    // 3 frames = 1.5 ticks of time: exactly 1 tick, away from the boundary that 2 frames (exactly
+    // 1 tick of time, minus nanosecond rounding) sits on.
+    assert_eq!(run_frames(&mut app, 3), 1, "x0.5: one tick in three 1/30 s frames");
 
     // Pause: no ticks.
     set_speed(&mut app, SimSpeed::X1);
@@ -80,8 +82,10 @@ fn g2_speed_ui() {
     assert_eq!(run_frames(&mut app, 1), 1, "step");
     assert_eq!(run_frames(&mut app, 2), 0, "still paused after a step");
 
-    // Cap: x4 with 1/10 s frames is 8 ticks a frame, cap_hit, and the readout says so.
-    set_paused(&mut app, |c| c.paused = false);
+    // Cap: x4 with 1/10 s frames is 8 ticks a frame, cap_hit, and the readout says so. A fresh app, so
+    // no sim time left over from the steps above adds a ninth tick to the first capped frame.
+    let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
+    run_frames(&mut app, 1);
     set_speed(&mut app, SimSpeed::X4);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 10.0)));
     run_frames(&mut app, 1);

@@ -16,6 +16,8 @@ actions = { path = "../actions" }
 need_based_ai = { path = "../need_based_ai" }
 dna = { path = "../dna" }
 sim = { path = "../sim" }
+lod = { path = "../lod" }
+bevy_math = { version = "0.20.1", features = ["serialize"] }
 # "web" (bevy_app) selects the browser task-pool path that matches bevy_platform's "web" below.
 bevy_app = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }

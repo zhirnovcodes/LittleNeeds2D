@@ -1,9 +1,8 @@
-//! Definitions only. Physics writes these buffers; maps never fills them.
+//! Definitions only. Physics writes these maps (its own passes, at level 3 for now); maps never fills them.
 
 use bevy_ecs::resource::Resource;
 use ln_core::LayerGroup;
-
-use crate::grid::{LayerGrid, WorldSize};
+use lod::{LodState, LodTex};
 
 /// The two collision layers. Index 0 Ground, 1 Crowd.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,30 +20,30 @@ pub fn collision_of(g: LayerGroup) -> CollisionLayer {
     }
 }
 
-/// Summed density per collision layer.
+/// Summed density per collision layer, on every level.
 #[derive(Resource)]
 pub struct DensityMap {
-    pub layers: [LayerGrid<f32>; 2],
+    pub layers: [LodTex<f32>; 2],
 }
 
 impl DensityMap {
-    pub fn new(ws: WorldSize) -> Self {
+    pub fn new(st: &LodState) -> Self {
         Self {
-            layers: [LayerGrid::new(ws, 0.0), LayerGrid::new(ws, 0.0)],
+            layers: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
         }
     }
 }
 
-/// Push-out per collision layer: [dx, dy, magnitude].
+/// Push-out per collision layer: [dx, dy, magnitude], on every level.
 #[derive(Resource)]
 pub struct PushOutMap {
-    pub layers: [LayerGrid<[f32; 3]>; 2],
+    pub layers: [LodTex<[f32; 3]>; 2],
 }
 
 impl PushOutMap {
-    pub fn new(ws: WorldSize) -> Self {
+    pub fn new(st: &LodState) -> Self {
         Self {
-            layers: [LayerGrid::new(ws, [0.0; 3]), LayerGrid::new(ws, [0.0; 3])],
+            layers: [LodTex::new(st, [0.0; 3]), LodTex::new(st, [0.0; 3])],
         }
     }
 }

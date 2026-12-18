@@ -1,6 +1,7 @@
 //! Pure rules for the stat systems: no ECS. systems.rs calls these; the tests drive them through the App.
 
 use ln_core::{ChancePerSec, Layer, Vec2, VisionHit};
+use lod::LodState;
 use maps::{collision_of, footprint_raw, CollisionLayer, ComfortMap, TexRect, WorldSize};
 
 use crate::components::{Bio, DangerFlag, Sex, StatKind, StatRates, Stats};
@@ -44,11 +45,11 @@ pub fn comfort_rect(pos: Vec2, size: f32, ring: i32, ws: WorldSize) -> TexRect {
 }
 
 /// Mean of ComfortMap::read over the rect (0 for an empty rect).
-pub fn comfort_mean(map: &ComfortMap, cl: CollisionLayer, r: TexRect) -> f32 {
+pub fn comfort_mean(map: &ComfortMap, st: &LodState, cl: CollisionLayer, r: TexRect) -> f32 {
     let mut sum = 0.0f32;
     let mut n = 0u32;
     for (x, y) in r.cells() {
-        sum += map.read(cl, x as u32, y as u32);
+        sum += map.read(st, cl, ln_core::IVec2::new(x, y));
         n += 1;
     }
     if n == 0 {

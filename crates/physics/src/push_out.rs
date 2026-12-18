@@ -1,5 +1,6 @@
 use bevy_ecs::prelude::{Res, ResMut};
 use ln_core::{Vec2, TEXELS_PER_METRE};
+use ln_core::{IVec2, Lod};
 use maps::{CollisionLayer, DensityMap, PushOutMap, TexRect, WorldSize};
 
 use crate::config::PhysicsConfig;
@@ -26,7 +27,7 @@ pub fn push_out_system(
             if x < 0 || y < 0 || x >= w || y >= h {
                 bank
             } else {
-                d.get(x as u32, y as u32)
+                *d.texel_ref(Lod::L3, IVec2::new(x, y))
             }
         };
         let out = &mut push.layers[cl];
@@ -34,8 +35,8 @@ pub fn push_out_system(
             for x in 0..w {
                 let gx = (at(x + 1, y) - at(x - 1, y)) * 0.5;
                 let gy = (at(x, y + 1) - at(x, y - 1)) * 0.5;
-                out.set(x as u32, y as u32, [-gx, -gy, (gx * gx + gy * gy).sqrt()]);
-                max_density = max_density.max(d.get(x as u32, y as u32));
+                *out.texel_mut(Lod::L3, IVec2::new(x, y)) = [-gx, -gy, (gx * gx + gy * gy).sqrt()];
+                max_density = max_density.max(*d.texel_ref(Lod::L3, IVec2::new(x, y)));
             }
         }
     }
@@ -52,7 +53,7 @@ pub fn sample_push(push: &PushOutMap, cl: CollisionLayer, fp: TexRect) -> Vec2 {
     let g = &push.layers[cl as usize];
     let mut s = Vec2::ZERO;
     for (x, y) in fp.cells() {
-        let p = g.get(x as u32, y as u32);
+        let p = *g.texel_ref(Lod::L3, IVec2::new(x, y));
         s.x += p[0];
         s.y += p[1];
     }
@@ -68,7 +69,7 @@ pub fn mean_density(density: &DensityMap, cl: CollisionLayer, fp: TexRect) -> f3
     let g = &density.layers[cl as usize];
     let mut s = 0.0f32;
     for (x, y) in fp.cells() {
-        s += g.get(x as u32, y as u32);
+        s += *g.texel_ref(Lod::L3, IVec2::new(x, y));
     }
     s / n as f32
 }
@@ -149,7 +150,7 @@ pub fn sample_push_at(push: &PushOutMap, cl: CollisionLayer, cov: Coverage) -> V
     let g = &push.layers[cl as usize];
     let (mut s, mut wsum) = (Vec2::ZERO, 0.0f32);
     for (x, y, w) in cov.cells() {
-        let p = g.get(x as u32, y as u32);
+        let p = *g.texel_ref(Lod::L3, IVec2::new(x, y));
         s += Vec2::new(p[0], p[1]) * w;
         wsum += w;
     }
@@ -161,7 +162,7 @@ pub fn mean_density_at(density: &DensityMap, cl: CollisionLayer, cov: Coverage) 
     let g = &density.layers[cl as usize];
     let (mut s, mut wsum) = (0.0f32, 0.0f32);
     for (x, y, w) in cov.cells() {
-        s += g.get(x as u32, y as u32) * w;
+        s += *g.texel_ref(Lod::L3, IVec2::new(x, y)) * w;
         wsum += w;
     }
     if wsum > 0.0 { s / wsum } else { 0.0 }

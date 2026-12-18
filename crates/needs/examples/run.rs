@@ -123,9 +123,9 @@ fn fake_vision_system(mut rng: ResMut<Rng>, tick: Res<SimTick>, mut q: Query<(&V
         for _ in 0..targets.0.len() {
             let count = rng.0.range_u32(0, 40);
             let hit = if count > 0 {
-                VisionHit { count, nearest: Some(IVec2::new(0, 0)), dist: rng.0.range_f32(0.5, 5.0) }
+                VisionHit { count: count as f32, nearest: Some(IVec2::new(0, 0)), dist: rng.0.range_f32(0.5, 5.0), lod: ln_core::Lod::L3 }
             } else {
-                VisionHit { count: 0, nearest: None, dist: f32::INFINITY }
+                VisionHit { count: 0.0, nearest: None, dist: f32::INFINITY, lod: ln_core::Lod::L3 }
             };
             seen.hits.push(hit);
         }
@@ -175,7 +175,7 @@ fn run(creatures: u32, seconds: u64) {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(NeedsPlugin)
         .insert_resource(Rng(SimRng::from_seed(SEED ^ 0xBEEF)))
         .add_systems(FixedUpdate, drift_system.in_set(TickSet::Physics))

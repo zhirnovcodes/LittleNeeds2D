@@ -92,7 +92,7 @@ fn ads(list: Vec<Advertiser>) -> Advertisers {
 }
 
 fn hit(count: u32, dist: f32) -> VisionHit {
-    VisionHit { count, nearest: Some(IVec2::new(1, 1)), dist }
+    VisionHit { count: count as f32, nearest: Some(IVec2::new(1, 1)), dist, lod: ln_core::Lod::L3 }
 }
 
 fn seen(hits: &[VisionHit]) -> VisionResult {
@@ -118,7 +118,7 @@ fn app(every: u32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(VisionPlugin)
         .add_plugins(NeedsPlugin)
         .insert_resource(VisionConfig { every: 1 })
@@ -155,7 +155,7 @@ fn texel_pos(x: i32, y: i32) -> Vec2 {
 
 fn body(app: &mut App, x: i32, y: i32, size: f32, layer: Layer, colour: Rgba8) -> Entity {
     app.world_mut()
-        .spawn((Transform2 { pos: texel_pos(x, y), size, layer }, Render::new(colour)))
+        .spawn((Transform2 { pos: texel_pos(x, y), size, layer, rot: 0.0 }, Render::new(colour)))
         .id()
 }
 
@@ -176,7 +176,7 @@ fn n1_hungry_eats_the_algae_blob() {
     let minnow = app
         .world_mut()
         .spawn((
-            Transform2 { pos: texel_pos(128, 80), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: texel_pos(128, 80), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(MINNOW),
             NearSightedVision { range: 30, groups: Groups::Both },
             Stats(with(content(), StatKind::Satiety, 15.0)),
@@ -204,7 +204,7 @@ fn n2_danger_first_flees_the_pike() {
     let minnow = app
         .world_mut()
         .spawn((
-            Transform2 { pos: texel_pos(128, 80), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: texel_pos(128, 80), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(MINNOW),
             NearSightedVision { range: 30, groups: Groups::Both },
             // Safety 30, as the stats crate would set it after a predator's approach.
@@ -300,7 +300,7 @@ fn n6_safety_interrupt() {
 fn flee_creature(app: &mut App) -> Entity {
     app.world_mut()
         .spawn((
-            Transform2 { pos: texel_pos(50, 50), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: texel_pos(50, 50), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Stats(content()),
             curves(),
             ads(vec![adv(Some((red(), LayerGroup::Higher)), FLEE, &[(StatKind::Safety, 60.0)], 10.0, 6, None)]),

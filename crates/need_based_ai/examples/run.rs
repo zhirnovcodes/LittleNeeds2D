@@ -131,7 +131,7 @@ fn food_system(mut commands: Commands, mut food: ResMut<FoodState>) {
     while food.clock >= 1.0 {
         food.clock -= 1.0;
         let pos = Vec2::new(unit(&mut food.rng) * WORLD_W_M, unit(&mut food.rng) * WORLD_H_M);
-        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
+        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
     }
 }
 
@@ -195,7 +195,7 @@ fn main() {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PhysicsPlugin::default())
         .add_plugins(PathfindingPlugin)
         .add_plugins(VisionPlugin)
@@ -222,7 +222,7 @@ fn main() {
             10.0 * unit(&mut rng),
         ];
         app.world_mut().spawn((
-            Transform2 { pos, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(GRAZER),
             Stats(stats),
             Bio { max_speed: 1.5 + unit(&mut rng), metabolism: 1.0, recovery: 1.0 },

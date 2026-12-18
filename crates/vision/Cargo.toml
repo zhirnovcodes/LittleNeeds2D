@@ -15,6 +15,7 @@ arrayvec = "0.7"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+lod = { path = "../lod" }
 # The clock for tests and the example. Also turns on maps' testkit for the example.
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 maps = { path = "../maps", features = ["testkit"] }

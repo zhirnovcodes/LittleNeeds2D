@@ -134,7 +134,7 @@ pub fn build_parts(cmd: &mut Commands, creature: Entity, dna: &Dna, sex: Sex, po
     let v = aged(&aging, age);
 
     cmd.entity(creature).insert((
-        Transform2 { pos, size: v.size, layer: d.bio.layer },
+        Transform2 { pos, size: v.size, layer: d.bio.layer, rot: 0.0 },
         Bio { max_speed: v.max_speed, metabolism: v.metabolism, recovery: v.recovery },
         RigidBody { density: d.body.density, layers: d.body.cover.mask() },
         Dynamic { inertia: d.body.inertia, velocity: Vec2::ZERO, friction: d.body.friction },
@@ -217,7 +217,7 @@ pub fn read_back(world: &World, creature: Entity) -> Dna {
 pub fn build_poop(dna: &Dna, pos: Vec2) -> impl bevy_ecs::bundle::Bundle {
     let p = PoopGene::from_mat(&dna.mat(ChainKind::Poop, 0));
     (
-        Transform2 { pos, size: p.size, layer: Layer::Ground },
+        Transform2 { pos, size: p.size, layer: Layer::Ground, rot: 0.0 },
         Render::new(p.color).with_order(ln_core::draw_order::POOP),
         Edible { nutrition: p.nutrition },
         ComfortSource::new(p.comfort),

@@ -105,6 +105,7 @@ dependencies = [
  "bevy_time",
  "bevy_utils",
  "ln_core",
+ "lod",
  "maps",
  "pathfinding",
  "physics",
@@ -3763,6 +3764,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lod"
+version = "0.1.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_tasks",
+ "bevy_time",
+ "ln_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3817,6 +3832,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde_json",
 ]
@@ -4671,6 +4687,7 @@ dependencies = [
  "bevy_platform",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde",
  "serde_json",
@@ -5291,6 +5308,7 @@ dependencies = [
  "dna",
  "flate2",
  "ln_core",
+ "lod",
  "maps",
  "memory-stats",
  "need_based_ai",
@@ -5441,6 +5459,7 @@ dependencies = [
  "bevy_platform",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde",
 ]
@@ -5556,11 +5575,13 @@ dependencies = [
  "actions",
  "bevy_app",
  "bevy_ecs",
+ "bevy_math",
  "bevy_platform",
  "bevy_time",
  "console_error_panic_hook",
  "dna",
  "ln_core",
+ "lod",
  "maps",
  "need_based_ai",
  "needs",
@@ -5979,6 +6000,7 @@ dependencies = [
  "bevy_platform",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde",
 ]

@@ -241,7 +241,7 @@ fn food_system(
     if rng.0.next_f32() < rate.0 / TICK_HZ as f32 {
         let (wm, hm) = (ws.w as f32 / 10.0, ws.h as f32 / 10.0);
         let pos = Vec2::new(rng.0.range_f32(0.5, wm - 0.5), rng.0.range_f32(0.5, hm - 0.5));
-        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(ALGAE), Food));
+        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(ALGAE), Food));
     }
 }
 
@@ -338,7 +338,7 @@ fn act_system(
             TOILET => {
                 s.set(StatKind::Toilet, 0.0);
                 commands.spawn((
-                    Transform2 { pos, size: 1.0, layer: Layer::Ground },
+                    Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
                     Render::new(POOP),
                     Dot { until: now + DOT_TICKS },
                 ));
@@ -459,7 +459,7 @@ impl NeedsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(vision::VisionPlugin)
             .add_plugins(StatsPlugin)
@@ -680,7 +680,7 @@ fn spawn_statics(world: &mut World, seed: u64) {
     for _ in 0..3 {
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
         world.spawn((
-            Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer: Layer::Ground },
+            Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer: Layer::Ground, rot: 0.0 },
             Render::new(LOG_BROWN),
             MapStatic,
         ));

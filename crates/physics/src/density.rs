@@ -4,7 +4,9 @@ use bevy_ecs::system::Local;
 use bevy_platform::time::Instant;
 use ln_core::{Transform2, Vec2};
 use maps::tiles::{run_fill, BinItem, FillMode, TileBins, TileWriter};
-use maps::{BlobShape, CollisionMask, DensityMap, LayerGrid, MapStatic, StaticBase, WorldSize};
+use lod::LodTex;
+use ln_core::{IVec2, Lod};
+use maps::{BlobShape, CollisionMask, DensityMap, MapStatic, StaticBase, WorldSize};
 
 use crate::components::{Dynamic, RigidBody};
 use crate::config::PhysicsConfig;
@@ -16,15 +18,14 @@ type Payload = (f32, CollisionMask, Vec2, f32);
 
 /// Adds the body's density to every layer in its mask, weighted by the share of each texel its exact
 /// square covers (see Coverage), so density moves smoothly as the body moves.
-fn add_density(layers: &mut [LayerGrid<f32>; 2], it: &BinItem<Payload>, w: TileWriter, ws: WorldSize, edge: f32) {
+fn add_density(layers: &mut [LodTex<f32>; 2], it: &BinItem<Payload>, w: TileWriter, ws: WorldSize, edge: f32) {
     let (density, mask, pos, size) = it.p;
     let cov = Coverage::new(pos, size, ws);
     for cl in mask.layers() {
         let g = &mut layers[cl as usize];
         for (x, y) in cov.rect.cells() {
             w.check(x, y);
-            let i = g.idx(x as u32, y as u32);
-            *g.at_mut(i) += density * cov.deposit(x, y, edge);
+            *g.texel_mut(Lod::L3, IVec2::new(x, y)) += density * cov.deposit(x, y, edge);
         }
     }
 }
@@ -49,15 +50,14 @@ pub fn density_bake_system(
     statics: Query<(&Transform2, &RigidBody, Option<&BlobShape>), With<MapStatic>>,
 ) {
     for l in base.density.iter_mut() {
-        l.clear();
+        l.clear_level(Lod::L3);
     }
     for (t, rb, shape) in &statics {
         for cl in rb.layers.layers() {
             let g = &mut base.density[cl as usize];
             let cov = Coverage::new(t.pos, t.size, *ws);
             for (x, y) in cov.rect.cells() {
-                let i = g.idx(x as u32, y as u32);
-                *g.at_mut(i) += rb.density * static_deposit(&cov, shape.copied(), t, x, y, cfg.edge_share);
+                *g.texel_mut(Lod::L3, IVec2::new(x, y)) += rb.density * static_deposit(&cov, shape.copied(), t, x, y, cfg.edge_share);
             }
         }
     }

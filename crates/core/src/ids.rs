@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::ColorMask;
 use crate::layer::Layer;
+use crate::lod::Lod;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct ActionId(pub u16);
@@ -48,12 +49,14 @@ pub const MAX_VISION_TARGETS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VisionHit {
-    /// Matching texels in view.
-    pub count: u32,
-    /// Texel of the nearest match.
+    /// Matching presence in view, in cells' worth (a texel of level k adds presence/15 x cpt(k)^2).
+    pub count: f32,
+    /// Cell of the nearest match (the centre cell of its texel).
     pub nearest: Option<IVec2>,
     /// Metres to that texel's centre; f32::INFINITY when nearest is None.
     pub dist: f32,
+    /// Level of the nearest match's texel.
+    pub lod: Lod,
 }
 
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -63,5 +66,16 @@ pub struct VisionResult {
     /// Texels examined in the last scan.
     pub scanned: u32,
     /// SimTick of the last scan.
+    pub tick: u64,
+}
+
+/// Long-range vision result (its own component, so near and long scans never write each other's).
+/// hits[i] answers the vision crate's target i, the same targets as VisionResult.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct LongVisionResult {
+    pub hits: ArrayVec<VisionHit, MAX_VISION_TARGETS>,
+    /// Texels examined in the last long scan (coarse and refine).
+    pub scanned: u32,
+    /// SimTick of the last long scan.
     pub tick: u64,
 }

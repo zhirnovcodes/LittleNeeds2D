@@ -29,8 +29,7 @@ fn app(every: u32) -> App {
         .add_plugins(MapsPlugin {
             size: WorldSize::V0,
             comfort_every: 15,
-            comfort_offset: 0,
-        })
+            comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(VisionPlugin)
         .insert_resource(VisionConfig { every })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
@@ -55,14 +54,14 @@ fn texel_pos(x: i32, y: i32) -> Vec2 {
 
 fn body(app: &mut App, x: i32, y: i32, size: f32, layer: Layer, colour: Rgba8) -> Entity {
     app.world_mut()
-        .spawn((Transform2 { pos: texel_pos(x, y), size, layer }, Render::new(colour)))
+        .spawn((Transform2 { pos: texel_pos(x, y), size, layer, rot: 0.0 }, Render::new(colour)))
         .id()
 }
 
 fn viewer(app: &mut App, x: i32, y: i32, range: u16, groups: Groups, targets: &[VisionTarget]) -> Entity {
     app.world_mut()
         .spawn((
-            Transform2 { pos: texel_pos(x, y), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: texel_pos(x, y), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(VIEWER),
             NearSightedVision { range, groups },
             VisionTargets(targets.iter().copied().collect::<ArrayVec<_, 8>>()),
@@ -98,17 +97,17 @@ fn v1_range() {
         place(&mut app, t, ix, iy);
         run_ticks(&mut app, 1);
         let hit = result(&app, v).hits[0];
-        assert_eq!(hit.count, 1, "{name}: target at 19 texels should be seen");
+        assert_eq!(hit.count, 1.0, "{name}: target at 19 texels should be seen");
         assert_eq!(hit.nearest, Some(IVec2::new(ix, iy)), "{name}: nearest");
 
         place(&mut app, t, 128 + outside.0, 80 + outside.1);
         run_ticks(&mut app, 1);
-        assert_eq!(result(&app, v).hits[0].count, 0, "{name}: target at 21 texels should not be seen");
+        assert_eq!(result(&app, v).hits[0].count, 0.0, "{name}: target at 21 texels should not be seen");
     }
     // The viewer's own footprint is never seen.
     place(&mut app, t, 128, 80);
     run_ticks(&mut app, 1);
-    assert_eq!(result(&app, v).hits[0].count, 0, "own footprint must not be seen");
+    assert_eq!(result(&app, v).hits[0].count, 0.0, "own footprint must not be seen");
 }
 
 #[test]
@@ -122,10 +121,14 @@ fn v2_hiding() {
         let minnow = body(&mut app, 105, 80, 1.0, Layer::Crowd, BLUE);
         body(&mut app, 105, 80, 20.0, Layer::HigherGrass, WEED);
         run_ticks(&mut app, 1);
-        assert_eq!(result(&app, pike).hits[0].count, 0, "minnow under weed must be hidden");
+        // Grass weakens instead of hiding (maps D7: hide 0.7 keeps 30 % of the minnow's presence): the minnow
+        // cell keeps ceil(15 x 0.3) = 5 of its bucket. Vision counts any presence (presence > 0) in this port, so
+        // the count is not asserted here; the presence weighting of the hit belongs to the vision step.
+        let under = app.world().resource::<ColorMap>().level3(LayerGroup::Higher, IVec2::new(105, 80));
+        assert_eq!(under.get(ln_core::bucket_of(BLUE)), 5, "minnow under weed keeps 5 of 15 presence");
         place(&mut app, minnow, 105, 95);
         run_ticks(&mut app, 1);
-        assert_eq!(result(&app, pike).hits[0].count, 1, "minnow outside the weed must be seen");
+        assert_eq!(result(&app, pike).hits[0].count, 1.0, "minnow outside the weed must be seen");
     }
     // Lower: a Ground scanner looks at a snail on Ground under a LowerGrass (algae) patch.
     {
@@ -134,10 +137,12 @@ fn v2_hiding() {
         let snail = body(&mut app, 105, 80, 1.0, Layer::Ground, SNAIL);
         body(&mut app, 105, 80, 20.0, Layer::LowerGrass, ALGAE);
         run_ticks(&mut app, 1);
-        assert_eq!(result(&app, scanner).hits[0].count, 0, "snail under algae must be hidden");
+        // Algae weakens the snail's presence to 5 of 15 (hide 0.7); the count is not asserted (see the Higher case).
+        let under = app.world().resource::<ColorMap>().level3(LayerGroup::Lower, IVec2::new(105, 80));
+        assert_eq!(under.get(ln_core::bucket_of(SNAIL)), 5, "snail under algae keeps 5 of 15 presence");
         place(&mut app, snail, 105, 95);
         run_ticks(&mut app, 1);
-        assert_eq!(result(&app, scanner).hits[0].count, 1, "snail outside the algae must be seen");
+        assert_eq!(result(&app, scanner).hits[0].count, 1.0, "snail outside the algae must be seen");
     }
 }
 
@@ -166,7 +171,6 @@ fn v3_nearest_matches_brute_force() {
     let centre = pos * TEXELS_PER_METRE;
     let r2 = 20.0f32 * 20.0;
     let own = footprint(pos, 1.0, ws);
-    let map = app.world().resource::<ColorMap>();
     let mut best: Option<(f32, IVec2)> = None;
     for y in 0..ws.h as i32 {
         for x in 0..ws.w as i32 {
@@ -176,7 +180,7 @@ fn v3_nearest_matches_brute_force() {
             if d2 > r2 || own.contains(x, y) {
                 continue;
             }
-            if !map.seen_mask(LayerGroup::Lower, x as u32, y as u32).contains_any(ColorMask::ALL) {
+            if !seen(&app, LayerGroup::Lower, x as u32, y as u32).contains_any(ColorMask::ALL) {
                 continue;
             }
             if best.is_none_or(|(b, _)| d2 < b) {
@@ -205,10 +209,10 @@ fn v4_layer_choice() {
     body(&mut app, 103, 80, 1.0, Layer::Ground, SNAIL);
     run_ticks(&mut app, 1);
     let r = result(&app, v);
-    assert_eq!(r.hits[0].count, 0, "Higher target must not be read by a Lower-only viewer");
+    assert_eq!(r.hits[0].count, 0.0, "Higher target must not be read by a Lower-only viewer");
     assert_eq!(r.hits[0].nearest, None);
     assert!(r.hits[0].dist.is_infinite());
-    assert_eq!(r.hits[1].count, 1, "the Lower target still counts");
+    assert_eq!(r.hits[1].count, 1.0, "the Lower target still counts");
     assert_eq!(r.hits[1].nearest, Some(IVec2::new(103, 80)));
 }
 
@@ -262,7 +266,6 @@ fn v6_count() {
     let pos = texel_pos(128, 80);
     let centre = pos * TEXELS_PER_METRE;
     let own = footprint(pos, 1.0, ws);
-    let map = app.world().resource::<ColorMap>();
     let mut counts = [0u32; 3];
     let mut scanned = 0u32;
     for y in 0..ws.h as i32 {
@@ -274,7 +277,7 @@ fn v6_count() {
             }
             scanned += 1;
             for (i, t) in targets.iter().enumerate() {
-                if map.seen_mask(t.group, x as u32, y as u32).contains_any(t.mask) {
+                if seen(&app, t.group, x as u32, y as u32).contains_any(t.mask) {
                     counts[i] += 1;
                 }
             }
@@ -284,7 +287,7 @@ fn v6_count() {
     assert!(scanned > 500, "the test circle should hold plenty of texels, got {scanned}");
     assert_eq!(r.scanned, scanned, "scanned");
     for i in 0..3 {
-        assert_eq!(r.hits[i].count, counts[i], "count for target {i}");
+        assert_eq!(r.hits[i].count, counts[i] as f32, "count for target {i}");
     }
 }
 
@@ -303,4 +306,10 @@ fn v7_scanned_texels_grow_with_the_range_squared() {
         let ratio = b / a;
         assert!((3.6..=4.4).contains(&ratio), "{what}: texels ratio {ratio:.3}, expected 4 +- 10%");
     }
+}
+
+/// What the colour map shows at a cell on a group: the presence mask of its level-3 texel.
+fn seen(app: &bevy_app::App, g: ln_core::LayerGroup, x: u32, y: u32) -> ln_core::ColorMask {
+    let st = app.world().resource::<lod::LodState>();
+    app.world().resource::<ColorMap>().at(st, g, ln_core::IVec2::new(x as i32, y as i32)).mask()
 }

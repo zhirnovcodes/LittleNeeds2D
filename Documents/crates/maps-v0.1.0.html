@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>maps v0.1.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-18 · rev 4 · v0.1.0 build step 2</span>
+<h1>maps v0.1.0: presence colour maps, LOD storage for every map, static index and raster</h1>
+<p class="lead">Step 2 of the v0.1.0 build order. The colour map becomes 2 layers, Lower and Higher. Each texel holds a 4-bit <b>presence</b> (0–15, the share of the texel) for each of the 32 colour buckets. The fill runs in a fixed order: moving entities (fish, snails, food) first, then grass, which cuts everything under it by 70 % and adds itself, then rocks, which replace everything under them. Rocks are a 1-bit full-detail map per layer (rev 4), grey, with the shade from Perlin noise over the position; grass and moving entities are drawn every tick. Every map moves to <code>lod::LodTex</code>. Level 0 covers the whole map, and levels 1–3 are smaller textures around the camera, sized from the game's closest zoom. With LOD off, level 3 is one texture over the whole map, which is v0.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> <code>Presence32</code>, <code>ColorMap</code> (2 layers, 3-pass fill), <code>StaticIndex</code>, per-level <code>StaticBase</code> with <code>static_raster_system</code>, comfort and nutrition per level, <code>DensityMap</code> and <code>PushOutMap</code> retyped (physics still fills them), the bucket <code>PositionHash</code>, <code>TileId</code> u32, <code>MapsPlugin</code> adding <code>LodPlugin</code>, metrics, the Maps tab, <code>examples/run.rs</code>, tests L1–L10.</li>
+<li><b>In (lod, rev 2, section 2):</b> level sizes from the zoom range instead of bands, and the 4 small LodTex additions.</li>
+<li><b>Compile-only edits elsewhere (D2, agreed):</b> physics, pathfinding, vision, stats, actions, game, sim tests and testbed hosts move to the new types and read level 3. Vision's bucket test becomes <code>presence &gt; 0</code>, which is the same answer as v0's mask bit. Weighting hits by presence is step 4.</li>
+<li><b>Out:</b> density and push-out per level, and the density raster (physics, step 3, D4 agreed); per-level reads and presence-weighted hits (step 4); the game camera (step 6).</li>
+<li><b>Depends:</b> <code>ln_core</code>, <code>lod</code>, <code>bevy_ecs</code>, <code>bevy_app</code> (0.20.1, default features off + std).</li>
+<li><b>Bevy first:</b> <code>ChunksExposed</code> through <code>MessageReader</code>; downsampling is lod's <code>par_chunk_map_mut</code> on <code>ComputeTaskPool</code>; run conditions as v0. Presence packing, tile phases, the static index and the raster are ours, because Bevy has no CPU clipmap.</li>
+</ul>
+<p><b>Words.</b> A <i>cell</i> is 0.1 m. A <i>texel</i> belongs to a level and covers <code>cpt(k)</code>² cells (1, 2, 4 or 8 per side). A level's <i>window</i> is the part of the map its texture covers: the whole map for level 0, a square around the camera for levels 1–3. A tile's <i>write area</i> is the v0 tile grown by 8 cells, the most one tile's entities may write into.</p>
+
+<h2>2. lod rev 2: level sizes from the zoom range</h2>
+<p>Step 1 sized the windows from bands around the viewport, which gave level 3 1920 × 1088 texels. Rev 2 sizes them from one fact: <b>level 3 must cover the screen at the closest zoom</b>, and each coarser level covers twice the distance with the same texel count, until it reaches the map.</p>
+<pre>pub struct LodSettings {
+    pub enabled: bool,          // false → v0: level 3 = the whole map
+    pub zoom_min: f32,          // px per cell, the game's furthest zoom   (default 4)
+    pub zoom_max: f32,          // px per cell, the game's closest zoom    (default 8 = 2 × zoom_min)
+    pub screen_px: UVec2,       // 1920 × 1080
+    pub chunk: u32,             // 64 cells, the step windows move by
+}
+// replaces zones, zoom_steps, texel_px
+window(3) = round_up_chunk(screen_px / zoom_max + 2 × chunk)       // cells, per axis; +2 chunks so the
+                                                                  // viewport never touches the edge
+window(k) = min(window(3) × 2^(3−k), map)   for k = 2, 1;   window(0) = map
+texels(k) = window(k) / cpt(k)
+shift     = levels the viewport no longer fits: the smallest s with
+            screen_px / zoom + 2 × chunk ≤ window(3 − s)</pre>
+<p>Zooming out by 2 doubles the viewport, so with the default range of ×2 the shift is 0 or 1. Level 3 is used from <code>zoom_max</code> down to <code>zoom_max</code> / 2, and level 2 below that. The game copies <code>zoom_min</code> and <code>zoom_max</code> from <code>render.ron</code> (its zoom steps are clipped to that range, default [4, 8]). Headless runs and tests use the defaults. Each cell has every level from its finest (<code>hi_at</code>, = max(0, 3 − zone − shift)) down to 0; systems read with a local index 0..=3 resolved to round(local × hi / 3) (<code>resolve</code>, <code>get_local</code>), or a clamped global level (<code>sample</code>). See lod.html rev 4. The zone of a cell is now just the finest window that holds it.</p>
+<table><tr><th>Texels per level</th><th>L3</th><th>L2</th><th>L1</th><th>L0</th><th>All</th></tr>
+<tr><td>map 1024², zoom_max 8</td><td>384 × 320</td><td>384 × 320</td><td>256 × 256 (map)</td><td>128 × 128</td><td>327 k</td></tr>
+<tr><td>map 1024², zoom_max 16</td><td>256 × 256</td><td>256 × 256</td><td>256 × 256 (map)</td><td>128 × 128</td><td>213 k</td></tr>
+<tr><td>map 4096², zoom_max 8</td><td>384 × 320</td><td>384 × 320</td><td>384 × 320</td><td>512 × 512</td><td>631 k</td></tr></table>
+<p>lod also gains <code>LodTex::level(lod) -&gt; &amp;[T]</code>, <code>level_mut</code>, <code>side(lod)</code> and <code>copy_from(&amp;Self)</code> (one memcpy per level). The lod tests that check the old sizing (O1 formula, O3 active by zoom, O4 move) are rewritten for these formulas. lod.html gets a rev 2 note that points here.</p>
+
+<h2>3. File layout</h2>
+<pre>crates/maps/src/
+  presence.rs  new  Presence32: 32 × 4-bit presence, LodValue (Mean, rounded up)
+  color_map.rs      ColorMap, ColourHide, color_add_system, grass_pass_system
+  statics.rs        StaticIndex, StaticBase, static_index_system, static_raster_system
+  raster.rs    new  raster_chunk: statics → 64 × 64 cell scratch → one level's texels
+  write.rs     new  per-texel cover counting and the write rules
+  comfort.rs, nutrition.rs, density.rs, position_hash.rs, tiles.rs, grid.rs, plugin.rs
+tests/m1_m7.rs (LOD off), tests/l1_l10.rs (new)</pre>
+
+<h2>4. Colour: presence per bucket</h2>
+<pre>/// 32 buckets × 4 bits = 16 bytes. Nibble b is bucket b's share of the texel, 0..=15.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Presence32(pub [u8; 16]);
+impl Presence32 {
+    pub fn get(&amp;self, bucket: u8) -&gt; u8;
+    pub fn add(&amp;mut self, bucket: u8, n: u8);            // saturates at 15
+    pub fn scale(&amp;mut self, keep: f32);                   // every nibble → ceil(n × keep); keep 0 → all 0
+    pub fn in_range(&amp;self, range: ColorMask) -&gt; u8;        // sum over the buckets in range, capped at 15
+    pub fn mask(&amp;self) -&gt; ColorMask;                     // buckets with presence &gt; 0 (v0 meaning)
+}
+impl LodValue for Presence32 { /* Mean per nibble: (a + b + c + d + 3) / 4, rounded up */ }
+
+#[derive(Resource)]
+pub struct ColorMap { pub layers: [LodTex&lt;Presence32&gt;; 2] }   // [Lower, Higher]
+impl ColorMap {
+    pub fn at(&amp;self, st: &amp;LodState, g: LayerGroup, cell: IVec2) -&gt; Presence32;                 // hi level
+    pub fn at_local(&amp;self, st: &amp;LodState, g: LayerGroup, cell: IVec2, local: u8) -&gt; (Presence32, Lod); // round(local × hi / 3)
+    pub fn presence(&amp;self, st: &amp;LodState, g: LayerGroup, cell: IVec2, range: ColorMask) -&gt; u8;
+}
+/// How much an entity hides what is under it on its layer: 0 = nothing, 1 = everything.
+#[derive(Component, Clone, Copy)] pub struct ColourHide(pub f32);
+// Without the component: grass layers use MapsPlugin.grass_hide (0.7), rocks 1.0, everything else 0.
+// A rock is a MapStatic on Ground or Crowd. Grass is never static: an entity on a grass layer is
+// always grass, even if it carries MapStatic (section 6).</pre>
+<h3>Write rule</h3>
+<p>An entity writes its layer group's map (Lower = Ground + LowerGrass, Higher = Crowd + HigherGrass). For each texel of its footprint at the hi level it counts the cells it covers there (after <code>TexelCover</code> and <code>BlobShape</code>). From that count it gets <code>share = count / cpt²</code> and <code>n = ceil(15 × share)</code>, so anything present is at least 1. A hider texel also keeps <code>keep = 1 − hide × share</code>.</p>
+<h3>The colour pipeline: moving entities, then grass, then rocks</h3>
+<p>Each pass is its own system and runs on the checkerboard tile phases (section 5), so it is multithreaded and spawn order inside a pass doesn't matter.</p>
+<ol>
+<li><b>Clear</b> both layers.</li>
+<li><b>Moving entities</b> (<code>color_add_system</code>): every entity on Ground or Crowd that is not a rock adds its n to its bucket.</li>
+<li><b>Grass</b> (<code>grass_pass_system</code>): every entity on LowerGrass or HigherGrass, in two sub-passes. (a) <code>scale(keep)</code> on every texel it covers. (b) add its own n. All grass covering a texel cuts first, then adds, so a weed never cuts another weed's colour.</li>
+<li><b>Rocks</b> (<code>rock_pass_system</code>): reads the rock bit map (section 6). For each texel at its hi level, <code>count</code> = set bits among its cpt × cpt cells (popcount of aligned row masks; a zero u64 skips 64 cells). If count &gt; 0: <code>p.scale(1 − count / cpt²)</code>, then <code>p.add(rock_bucket(texel centre), ceil(15 × count / cpt²))</code>. It touches only texels with rock and does not walk entities. Then the layer downsamples (Mean, rounded up).</li>
+</ol>
+<p>Example, level 3: a minnow cell has presence 15 in silver. A weed with hide 0.7 covers it, leaving silver ceil(15 × 0.3) = 5 and green 15. A rock covering the cell leaves only its grey bucket at 15.</p>
+<p>A rock lies on Ground (Lower layer) or Crowd (Higher layer) and replaces only within its own layer, so a fish on Crowd swimming over a Ground rock stays visible.</p>
+
+<h2>5. The other maps and the shared fill</h2>
+<table><tr><th>Map</th><th>Texel type</th><th>Write rule</th><th>Downsample</th><th>Baseline</th></tr>
+<tr><td>ColorMap ×2</td><td>Presence32</td><td>section 4</td><td>Mean, round up</td><td>none: cleared, rocks applied last from RockBits</td></tr>
+<tr><td>ComfortMap ×2</td><td>f32</td><td>Mean: texel += v / cpt² (ring v/2, as v0)</td><td>Mean</td><td>StaticBase.comfort</td></tr>
+<tr><td>NutritionMap ×2</td><td>f32</td><td>Sum: share = nutrition / footprint cells</td><td>Sum</td><td>none (cleared)</td></tr>
+<tr><td>DensityMap, PushOutMap ×2</td><td>f32, [f32; 3]</td><td colspan="3">types only. Step 2: physics keeps its v0 code at level 3. Step 3: rocks reduce by Max (a wall stays a wall at every level), moving bodies by Mean; push-out per level (physics-pathfinding-vision-stats-v0.1.0.html, P-D1).</td></tr></table>
+<p>Every fill starts from its baseline (comfort copies it, nutrition and colour clear), writes hi texels, and downsamples down the chain to level 0, so every level holds every zone that has it. Colour applies the rock bits last instead. If a footprint lies in one zone (check its 4 corners), <code>hi_at</code> is called once per entity. Otherwise it is called per cell.</p>
+<p><b>Tile phases stay in world cells (D6).</b> A write area is <code>[16t − 8, 16t + 24)</code>. Its bounds are multiples of 8, and every level's texel is 1, 2, 4 or 8 cells and aligned, so two same-phase write areas never share a texel at any level. <code>TileId</code> becomes u32, because 4096² has 65 536 tiles.</p>
+
+<h2>6. Statics</h2>
+<pre>pub struct StaticEntry { pub entity: Entity, pub layer: Layer, pub pos: Vec2, pub size: f32, pub bucket: u8,
+    pub hide: f32, pub cover: Option&lt;TexelCover&gt;, pub shape: Option&lt;BlobShape&gt;, pub comfort: Option&lt;f32&gt; }
+#[derive(Resource)]
+pub struct StaticIndex {            // level-0 grid over the whole map (map / 8 per axis), LOD on or off
+    pub entries: Vec&lt;StaticEntry&gt;,  // snapshot, rebuilt by static_index_system
+    /* count + ids: static_slots (8) per texel; overflow Vec without a cap, nothing is lost */
+    pub overflowed: u32,
+}
+impl StaticIndex { pub fn statics_in(&amp;self, cells: TexRect, out: &amp;mut Vec&lt;u32&gt;); pub fn grass(&amp;self) -&gt; &amp;[u32]; }
+#[derive(Resource)]
+pub struct StaticBase { pub comfort: [LodTex&lt;f32&gt;; 2], pub density: [LodTex&lt;f32&gt;; 2] /* physics */, pub version: u64 }
+
+/// Rev 4. Has rock or not, 1 bit per cell, over the whole map at full detail, LOD on or off.
+/// [Lower, Higher]; rows padded to 64 cells; bit x of word (y × words_per_row + x / 64).
+#[derive(Resource)]
+pub struct RockBits { pub w: u32, pub h: u32, pub words_per_row: u32, pub layers: [Vec&lt;u64&gt;; 2] }
+impl RockBits { pub fn get(&amp;self, g: LayerGroup, cell: IVec2) -&gt; bool;
+                pub fn count(&amp;self, g: LayerGroup, lod: Lod, texel: IVec2) -&gt; u32; /* set cells in the texel */ }
+
+/// Rock colour: always grey. A fixed formula of the position picks the shade, so neighbouring rock
+/// shares a shade and it drifts across the map.
+#[derive(Resource, Clone, Copy)]
+pub struct RockColour { pub scale: f32 /* cells per noise period, 80 */, pub rows: (u8, u8) /* value rows lo..=hi, 0..=3 */ }
+pub fn rock_bucket(rc: &amp;RockColour, cell: Vec2) -&gt; u8;
+// t = 0.5 + 0.5 × perlin2(cell / scale) (fixed permutation, no seed), clamped to 0..1;
+// row = lo + floor(t × (hi − lo + 1)), capped at hi; bucket = row × 8 + GREY_COLUMN (7, 15, 23 or 31,
+// dark to light grey, from ln_core::bucket_parts(None, v)). Coarse texels use their centre cell.</pre>
+<ul>
+<li><code>static_index_system</code> (<code>statics_changed</code>): snapshots the statics, lists each one in every level-0 texel it touches, and bumps <code>version</code>.</li>
+<li><code>static_raster_system</code> (every tick): redoes every <code>ChunksExposed</code> rect, plus every active window when the index changed (colour only on <code>cover_changed</code>). For each 64 × 64 chunk, <code>raster_chunk</code> paints the candidates at cell resolution into a reused scratch (comfort with its 1-cell ring, so the chunk is searched grown by 1). It then reduces the scratch to the level: copy at level 3, above it Mean. With LOD off this is one full-map raster at start-up and after each static change, which is the v0 bake.</li>
+<li><code>rock_bits_system</code> (after the index, only when it changed): clears both bit maps and sets every cell each rock covers (after <code>TexelCover</code> and <code>BlobShape</code>). It does not depend on the LOD windows, so the camera never re-rasterises rocks. A rock's own <code>Render</code> colour is not used by the colour map. Only rocks set bits, never grass.</li>
+<li>physics passes its density paint to the same <code>raster_chunk</code> in step 3.</li>
+</ul>
+
+<h2>7. Position hash (D1, agreed)</h2>
+<p>The v0 sorted hash, keyed by an 8 × 8-cell bucket over the whole map, with no cap and nothing lost. <code>in_texel(lod, texel, out)</code> returns the entities whose centre cell is in that texel. <code>query_rect(rect, out)</code> keeps the v0 contract.</p>
+
+<h2>8. Allocation, threading, memory</h2>
+<p><code>maps_alloc_system</code> (Startup, after <code>lod_init_system</code>) and <code>maps_ensure_system</code> (first in <code>MapsSet::Bake</code>) call <code>ensure</code> when <code>LodState.generation</code> changes, then queue a full raster. Sizes never change otherwise. One writer per texel: tile phases for fills, destination rows for downsampling, a serial raster. Nothing is designed for reproducibility.</p>
+<table><tr><th>Store (bytes per texel)</th><th>B</th><th>1024², zoom_max 8</th><th>4096², zoom_max 8</th><th>256 × 160, LOD off</th></tr>
+<tr><td>Colour 2 layers (Presence32)</td><td>32</td><td>10 MB</td><td>20 MB</td><td>1.6 MB</td></tr>
+<tr><td>Rock bits ×2 (whole map, 1 bit per cell)</td><td>—</td><td>0.25 MB</td><td>4 MB</td><td>10 KB</td></tr>
+<tr><td>Comfort + baseline, nutrition (6 × f32)</td><td>24</td><td>8 MB</td><td>15 MB</td><td>1.2 MB</td></tr>
+<tr><td>Density + baseline, push-out (physics)</td><td>40</td><td>13 MB</td><td>25 MB</td><td>2.0 MB</td></tr>
+<tr><td><b>Total</b></td><td>96 + bits</td><td><b>32 MB</b></td><td><b>65 MB</b></td><td>4.8 MB</td></tr></table>
+<p>The screen sets the size, not the map: level 3 must hold <code>1920 / zoom_max</code> cells plus 2 chunks. Closest zoom 16 instead of 8 halves levels 1–3.</p>
+
+<h2>9. Plugin</h2>
+<pre>pub struct MapsPlugin { pub size: WorldSize, pub comfort_every: u32, pub comfort_offset: u32,
+                        pub lod: LodSettings /* off */, pub static_slots: u8 /* 8 */, pub grass_hide: f32 /* 0.7 */,
+                        pub rock_colour: RockColour /* scale 80, rows 0..=3 (all greys) */ }</pre>
+<p>It adds <code>LodPlugin</code> unless one is already added.</p>
+<table><tr><th>System</th><th>Set</th><th>Runs</th></tr>
+<tr><td>maps_alloc_system</td><td>Startup, after lod_init_system</td><td>once</td></tr>
+<tr><td>maps_ensure_system → static_index_system → rock_bits_system → static_raster_system</td><td>MapsSet::Bake (TickSet::Physics)</td><td>every tick; the index on statics_changed</td></tr>
+<tr><td>position_hash_system</td><td>MapsSet::Hash</td><td>every tick</td></tr>
+<tr><td>color_add_system → grass_pass_system → rock_pass_system</td><td>MapsSet::Color (TickSet::Behaviour)</td><td>every tick</td></tr>
+<tr><td>comfort_map_fill_system, nutrition_map_fill_system</td><td>MapsSet::Comfort, ::Nutrition</td><td>as v0</td></tr></table>
+<p><code>MapsMetrics</code> gains bytes per map per level, <code>raster_chunks</code>, <code>static_overflow</code> and <code>grass_texels</code>.</p>
+
+<h2>10. Testbed: Maps tab</h2>
+<ul>
+<li>Set-up as v0 (world size, N, seed, <code>spawn_random</code> + drift, statics with blob shapes), plus LOD on/off, a viewport rect to drag, a zoom slider limited to zoom_min..zoom_max, a grass-hide slider, and on/off toggles for the grass and rock passes (before and after each).</li>
+<li>Views: Lower / Higher colour drawn as the presence-weighted mix of bucket colours, or one bucket's presence as a heat map. Also comfort, nutrition, the rock layer, and the static index count. A level picker (3 / 2 / 1 / 0, or a local index 0..3 resolved per cell), window outlines, and chunks hatched for 0.5 s after they are rasterised. Hovering a texel lists its buckets with presence.</li>
+<li>Metrics: bytes per map per level, raster chunks, static overflow, grass texels, and the v0 counters. Log: index rebuilds, reallocations, exposures.</li>
+</ul>
+
+<h2>11. examples/run.rs</h2>
+<p><code>cargo run -p maps --release --features testkit --example run -- --entities 2000 --seed 7 --ticks 300 [--lod --world 1024 --zoom 6]</code> prints the v0 JSON lines. With <code>--lod</code> the camera moves along a fixed path and the lines add <code>bytes_per_level</code>, <code>raster_chunks</code>, <code>static_overflow</code> and <code>grass_texels</code>. JSON only.</p>
+
+<h2>12. Tests</h2>
+<p>These follow the tests skill. LOD-on tests use a 2048² map, the defaults (zoom 8, shift 0) and the camera at cell (1024, 1024). That gives level 3 at 832..1216 × 896..1216, level 2 at 640..1408 × 704..1344, level 1 at 256..1792 × 384..1664, and zone D (level 0 only) outside that.</p>
+<table><tr><th>Id</th><th>Passes when</th><th>How</th></tr>
+<tr><td>L1</td><td>A Ground entity writes Lower only; a Crowd entity Higher only</td><td>LOD off, 1-cell entities on two cells, 1 tick: presence 15 in its bucket on its layer, 0 everywhere on the other.</td></tr>
+<tr><td>L2</td><td>Grass cuts what is under it by its hide and adds itself</td><td>LOD off, a Crowd minnow cell (silver 15) under a HigherGrass weed with hide 0.7: silver 5, green 15. A minnow outside: silver 15. Despawn the weed: silver 15 again.</td></tr>
+<tr><td>L3</td><td>Order does not matter</td><td>Weed spawned before the minnow, and two overlapping weeds spawned in both orders: same presences. The schedule chains color_add_system → grass_pass_system → rock_pass_system.</td></tr>
+<tr><td>L4</td><td>A rock replaces every colour under it, grass included, in its own layer only</td><td>A Ground rock over a snail and an algae patch: only <code>rock_bucket(cell)</code>, 15, on Lower. A Crowd minnow over the rock: still 15 on Higher. A snail cell next to the rock: unchanged.</td></tr>
+<tr><td>L5</td><td>Presence counts the share, rounded up</td><td>LOD on, one 1-cell entity in zone D: its level-0 texel has 1 (ceil 15/64). A 4 × 4 entity covering a quarter of a level-0 texel: 4 (ceil 3.75). Downsample of children [15, 0, 0, 0] gives 4.</td></tr>
+<tr><td>L6</td><td>A static spanning 3 level-0 texels is listed in exactly those 3; overflow is counted and kept</td><td>Rock at cells x 4..24: texels x 0, 1, 2. 9 tiny statics in one texel with static_slots 8: overflowed 1, all 9 returned.</td></tr>
+<tr><td>L7</td><td>An exposed chunk's level-3 baseline equals a plain full-resolution bake</td><td>Rocks with comfort just outside level 3. Move the camera +1 chunk, 1 tick: comfort in the new chunk equals a LOD-off app's, cell for cell, and the rock bits did not change.</td></tr>
+<tr><td>L8</td><td>The level-0 baseline equals the 8 × 8 reduce of the full-resolution one</td><td>Same rocks in zone D: level-0 rock count = set bits in the 8 × 8 block, the colour texel keeps 1 − count/64 and gets <code>rock_bucket(centre)</code> = ceil(15 × count/64); comfort = mean (1e-6).</td></tr>
+<tr><td>L9</td><td>An entity writes its hi level only; the hash finds it at each of its levels</td><td>Edible 1-cell, nutrition 2.0, at (1000, 1000): level 3 = 2.0, level 2 = 2.0 after the Sum downsample. Levels 1 and 0 = 2.0 too. At (1950, 1950), zone D: level 0 = 2.0, get(L3) None. <code>in_texel(k, texel_of(k, c))</code> holds it at every level it has, and a neighbour texel does not.</td></tr>
+<tr><td>L10</td><td>With LOD off, M1–M7 hold</td><td>The M tests through the new read API. M1 checks two buckets in one cell (both 15). M2's grass part moves to L2.</td></tr></table>
+
+<h2>13. Decisions</h2>
+<p><b>D1–D4 agreed</b> (bucket hash; compile-only edits elsewhere; M1/M2 rewritten; density raster in step 3).</p>
+<p><b>D5 Zoom range.</b> The defaults are zoom_min 4 and zoom_max 8 (×2), copied by the game from render.ron. Level 3 is sized for the screen at zoom_max. Recommended. Tune in the game settings.</p>
+<p><b>D9 Rocks are 1-bit (rev 4).</b> One full-detail bit map per layer replaces the per-level rock layer: 4 MB for 4096², the rock pass touches only rock texels, and rocks never re-rasterise on camera moves. Colour is always grey: Perlin noise of the position picks one of the 4 grey buckets (7, 15, 23, 31), not the rock's own colour. The grey column is shared: black, white and pale colours land in it too, so a grey colour range finds rocks and any pale creature alike. Accepted: rocks are not unambiguous. Agreed.</p>
+<p><b>D6 Checkerboard tile phases are kept</b> for every fill and every colour pass, so filling stays multithreaded. Agreed.</p>
+<p><b>D7 Hide.</b> Grass 0.7 (your 60–80 %), rocks (non-grass MapStatic) 1.0, others 0. Grass and moving entities can override with <code>ColourHide</code>; rocks always hide fully (the rock pass ignores it). Agreed.</p>
+<p><b>D8 Grass is never static.</b> Grass grows and dies, so it always goes through the grass pass. sim still puts <code>MapStatic</code> on plants today, because the game draws them from it. maps ignores that flag on grass layers (and for comfort the plant then counts as a moving source). sim and game drop the flag in step 6. Only rocks are baked. Agreed.</p>
+
+<h2>14. Definition of done</h2>
+<ul>
+<li><code>cargo test -p maps -p lod</code> passes M1–M7, L1–L10 and the rewritten O tests. <code>cargo test --workspace</code> passes.</li>
+<li><code>cargo run -p maps --example run</code> prints valid JSON with and without <code>--lod</code>.</li>
+<li>The testbed builds with trunk. The Maps tab shows presence colours, grass cutting by its hide (toggle on and off), rocks replacing, statics appearing in exposed chunks, and bytes per level that stay fixed while the camera moves.</li>
+</ul>
+</body>
+</html>

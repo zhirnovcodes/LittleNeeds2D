@@ -45,7 +45,7 @@ pub fn spawn_random(world: &mut World, ws: WorldSize, n: u32, seed: u64) {
         let is_static = i < n && rng.next_f32() < 0.05;
 
         let mut e = world.spawn((
-            Transform2 { pos, size, layer },
+            Transform2 { pos, size, layer, rot: 0.0 },
             Render::new(rgb),
             Velocity::default(),
         ));

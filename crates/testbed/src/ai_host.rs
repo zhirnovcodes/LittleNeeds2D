@@ -265,7 +265,7 @@ fn food_system(mut commands: Commands, rate: Res<FoodRate>, mut rng: ResMut<Food
     }
     for _ in 0..n {
         let pos = Vec2::new(rng.0.range_f32(0.0, WORLD_W_M), rng.0.range_f32(0.0, WORLD_H_M));
-        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
+        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
     }
 }
 
@@ -277,7 +277,7 @@ fn death_system(mut commands: Commands, tick: Res<SimTick>, mut died: MessageRea
             DeathCause::Starved => acc.deaths_starved += 1,
         }
         commands.spawn((
-            Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(GREY),
             Edible { nutrition: CORPSE_NUTRITION },
             Decay { until: tick.0 + CORPSE_TICKS },
@@ -296,7 +296,7 @@ fn poop_system(mut commands: Commands, tick: Res<SimTick>, mut spawns: MessageRe
             continue;
         }
         commands.spawn((
-            Transform2 { pos: s.pos, size: 1.0, layer: s.layer },
+            Transform2 { pos: s.pos, size: 1.0, layer: s.layer, rot: 0.0 },
             Render::new(POOP),
             Edible { nutrition: POOP_NUTRITION },
             Decay { until: tick.0 + POOP_TICKS },
@@ -424,7 +424,7 @@ impl AiHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(PathfindingPlugin)
             .add_plugins(VisionPlugin)
@@ -519,7 +519,7 @@ impl AiHost {
 
     pub fn drop_food(&mut self, x: f32, y: f32) {
         self.app.world_mut().spawn((
-            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(ALGAE),
             Edible { nutrition: FOOD_NUTRITION },
         ));
@@ -693,15 +693,15 @@ fn spawn_scenery(world: &mut World, seed: u64) {
     let mut rng = SimRng::from_seed(seed ^ 0x5CE);
     for _ in 0..4 {
         let pos = Vec2::new(rng.range_f32(1.0, WORLD_W_M - 1.0), rng.range_f32(1.0, WORLD_H_M - 1.0));
-        world.spawn((Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass }, Render::new(WEED), MapStatic));
+        world.spawn((Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass, rot: 0.0 }, Render::new(WEED), MapStatic));
     }
     for _ in 0..3 {
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
-        world.spawn((Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer: Layer::Ground }, Render::new(LOG_BROWN), MapStatic));
+        world.spawn((Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer: Layer::Ground, rot: 0.0 }, Render::new(LOG_BROWN), MapStatic));
     }
     for _ in 0..(MAX_FOOD / 8) {
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
-        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
+        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(ALGAE), Edible { nutrition: FOOD_NUTRITION }));
     }
 }
 

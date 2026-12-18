@@ -57,14 +57,14 @@ fn away_point(i: &ActionInput, from: Vec2, dist: f32) -> Vec2 {
         dir = Vec2::X;
     }
     let base = dir.y.atan2(dir.x);
-    let grass = i.layer.group().grass();
+    let group = i.layer.group();
     let mut best: Option<(f32, Vec2)> = None;
     for k in 0..AWAY_CANDIDATES {
         let step = 2.0 * AWAY_CONE_DEG / (AWAY_CANDIDATES - 1) as f32;
         let off = (-AWAY_CONE_DEG + k as f32 * step) * PI / 180.0;
         let p = clamp_world(i.world, i.pos + Vec2::from_angle(base + off) * dist);
         let t = texel_of(i.world, p);
-        let covered = !i.color.layer(grass).mask.get(t.x as u32, t.y as u32).is_empty();
+        let covered = !i.color.level3_mask(group, t).is_empty();
         let score = p.distance(from) + if covered { i.cfg.cover_bonus } else { 0.0 };
         if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, p));

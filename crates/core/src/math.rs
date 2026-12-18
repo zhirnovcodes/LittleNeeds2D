@@ -18,3 +18,12 @@ pub fn texel_centre(t: IVec2) -> Vec2 {
 pub fn footprint_side(size: f32) -> u32 {
     (size.ceil() as u32).max(1)
 }
+
+/// Facing from a velocity: atan2(v.y, v.x) when |v| >= min_speed, else prev_rot. -pi is returned as pi.
+pub fn rot_from_velocity(v: Vec2, prev_rot: f32, min_speed: f32) -> f32 {
+    if v.length() < min_speed {
+        return prev_rot;
+    }
+    let a = v.y.atan2(v.x);
+    if a == -std::f32::consts::PI { std::f32::consts::PI } else { a }
+}

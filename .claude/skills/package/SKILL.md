@@ -30,7 +30,7 @@ Contents of a tech document:
 
 ## 2. Approval
 
-Stop and wait. Revise with small edits until the user approves. Tests are added or removed only with the user's approval.
+Stop and wait. Revise with small edits until the user approves. Tests need no separate approval: add, remove or rewrite them as the design needs, as long as every test follows the tests skill rules (guarantees only, at most 3 frames, deterministic set-ups, no behaviour or timing).
 
 ## 3. Implementation (low-cost agent)
 

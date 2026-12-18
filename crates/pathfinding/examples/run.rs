@@ -45,7 +45,7 @@ fn place_rocks(world: &mut World, ws: WorldSize, rocks: u32) {
         for layer in dens.layers.iter_mut() {
             for y in y0.max(0)..(y0 + side).min(ws.h as i32) {
                 for x in x0.max(0)..(x0 + side).min(ws.w as i32) {
-                    layer.set(x as u32, y as u32, ROCK_DENSITY);
+                    *layer.texel_mut(ln_core::Lod::L3, ln_core::IVec2::new(x, y)) = ROCK_DENSITY;
                 }
             }
         }
@@ -69,8 +69,7 @@ fn main() {
         .add_plugins(MapsPlugin {
             size: ws,
             comfort_every: 15,
-            comfort_offset: 0,
-        })
+            comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PathfindingPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
 

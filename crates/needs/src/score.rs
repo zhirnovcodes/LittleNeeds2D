@@ -30,7 +30,7 @@ pub fn color_weight(a: &Advertiser, hit: Option<&VisionHit>) -> f32 {
         return 1.0;
     }
     match hit {
-        Some(h) => (h.count as f32 / a.full_count.max(1) as f32).min(1.0),
+        Some(h) => (h.count / a.full_count.max(1) as f32).min(1.0),
         None => 0.0,
     }
 }

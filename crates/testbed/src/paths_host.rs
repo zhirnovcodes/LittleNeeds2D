@@ -117,7 +117,7 @@ impl PathsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(PathfindingPlugin)
             .insert_resource(BridgeSpeed(1.0))

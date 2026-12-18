@@ -96,7 +96,7 @@ fn app() -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: 5 })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PhysicsPlugin::default())
         .add_plugins(PathfindingPlugin)
         .add_plugins(StatsPlugin)
@@ -113,7 +113,7 @@ fn app() -> App {
 /// in place (MapStatic). One update follows the spawn so the chain is attached before any order.
 fn creature(app: &mut App, pos: (f32, f32), size: f32, layer: Layer, stats: [f32; 7], max_speed: f32, movable: bool) -> Entity {
     let mut e = app.world_mut().spawn((
-        Transform2 { pos: Vec2::new(pos.0, pos.1), size, layer },
+        Transform2 { pos: Vec2::new(pos.0, pos.1), size, layer, rot: 0.0 },
         Render::new(Rgba8::rgb(200, 60, 60)),
         Stats(stats),
         Bio { max_speed, metabolism: 1.0, recovery: 1.0 },
@@ -138,7 +138,7 @@ fn creature(app: &mut App, pos: (f32, f32), size: f32, layer: Layer, stats: [f32
 
 fn food(app: &mut App, pos: (f32, f32), nutrition: f32) -> Entity {
     app.world_mut()
-        .spawn((Transform2 { pos: Vec2::new(pos.0, pos.1), size: 1.0, layer: G }, Edible { nutrition }))
+        .spawn((Transform2 { pos: Vec2::new(pos.0, pos.1), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition }))
         .id()
 }
 
@@ -221,9 +221,10 @@ struct Fx {
 impl Fx {
     fn new(stats: [f32; 7]) -> Self {
         let ws = WorldSize::V0;
+        let st = lod::LodState::build(&lod::LodSettings::default(), ws, &lod::Viewport::default());
         Self {
-            food: NutritionMap::new(ws),
-            color: ColorMap::new(ws),
+            food: NutritionMap::new(&st),
+            color: ColorMap::new(&st),
             stats: Stats(stats),
             bio: Bio { max_speed: 1.0, metabolism: 1.0, recovery: 1.0 },
             rates: ActionRates::default(),
@@ -381,7 +382,7 @@ fn a1_bite() {
     assert!(o.bite.is_none());
 
     // Food there: the first update bites at once, the next not until the interval has passed.
-    fx.food.layers[0].set(5, 5, 100.0);
+    *fx.food.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(5, 5)) = 100.0;
     let mut b = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
     b.enable(&fx.input(&path, near, Some(cell), 0.0), &mut rng);
     let o = b.update(&fx.input(&path, near, Some(cell), DT), &mut SimRng::from_seed(0));
@@ -654,7 +655,7 @@ fn a8_flee_point_prefers_weed() {
                 let rel = ln_core::texel_centre(IVec2::new(x as i32, y as i32)) - p;
                 let (fwd, side) = (rel.dot(dir), rel.dot(perp));
                 if (2.0..=10.0).contains(&fwd) && (1.5..=8.0).contains(&side) {
-                    fx.color.layers[Layer::LowerGrass.index()].mask.set(x, y, ColorMask::from_bucket(0));
+                    { let mut p = maps::Presence32::default(); p.add(0, 15); *fx.color.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(x as i32, y as i32)) = p; }
                 }
             }
         }
@@ -663,7 +664,7 @@ fn a8_flee_point_prefers_weed() {
         s.enable(&fx.input(&path, p, Some(tgt), 0.0), &mut rng);
         let Sub::MoveTo { point, .. } = s else { unreachable!() };
         let t = ln_core::to_texel(point);
-        if !fx.color.layers[Layer::LowerGrass.index()].mask.get(t.x as u32, t.y as u32).is_empty() {
+        if !fx.color.level3_mask(ln_core::LayerGroup::Lower, t).is_empty() {
             hits += 1;
         }
     }
@@ -810,7 +811,7 @@ fn a1_stat_costs() {
     assert_eq!((o.stat_rate[sat], o.stat_rate[en]), (0.0, 0.0));
 
     // Bite: each bite costs Energy and adds Toilet, once.
-    fx.food.layers[0].set(5, 5, 100.0);
+    *fx.food.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(5, 5)) = 100.0;
     let cell = Vec2::new(0.55, 0.55);
     let mut b = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
     let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT), &mut SimRng::from_seed(0));
@@ -902,7 +903,7 @@ fn a13_tracking_moves_the_target_to_its_colour() {
     let mut fx = Fx::new([50.0; 7]);
     // The prey's colour on texel (103, 40); the order last saw it 0.3 m west.
     let at = IVec2::new(103, 40);
-    fx.color.layers[G.index()].mask.set(at.x as u32, at.y as u32, mask);
+    { let mut p = maps::Presence32::default(); for b in mask.iter() { p.add(b, 15); } *fx.color.layers[(G.group() == ln_core::LayerGroup::Higher) as usize].texel_mut(ln_core::Lod::L3, at) = p; }
     let seen = ln_core::texel_centre(at) - Vec2::new(0.3, 0.0);
     let fx = fx;
     let input = |target: Vec2, track_due: bool| {
@@ -923,7 +924,8 @@ fn a13_tracking_moves_the_target_to_its_colour() {
 
     // The chain writes the tracked position into the running order on the step's first frame.
     let mut app = app();
-    let minnow = creature(&mut app, (10.35, 4.05), 1.0, G, [50.0; 7], 0.5, false);
+    // Movable: a MapStatic on Ground or Crowd is a rock, and rocks are grey in the colour map.
+    let minnow = creature(&mut app, (10.35, 4.05), 1.0, G, [50.0; 7], 0.5, true);
     app.world_mut().entity_mut(minnow).insert(Render::new(prey));
     app.update();
     let pike = creature(&mut app, (4.0, 4.0), 3.0, G, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0], 2.0, false);

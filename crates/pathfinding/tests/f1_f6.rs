@@ -22,14 +22,15 @@ fn app(nav_every: u32) -> App {
         .add_plugins(MapsPlugin {
             size: WorldSize::V0,
             comfort_every: 15,
-            comfort_offset: 0,
-        })
+            comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PathfindingPlugin)
         .insert_resource(NavConfig {
             nav_every,
             ..NavConfig::default()
         })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
+    // Startup allocates the maps textures (LodState, LodTex). Run it now so tests can write density before the first tick.
+    app.world_mut().run_schedule(bevy_app::Startup);
     app
 }
 
@@ -47,6 +48,7 @@ fn body(app: &mut App, pos: Vec2) -> Entity {
             pos,
             size: 1.0,
             layer: Layer::Ground,
+            rot: 0.0,
         })
         .id()
 }
@@ -71,7 +73,7 @@ fn fill_ground(app: &mut App, x0: u32, y0: u32, x1: u32, y1: u32, v: f32) {
     let mut dens = app.world_mut().resource_mut::<DensityMap>();
     for y in y0..y1 {
         for x in x0..x1 {
-            dens.layers[0].set(x, y, v);
+            *dens.layers[0].texel_mut(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32)) = v;
         }
     }
 }

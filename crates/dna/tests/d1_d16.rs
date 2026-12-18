@@ -78,7 +78,7 @@ fn app(take_every: u32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: 9 })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(DnaPlugin)
         .insert_resource(DnaConfig { take_every_ticks: take_every, expire_every_ticks: 30, age_every_ticks: 1, age_speed: 1.0 })
         .init_resource::<Rec>()

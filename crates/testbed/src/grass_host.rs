@@ -114,7 +114,7 @@ fn spawn_world(world: &mut World, cfg: &GrassConfig) {
     let defaults = ScenarioWorld::default();
     let rock = RockObj::default();
     for (pos, size) in scatter(ws.w, ws.h, &Scatter { spread: cfg.rock_spread, size: defaults.rocks.size }, &mut rng) {
-        world.spawn((Transform2 { pos, size, layer: Layer::Ground }, Render::new(rock.colour), MapStatic));
+        world.spawn((Transform2 { pos, size, layer: Layer::Ground, rot: 0.0 }, Render::new(rock.colour), MapStatic));
     }
     let kinds = [
         (GrassKind::Algae, cfg.algae_spread, defaults.algae.size, &cfg.algae),
@@ -135,7 +135,7 @@ fn build(cfg: &GrassConfig) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: cfg.seed })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(GrassPlugin {
             kinds: [cfg.algae.clone(), cfg.weed.clone()],
             every: (cfg.age_every, cfg.seed_every, cfg.wave_every),
@@ -227,11 +227,10 @@ impl GrassHost {
         let mut out = Vec::with_capacity((ws.w * ws.h * 4) as usize);
         for y in 0..ws.h {
             for x in 0..ws.w {
+                let c = ln_core::IVec2::new(x as i32, y as i32);
                 let m = match view {
-                    0 => cm.layer(Layer::LowerGrass).mask.get(x, y),
-                    1 => cm.layer(Layer::HigherGrass).mask.get(x, y),
-                    2 => cm.seen_mask(LayerGroup::Lower, x, y),
-                    _ => cm.seen_mask(LayerGroup::Higher, x, y),
+                    0 | 2 => cm.level3_mask(LayerGroup::Lower, c),
+                    _ => cm.level3_mask(LayerGroup::Higher, c),
                 };
                 let px = if m.is_empty() {
                     DARK

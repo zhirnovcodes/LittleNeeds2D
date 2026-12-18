@@ -5,7 +5,14 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule};
 use bevy_ecs::world::World;
 use ln_core::{texel_centre, IVec2, Layer, Render, RngSeeder, SimRng, Transform2, Vec2};
-use maps::{cover_changed, cover_hit, static_bake_system, static_colour_bake, MapStatic, MapsMetrics, StaticBase, TexelCover, WorldSize};
+use bevy_ecs::message::Messages;
+use lod::{ChunksExposed, LodSettings, LodState, Viewport};
+use ln_core::Lod;
+use maps::{
+    color_add_system, cover_hit, grass_pass_system, maps_ensure_system, rock_pass_system, static_index_system, static_raster_system,
+    ColorMap, ComfortMap, DensityMap, FillMode, GrassHide, MapStatic, MapsMetrics, NutritionMap, Presence32, PushOutMap, StaticBase,
+    StaticIndex, TexelCover, WorldSize,
+};
 use sim::grass::{grass_age, grass_bundle, grass_extras, grass_seed, grass_wave, stage_colour, Grass, GrassKind, GrassMetrics, GrassSettings};
 use sim::scenario::{apply_overrides, load_scenario, Scenario};
 use sim::tuning::GrassObj;
@@ -143,7 +150,7 @@ fn g2_nutrition_regrows_by_rate_and_caps_at_max() {
 // ---- G3 seed placement --------------------------------------------------------------------------------------------
 
 fn spawn_rock(world: &mut World, x: i32, y: i32) {
-    world.spawn((Transform2 { pos: texel(x, y), size: 1.0, layer: Layer::Ground }, MapStatic));
+    world.spawn((Transform2 { pos: texel(x, y), size: 1.0, layer: Layer::Ground, rot: 0.0 }, MapStatic));
 }
 
 /// One reproduction run for a single parent (a 1-texel algae at (32, 32), mature, chance 1) in a 64 × 64 world.
@@ -284,30 +291,39 @@ fn g4_a_wave_repaints_colour_only() {
         ..GrassObj::weed()
     };
     let mut world = grass_world(ws, GrassObj::algae(), weed.clone(), 3);
-    world.insert_resource(StaticBase::new(ws));
+    // LOD off: level 3 is the whole map. The colour passes need their resources, as MapsPlugin would insert them.
+    let st = LodState::build(&LodSettings::default(), ws, &Viewport::default());
+    world.insert_resource(ColorMap::new(&st));
+    world.insert_resource(ComfortMap::new(&st));
+    world.insert_resource(NutritionMap::new(&st));
+    world.insert_resource(DensityMap::new(&st));
+    world.insert_resource(PushOutMap::new(&st));
+    world.insert_resource(StaticBase::new(&st));
+    world.insert_resource(StaticIndex::new(ws, 8));
+    world.insert_resource(maps::RockBits::new(ws));
+    world.insert_resource(maps::RockColour::default());
+    world.insert_resource(GrassHide(0.7));
+    world.insert_resource(FillMode::default());
+    world.insert_resource(st);
     world.init_resource::<MapsMetrics>();
+    world.init_resource::<Messages<ChunksExposed>>();
     spawn_plant(&mut world, GrassKind::Weed, &weed, texel(20, 20), 12.0, 0.0);
 
-    // Bake once (version 1). The colour-only schedule is initialised before the wave, so it sees the wave's changes.
-    let mut bake = Schedule::default();
-    bake.add_systems(static_bake_system);
-    bake.run(&mut world);
+    // Grass is never baked: the colour passes paint it every run, and a wave only changes its cover.
     let mut colour = Schedule::default();
-    colour.add_systems(static_colour_bake.run_if(cover_changed));
+    colour.add_systems(
+        (maps_ensure_system, static_index_system, maps::rock_bits_system, static_raster_system, color_add_system, grass_pass_system, rock_pass_system).chain(),
+    );
     colour.run(&mut world);
     let mut wave = Schedule::default();
     wave.add_systems(grass_wave);
 
-    let snapshot = |w: &World| -> Vec<u32> {
-        w.resource::<StaticBase>().color[Layer::LowerGrass.index()].mask.as_slice().iter().map(|m| m.0).collect()
-    };
+    let snapshot = |w: &World| -> Vec<Presence32> { w.resource::<ColorMap>().layers[0].level(Lod::L3).to_vec() };
     let before = snapshot(&world);
-    let version = world.resource::<StaticBase>().version;
 
     wave.run(&mut world);
     colour.run(&mut world);
 
     assert_ne!(before, snapshot(&world), "a wave must change the painted colour");
-    assert_eq!(world.resource::<StaticBase>().version, version, "a colour-only bake must not bump the version");
     assert_eq!(world.resource::<GrassMetrics>().waves, 1);
 }

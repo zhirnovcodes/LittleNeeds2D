@@ -7,7 +7,7 @@ use std::time::Duration;
 use bevy_app::App;
 use bevy_ecs::entity::Entity;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{to_texel, texel_centre, CorePlugin, IVec2, Layer, SimSpeed, SimTick, Transform2, Vec2};
+use ln_core::{to_texel, texel_centre, CorePlugin, IVec2, Lod, Layer, SimSpeed, SimTick, Transform2, Vec2};
 use maps::{footprint, CollisionLayer, CollisionMask, DensityMap, MapsPlugin, PushOutMap, WorldSize};
 use physics::scenario::{spawn_body, spawn_pile, spawn_rock};
 use physics::{Coverage, Dynamic, MoveIntent, PhysicsConfig, PhysicsPlugin};
@@ -20,7 +20,7 @@ fn app_with(size: WorldSize, seed: u64) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed })
-        .add_plugins(MapsPlugin { size, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PhysicsPlugin::default())
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     app
@@ -64,7 +64,7 @@ fn p1_pile_up_pushes_outward() {
     let g = &pm.layers[CollisionLayer::Ground as usize];
     // The push is a density gradient across texel sides: the four side neighbours get it.
     for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-        let p = g.get((32 + dx) as u32, (32 + dy) as u32);
+        let p = *g.texel_ref(Lod::L3, IVec2::new(32 + dx, 32 + dy));
         let out = Vec2::new(dx as f32, dy as f32);
         assert!(Vec2::new(p[0], p[1]).dot(out) > 0.0, "P1: push at ({dx},{dy}) does not point away from the pile: {p:?}");
     }
@@ -174,9 +174,9 @@ fn p5_layers_apart() {
 
     let dm = app.world().resource::<DensityMap>();
     let crowd_map = &dm.layers[CollisionLayer::Crowd as usize];
-    let total: f32 = crowd_map.as_slice().iter().sum();
+    let total: f32 = crowd_map.level(Lod::L3).iter().sum();
     assert_eq!(total, 1.0, "P5: the Crowd density map holds {total}, not only its own density 1");
-    assert_eq!(crowd_map.get(fp.x0 as u32, fp.y0 as u32), 1.0, "P5: own texel not 1");
+    assert_eq!(*crowd_map.texel_ref(Lod::L3, IVec2::new(fp.x0, fp.y0)), 1.0, "P5: own texel not 1");
 
     // Rocks: a small rock (GROUND) and a high rock (BOTH), density 50.
     let mut app = app_with(WorldSize::V0, 5);
@@ -195,22 +195,22 @@ fn p5_layers_apart() {
     let dm = app.world().resource::<DensityMap>();
     let (g, cm) = (&dm.layers[CollisionLayer::Ground as usize], &dm.layers[CollisionLayer::Crowd as usize]);
     for &(x, y) in &small_full {
-        assert!(g.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: small rock missing from Ground at ({x},{y})");
-        assert_eq!(cm.get(x as u32, y as u32), 0.0, "P5: small rock appears in Crowd at ({x},{y})");
+        assert!(*g.texel_ref(Lod::L3, IVec2::new(x, y)) >= 50.0 * 0.5 - 1e-3, "P5: small rock missing from Ground at ({x},{y})");
+        assert_eq!(*cm.texel_ref(Lod::L3, IVec2::new(x, y)), 0.0, "P5: small rock appears in Crowd at ({x},{y})");
     }
     for &(x, y) in &high_full {
-        assert!(g.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Ground at ({x},{y})");
-        assert!(cm.get(x as u32, y as u32) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Crowd at ({x},{y})");
+        assert!(*g.texel_ref(Lod::L3, IVec2::new(x, y)) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Ground at ({x},{y})");
+        assert!(*cm.texel_ref(Lod::L3, IVec2::new(x, y)) >= 50.0 * 0.5 - 1e-3, "P5: high rock missing from Crowd at ({x},{y})");
     }
 
     // On the Crowd layer the high rock pushes out (west of it, west) and the small rock does not push at all.
     let pm = app.world().resource::<PushOutMap>();
     let crowd_push = &pm.layers[CollisionLayer::Crowd as usize];
     let west_of_high = footprint(high_pos, 20.0, WorldSize::V0).x0 - 1;
-    let p = crowd_push.get(west_of_high as u32, to_texel(high_pos).y as u32);
+    let p = *crowd_push.texel_ref(Lod::L3, IVec2::new(west_of_high, to_texel(high_pos).y));
     assert!(p[0] < 0.0, "P5: the high rock does not push Crowd bodies out: {p:?}");
     for &(x, y) in &small_full {
-        let p = crowd_push.get(x as u32, y as u32);
+        let p = *crowd_push.texel_ref(Lod::L3, IVec2::new(x, y));
         assert_eq!((p[0], p[1]), (0.0, 0.0), "P5: the small rock pushes on Crowd at ({x},{y})");
     }
 }

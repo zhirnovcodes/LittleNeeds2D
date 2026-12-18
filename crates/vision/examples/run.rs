@@ -58,7 +58,7 @@ fn spawn_grass(app: &mut App, ws: WorldSize) {
         };
         let pos = Vec2::new(rng.range_f32(0.0, wm), rng.range_f32(0.0, hm));
         let size = rng.range_f32(10.0, 30.0);
-        app.world_mut().spawn((Transform2 { pos, size, layer }, Render::new(colour)));
+        app.world_mut().spawn((Transform2 { pos, size, layer, rot: 0.0 }, Render::new(colour)));
     }
 }
 
@@ -86,7 +86,7 @@ fn spawn_creatures(app: &mut App, ws: WorldSize, n: u32, range: u16) {
             targets.0.push(VisionTarget { mask, group });
         }
         app.world_mut().spawn((
-            Transform2 { pos, size, layer },
+            Transform2 { pos, size, layer, rot: 0.0 },
             Render::new(colour),
             NearSightedVision { range, groups },
             targets,
@@ -99,7 +99,7 @@ fn run(creatures: u32, range: u16, ticks: u64) -> String {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(VisionPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
     spawn_random(app.world_mut(), ws, RANDOM_BODIES, SEED);

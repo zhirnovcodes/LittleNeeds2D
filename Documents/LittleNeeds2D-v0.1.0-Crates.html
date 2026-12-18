@@ -84,14 +84,14 @@ footer{color:var(--mute);font-size:14px}
  <h1>Little Needs v0.1.0 crates</h1>
  <p style="margin-top:12px">Three changes to the v0 crates, built and checked in the same crates testbed: <b>LOD maps</b> (up to 4 fixed-size textures per map, run by a new <code style="color:#fff">lod</code> crate), <b>rotated sprite views</b> with 3 view LODs, and a new <code style="color:#fff">creatures</code> crate that defines each creature's DNA chain list and base components. With LOD the world can be much bigger. The trade-off: outside the viewport, and inside it when zoomed out, the simulation runs on coarser maps, so it behaves differently there than it would at full resolution. That is expected.</p>
  <div class="strata" aria-label="Crate dependency tiers, top depends on bottom">
-  <div class="st"><div class="lbl">App, full Bevy</div><div class="row"><a href="#game"><b>game</b>Rotated sprites, 3 view LODs, camera → Viewport</a></div></div>
+  <div class="st"><div class="lbl">App, full Bevy</div><div class="row"><a href="#game"><b>game</b>Rotated sprites, 3 view LODs, fixed screen</a></div></div>
   <div class="st"><div class="lbl">Composition</div><div class="row"><a href="#sim"><b>sim</b>Headless viewport, LOD settings and metrics</a></div></div>
   <div class="st"><div class="lbl">Catalogue <span class="tag" style="color:#ffb27a;border-color:#ffb27a">new</span></div><div class="row"><a href="#creatures"><b>creatures</b>Creature types: chains, components, actions, needs, sprites</a></div></div>
   <div class="st"><div class="lbl">Creation</div><div class="row"><a href="#dna"><b>dna</b>Sprite gene, DnaMap per level</a></div></div>
   <div class="st"><div class="lbl">Decisions</div><div class="row"><a href="#stats-needs-actions"><b>needs · actions</b>BiteMap per level, reads through LOD</a></div></div>
   <div class="st"><div class="lbl">Simulation</div><div class="row"><a href="#physics"><b>physics</b>Density and push-out per level, facing</a><a href="#pathfinding"><b>pathfinding</b>Nav grids at levels 1 and 0</a><a href="#vision"><b>vision</b>Near scan + long-range system</a><a href="#stats-needs-actions"><b>stats</b>Comfort through LOD</a></div></div>
   <div class="st"><div class="lbl">World data</div><div class="row"><a href="#maps"><b>maps</b>2 colour maps, static index, per-level hash</a></div></div>
-  <div class="st"><div class="lbl">LOD <span class="tag" style="color:#ffb27a;border-color:#ffb27a">new</span></div><div class="row"><a href="#lod-crate"><b>lod</b>Camera, level windows, LodTex&lt;T&gt;, sampling, downsampling</a></div></div>
+  <div class="st"><div class="lbl">LOD <span class="tag" style="color:#ffb27a;border-color:#ffb27a">new</span></div><div class="row"><a href="#lod-crate"><b>lod</b>Camera, zones, fixed textures, sampling, downsampling</a></div></div>
   <div class="st"><div class="lbl">Foundation</div><div class="row"><a href="#core"><b>core</b>Transform2.rot, Lod</a></div></div>
  </div>
  <p class="arrow">The <code style="color:#fff">testbed</code> gets a LOD tab, a viewport and zoom control in every simulation tab, and a Creatures tab. The dependency rule is unchanged: a crate may only use crates in rows below it.</p>
@@ -101,32 +101,40 @@ footer{color:var(--mute);font-size:14px}
 
 <main>
 <section class="band" id="lod"><div class="wrap">
- <h2>LOD scheme: four fixed-size textures per map, nested around the camera</h2>
- <p class="lead">A cell is the world unit (0.1 m). Every map is stored as up to four textures. Each texture is allocated once at start-up and never changes size while the system runs.</p>
+ <h2>LOD scheme: every cell is in exactly one zone, and each zone has every level from its finest down to 0</h2>
+ <p class="lead">A cell is the world unit (0.1 m). The game screen has a fixed size (<code>screen_px</code>), so the viewport at a given zoom has a fixed size in cells. Three zone sizes, <code>zones: [Vec2; 3]</code> in cells, are rects centred on the camera. A cell's zone, and so its levels, follow from the cell index, the settings and the camera position alone.</p>
  <div class="scroll"><table class="stack">
-  <thead><tr><th>Level</th><th>One texel covers</th><th>The texture covers</th><th>Filled and read when</th></tr></thead>
+  <thead><tr><th>Zone</th><th>Cells</th><th>shift 0</th><th>shift 1</th><th>shift 2</th><th>shift 3</th></tr></thead>
   <tbody>
-   <tr><td><b>3</b> (finest)</td><td>1 × 1 cell</td><td>Viewport + 1.5 viewport sizes on each side</td><td>zoom ≥ <code>zoom_min[3]</code></td></tr>
-   <tr><td><b>2</b></td><td>2 × 2 cells</td><td>Viewport + 3 viewport sizes</td><td>zoom ≥ <code>zoom_min[2]</code></td></tr>
-   <tr><td><b>1</b></td><td>4 × 4 cells</td><td>Viewport + 5 viewport sizes</td><td>zoom ≥ <code>zoom_min[1]</code></td></tr>
-   <tr><td><b>0</b> (coarsest)</td><td>8 × 8 cells</td><td>The whole world</td><td>always</td></tr>
+   <tr><td><b>A</b></td><td>inside <code>zones[0]</code> (default: viewport + 1.5 viewport sizes on each side)</td><td>3–0</td><td>2–0</td><td>1–0</td><td>0</td></tr>
+   <tr><td><b>B</b></td><td>inside <code>zones[1]</code> (+3), outside A</td><td>2–0</td><td>1–0</td><td>0</td><td>0</td></tr>
+   <tr><td><b>C</b></td><td>inside <code>zones[2]</code> (+5), outside B</td><td>1–0</td><td>0</td><td>0</td><td>0</td></tr>
+   <tr><td><b>D</b></td><td>everything else</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
   </tbody></table></div>
- <p>So by distance from the viewport, a place is covered as you described: up to 1.5 by levels 3 and 2, from 1.5 to 3 by 2 and 1, from 3 to 5 by 1 and 0, and beyond 5 by 0 only. The coarser levels also exist in the near zones, built by downsampling, so any system can read coarse anywhere. The distances <code>[1.5, 3, 5]</code> and the zooms <code>zoom_min</code> are settings.</p>
- <h3>How the size stays fixed: level windows</h3>
- <p>Levels 1–3 are <b>windows</b>, a clipmap. Each is a fixed texture that covers an area around the camera centre and moves with it in whole 64-cell chunks. Its size is computed once from the settings:</p>
-<pre>viewport_cells(zoom) = screen_px_max / (texel_px × zoom)            // the biggest view at that zoom
-window_cells[k]      = round_up_to_chunk(viewport_cells(zoom_min[k]) × (1 + 2 × band[k]))
-texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed for the whole run</pre>
- <p>Below <code>zoom_min[k]</code> the viewport would not fit, so level k switches off: nothing fills it or reads it, and reads fall back to the next coarser level. When the camera moves, a window moves by whole chunks with wrap-around (toroidal) addressing. Nothing is copied. The newly exposed chunks are marked stale until they are filled. Moving maps refill every tick anyway. For statics, the newly exposed chunks are rasterised once (see <a href="#maps">maps</a>). Changing the settings reallocates the textures, the same as restarting the scenario.</p>
- <h3>Fill the finest, downsample the rest, read what you need</h3>
+ <p><b>Zoom is part of the viewport.</b> <code>Viewport { centre, zoom }</code> together decide every cell's levels. Zooming out moves every zone up one level per step: <code>shift</code> is the number of <code>zoom_steps</code> (3 thresholds, high to low) that the zoom is below. Fully zoomed out, every cell is level 0. At the same time the zone rects grow by <code>zoom_steps[0] / zoom_steps[shift]</code>, as much as the viewport can grow, so the viewport is always inside A, A inside B and B inside C. A level's texel count stays the same, so the textures keep their fixed size: level 1's texture is the largest of C, B at shift 1 and A at shift 2.</p>
+<pre>hi  = max(0, 3 − zone − shift)        // finest level; zone: A = 0 … D = 3
+     // the cell has every level hi, hi − 1, … 0
+lod = round(local × hi / 3)           // local index 0..=3 asked by a system
+     // hi 3: 3,2,1,0 → 3,2,1,0   hi 2: → 2,1,1,0   hi 1: → 1,1,0,0   hi 0: all 0</pre>
+ <p>Level 3 (1 texel = 1 cell) is filled and read only in zone A at shift 0. The default zone sizes are the viewport at <code>zoom_steps[0]</code> grown by the distances <code>[1.5, 3, 5]</code>. Zone sizes, <code>zoom_steps</code> and <code>screen_px</code> are settings.</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Level</th><th>One texel covers</th><th>Texture covers (fixed size)</th><th>Used in zones</th></tr></thead>
+  <tbody>
+   <tr><td><b>3</b></td><td>1 × 1 cell</td><td>rect <code>zones[0]</code></td><td>A (shift 0)</td></tr>
+   <tr><td><b>2</b></td><td>2 × 2 cells</td><td>rect <code>zones[1]</code></td><td>A, B (A at shift 1)</td></tr>
+   <tr><td><b>1</b></td><td>4 × 4 cells</td><td>rect <code>zones[2]</code></td><td>A, B, C (fewer zones at higher shifts)</td></tr>
+   <tr><td><b>0</b></td><td>8 × 8 cells</td><td>the whole world</td><td>every zone</td></tr>
+  </tbody></table></div>
+ <p>All four textures are allocated once at start-up, clipped to the world size, and never change size while the system runs. Levels 1–3 move with the camera in whole 64-cell chunks, using wrap-around addressing, so nothing is copied. Each level is filled over every zone that has it, so level 0 holds the whole world and level 1 the whole of A, B and C. Changing the settings reallocates the textures, the same as restarting the scenario.</p>
+ <h3>Write hi, downsample down the chain, read by local index</h3>
  <ul>
-  <li><b>Write:</b> an entity writes into the finest active level whose window holds it.</li>
-  <li><b>Downsample:</b> every coarser level is then built from it, chunk by chunk in parallel, using the map's rule (table below).</li>
-  <li><b>Read:</b> <code>sample(lod, cell)</code> returns the value and the level it actually came from. If the asked level is off, stale, or its window doesn't cover the cell, it falls back to the next coarser level.</li>
-  <li><b>Read coarse on purpose:</b> a system can ask for a coarser level to save time. Long-range vision scans level 0, then refines in the finest level.</li>
+  <li><b>Write:</b> an entity writes its cell's hi level.</li>
+  <li><b>Downsample:</b> levels 3 → 2 → 1 → 0 in turn: every level below a cell's hi is built from the next finer one, chunk by chunk in parallel, with the map's rule (table below).</li>
+  <li><b>Read:</b> systems ask with a local index 0..=3: <code>get_local(local, cell) -&gt; (T, Lod)</code> reads level <code>round(local × hi / 3)</code> and reports it. Local 3 is always the finest level there, local 0 always level 0. <code>sample(lod, cell)</code> reads <code>min(lod, hi)</code> for callers that want a global level.</li>
+  <li><b>Read coarse on purpose:</b> long-range vision scans at local 1, then refines the candidates at local 3.</li>
  </ul>
  <h3>Headless</h3>
- <p>sim and the tests have no camera. <code>lod.enabled = false</code> (the default for small worlds and every v0 test) gives one level-3 texture over the whole world, which is v0 behaviour. With <code>lod.enabled = true</code>, sim takes a fixed viewport and zoom from <code>input.json</code>.</p>
+ <p>sim and the tests have no camera. <code>lod.enabled = false</code> (the default for small worlds and every v0 test) gives one level-3 texture over the whole world, which is v0 behaviour. With <code>lod.enabled = true</code>, sim takes a fixed camera centre and zoom from <code>input.json</code>.</p>
 </div></section>
 
 <section class="band" id="maplist"><div class="wrap">
@@ -134,18 +142,18 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
  <div class="scroll"><table class="stack">
   <thead><tr><th>Map (crate)</th><th>v0</th><th>v0.1.0</th><th>Coarser texel =</th><th>Main readers</th></tr></thead>
   <tbody>
-   <tr><td><b>ColorMap</b> (maps)</td><td>4 layers of masks; grass hidden by <code>seen_mask</code> at read time</td><td><b>2 instances, Lower and Higher</b>, each a <code>LodTex&lt;ColorMask&gt;</code>. Fill order: static colour → entities OR their bucket → grass <b>replaces</b> the texel's mask fully</td><td>OR of the 4 children, after the grass replace</td><td>vision (both scans), actions track and Bite check, MoveTo cover</td></tr>
-   <tr><td><b>StaticBase</b> (maps)</td><td>Full-resolution static colour, density and comfort</td><td><b>StaticIndex</b>: level 0 over the whole world, up to <code>static_slots</code> (8) static ids per texel. <b>StaticLow</b>: level-0 colour, density and comfort. Fine windows get statics <b>rasterised from the entities' shapes</b> (BlobShape, TexelCover, footprint) when chunks are exposed.</td><td>baked directly at level 0</td><td>every fill as its baseline, game statics layer</td></tr>
+   <tr><td><b>ColorMap</b> (maps)</td><td>4 layers of masks; grass hidden by <code>seen_mask</code> at read time</td><td><b>2 instances, Lower and Higher</b>, each a <code>LodTex&lt;Presence32&gt;</code>: 32 buckets × 4-bit <b>presence</b> (0–15, the bucket's share of the texel), 16 B. Fill order: moving entities add their share → grass cuts everything under it by its hide (0.7) and adds itself → baked rocks replace everything under them (decision 3)</td><td>mean per bucket, rounded up</td><td>vision (both scans), actions track and Bite, MoveTo cover</td></tr>
+   <tr><td><b>StaticBase</b> (maps)</td><td>Full-resolution static colour, density and comfort</td><td><b>StaticIndex</b>: level 0 over the whole world, up to <code>static_slots</code> (8) static ids per texel. <b>StaticLow</b>: level-0 colour, density and comfort. Fine levels get statics <b>rasterised from the entities' shapes</b> (BlobShape, TexelCover, footprint) when chunks are exposed.</td><td>baked directly at level 0</td><td>every fill as its baseline, game statics layer</td></tr>
    <tr><td><b>DensityMap</b> (maps, filled by physics)</td><td>2 collision layers</td><td><code>LodTex&lt;f32&gt;</code> ×2</td><td>max (walls stay walls)</td><td>physics, nav grid, overlay</td></tr>
    <tr><td><b>PushOutMap</b> (maps, physics)</td><td>2 layers</td><td><code>LodTex&lt;Vec3&gt;</code> ×2, computed per level from that level's density</td><td>recomputed, not downsampled</td><td>physics dynamics</td></tr>
    <tr><td><b>ComfortMap</b> (maps)</td><td>2 layers</td><td><code>LodTex&lt;f32&gt;</code> ×2</td><td>mean</td><td>stats comfort, overlay</td></tr>
    <tr><td><b>NutritionMap</b> (maps)</td><td>2 layers</td><td><code>LodTex&lt;f32&gt;</code> ×2</td><td>sum</td><td>actions Bite, bite apply, overlay</td></tr>
-   <tr><td><b>PositionHash</b> (maps)</td><td>Sorted list per cell</td><td><code>LodSlots&lt;u32&gt;</code> per level: fixed slots per texel, <b>fewer in finer levels</b> (<code>hash_slots = [32, 16, 8, 4]</code> for levels 0–3) + a fixed overflow table</td><td>every level is filled from entities directly</td><td>Bite targets, lookups</td></tr>
-   <tr><td><b>DnaMap</b> (dna)</td><td>3 slots per texel</td><td><code>LodSlots</code> per level, <code>dna_slots = [24, 12, 6, 3]</code>. A spray stamps every active level that covers it.</td><td>stamped, not downsampled</td><td>repro take</td></tr>
+   <tr><td><b>PositionHash</b> (maps)</td><td>Sorted list per cell</td><td>One sorted list over the whole world, keyed by 8 × 8-cell bucket: no cap, nothing lost, about 1 MB at 4096². <code>in_texel(lod, texel)</code> answers lookups at any level</td><td>not stored per level</td><td>Bite targets, lookups</td></tr>
+   <tr><td><b>DnaMap</b> (dna)</td><td>3 slots per texel</td><td><code>LodSlots</code> per level, <code>dna_slots = [24, 12, 6, 3]</code>. A spray stamps every level of the cells it covers, hi down to 0.</td><td>stamped, not downsampled</td><td>repro take</td></tr>
    <tr><td><b>BiteMap</b> (actions)</td><td>hurt and want per texel</td><td><code>LodTex&lt;f32&gt;</code> ×2 ×2, at the same level as the NutritionMap it pairs with</td><td>sum</td><td>bite apply systems</td></tr>
-   <tr><td><b>NavGrid</b> (pathfinding)</td><td>4 × 4 cells per node</td><td>Level-1 nav over the level-1 window + level-0 nav over the whole world</td><td>cost from mean, wall from max</td><td>A*, follow</td></tr>
+   <tr><td><b>NavGrid</b> (pathfinding)</td><td>4 × 4 cells per node</td><td>Level-1 nav over the level-1 texture + level-0 nav over the whole world; each node is used where its level is a cell's hi or lo</td><td>cost from mean, wall from max</td><td>A*, follow</td></tr>
   </tbody></table></div>
- <p><b>Note on the colour maps:</b> because grass replaces a texel, anything under grass is gone from that colour map. That is what hiding means, so vision no longer needs <code>seen_mask</code>. Bite and track checks for a target under grass use PositionHash instead of colour (decision 5).</p>
+ <p><b>Grass cuts, it does not erase.</b> Under grass an animal's colour is still in the texel, at reduced presence: a weed with hide 0.7 leaves a full-presence minnow at ceil(15 × 0.3) = 5. Vision weights a matching texel by <code>presence / 15</code>, so a minnow under thick weed is barely seen, and a Bite on that texel hits with <code>bite_power × presence / 15</code>. Rocks replace: under a rock nothing else is left in its layer. Presence is rounded up, so anything present is at least 1, even at level 0. Details in <a href="crates/maps-v0.1.0.html">maps-v0.1.0.html</a>.</p>
 </div></section>
 
 <section class="band" id="crates"><div class="wrap">
@@ -159,48 +167,49 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
    <dt>Utilities</dt><dd><code>rot_from_velocity(v, prev_rot, min_speed) -&gt; f32</code></dd></dl>
    <div class="done"><b>Done when</b> v0 data loads with <code>rot = 0</code> and the rotation formula holds.</div></div>
 
-  <div class="card" id="lod-crate"><h3>lod <span class="tag">new</span></h3><div class="what">Camera, level windows and getting values from any level</div><dl>
-   <dt>Resources</dt><dd><code>Viewport { centre: Vec2, size_m: Vec2, zoom: f32 }</code> (the game writes it every frame; sim sets it once). <code>LodSettings { enabled, bands: [f32; 3], zoom_min: [f32; 3], screen_px_max: UVec2, texel_px: f32, chunk: u32 = 64 }</code>. <code>LodState</code>: per level <code>LevelWindow { origin_chunk: IVec2, size_chunks: UVec2, active: bool, stale: BitVec }</code>.</dd>
-   <dt>Storage</dt><dd><code>LodTex&lt;T&gt;</code>: 4 fixed boxed slices plus a reference to <code>LodState</code>. <code>LodSlots&lt;T&gt;</code>: fixed slots per texel per level, a count per texel, and a fixed overflow table.</dd>
-   <dt>API</dt><dd><code>window_cells(k, &amp;LodSettings) -&gt; UVec2</code> (pure); <code>finest_at(cell) -&gt; Lod</code>; <code>get(lod, cell) -&gt; Option&lt;T&gt;</code>; <code>sample(lod, cell) -&gt; (T, Lod)</code>; <code>texel_rect(lod, texel) -&gt; TexRect</code> (cells); <code>for_each_texel(lod, rect, f)</code>; <code>downsample(&amp;mut LodTex&lt;T&gt;, Reduce)</code> with <code>Reduce</code> = Or, Max, Mean or Sum</dd>
-   <dt>Systems</dt><dd><code>lod_camera_system</code> (first in the tick: sets <code>active</code> from zoom, moves windows by whole chunks, marks exposed chunks stale, sends <code>ChunksExposed { lod, rect }</code>); <code>downsample_*</code> run by each map owner after its fill</dd>
+  <div class="card" id="lod-crate"><h3>lod <span class="tag">new</span></h3><div class="what">Camera, zones, fixed textures and getting values from any level</div><dl>
+   <dt>Resources</dt><dd><code>Viewport { centre: Vec2, zoom: f32 }</code>, the viewport position, zoom included (the game writes it every frame; sim sets it once). <code>LodSettings { enabled, screen_px: UVec2, texel_px: f32, zoom_steps: [f32; 3], zones: [Vec2; 3], chunk: u32 = 64 }</code>. <code>LodState</code>: current shift, and per level the texture origin in chunks and the stale chunk bits.</dd>
+   <dt>Pure</dt><dd><code>zone_of(cell, centre, &amp;LodSettings) -&gt; Zone</code>; <code>shift_of(zoom, &amp;LodSettings) -&gt; u8</code>; <code>max_level(zone, shift) -&gt; Lod</code> (hi; every level hi..=0 is present); <code>resolve_local(local, hi) -&gt; Lod</code> = round(local × hi / 3); <code>texture_cells(k, &amp;LodSettings, world) -&gt; UVec2</code>; <code>texel_of(lod, cell)</code>, <code>texel_rect(lod, texel) -&gt; TexRect</code></dd>
+   <dt>Storage</dt><dd><code>LodTex&lt;T&gt;</code>: 4 fixed boxed slices. <code>LodSlots&lt;T&gt;</code>: fixed slots per texel per level, a count per texel, and a fixed overflow table.</dd>
+   <dt>API</dt><dd><code>hi_at(cell)</code>, <code>has(lod, cell)</code>, <code>resolve(local, cell)</code>; <code>get_local(local, cell) -&gt; (T, Lod)</code>; <code>sample(lod, cell) -&gt; (T, Lod)</code> (clamped to the cell's hi); <code>write_hi(cell, f)</code>; <code>downsample(&amp;mut LodTex&lt;T&gt;, Reduce)</code> with <code>Reduce</code> = Or, Max, Mean, Sum or a custom fn (Presence32)</dd>
+   <dt>Systems</dt><dd><code>lod_camera_system</code>, first in the tick: sets the shift from the zoom, moves the textures by whole chunks, marks newly covered chunks stale, and sends <code>ChunksExposed { lod, rect }</code></dd>
    <dt>Depends</dt><dd>core, <code>bevy_math</code>, <code>bevy_ecs</code>, <code>bevy_tasks</code> (par chunks)</dd></dl>
-   <div class="done"><b>Done when</b> sizes match the formula and never change after camera moves, sampling falls back correctly, and the 4 reduce rules are exact.</div></div>
+   <div class="done"><b>Done when</b> every cell gets the zone and levels in the table, no cell ever has 3 levels, texture sizes never change after camera moves, and the reduce rules are exact.</div></div>
 
   <div class="card" id="maps"><h3>maps</h3><div class="what">Every map moves to LodTex or LodSlots</div><dl>
-   <dt>Colour</dt><dd><code>ColorMap { lower: LodTex&lt;ColorMask&gt;, higher: LodTex&lt;ColorMask&gt; }</code>. <code>color_map_fill_system</code>: copy the static colour, OR in the bucket of every non-grass entity, then <code>grass_replace_system</code> overwrites each texel a grass entity covers with that grass's mask. Downsample with Or.</dd>
-   <dt>Statics</dt><dd><code>StaticIndex</code> (level 0, <code>[u32; static_slots]</code> per texel + count). <code>StaticLow</code> (level-0 colour ×2, density ×2, comfort ×2), baked from the index when statics change. <code>static_raster_system</code>, on <code>ChunksExposed</code> or a static change, rasterises the statics listed in those level-0 texels into each active window's static baseline (one <code>LodTex</code> per baseline map).</dd>
-   <dt>Others</dt><dd>Density, push-out, comfort and nutrition → <code>LodTex</code> ×2 collision layers. PositionHash → <code>LodSlots&lt;u32&gt;</code> per group, filled at every active level.</dd>
-   <dt>Limits</dt><dd><code>TileId</code> u16 → u32. Tile phases work per window in window texels.</dd>
+   <dt>Colour</dt><dd><code>ColorMap { layers: [LodTex&lt;Presence32&gt;; 2] }</code>. Per tick, on the checkerboard tile phases: clear → <code>color_add_system</code> (moving entities add their share) → <code>grass_pass_system</code> (all grass cuts by its hide, then adds itself) → <code>rock_pass_system</code> (baked rock layer replaces). <code>presence(cell, range) -&gt; u8</code>.</dd>
+   <dt>Statics</dt><dd><code>StaticIndex</code> (level 0, <code>[u32; static_slots]</code> per texel + count). <code>StaticLow</code> (level-0 colour ×2, density ×2, comfort ×2), baked from the index when statics change. <code>static_raster_system</code>, on <code>ChunksExposed</code> or a static change, rasterises the statics listed in those level-0 texels into the static baseline of each level that is hi in those cells (one <code>LodTex</code> per baseline map).</dd>
+   <dt>Others</dt><dd>Density, push-out, comfort and nutrition → <code>LodTex</code> ×2 collision layers. PositionHash → one sorted list over the world keyed by 8 × 8-cell bucket, with per-level lookups.</dd>
+   <dt>Limits</dt><dd><code>TileId</code> u16 → u32. Tile phases work per level in texture texels.</dd>
    <dt>Depends</dt><dd>core, lod</dd></dl>
-   <div class="done"><b>Done when</b> with LOD off every v0 map test passes, grass replaces the colour, and statics in an exposed chunk match a plain full-resolution bake.</div></div>
+   <div class="done"><b>Done when</b> with LOD off every v0 map test passes, grass blends with the right cover, and statics in an exposed chunk match a plain full-resolution bake.</div></div>
 
   <div class="card" id="physics"><h3>physics</h3><div class="what">Density and push-out per level, and facing</div><dl>
-   <dt>Systems</dt><dd>DensityFill writes each body's <code>finest_at</code> level, then downsamples with Max. PushOut runs per active level. Dynamics reads push-out at the body's finest level, scaled by texel size, and sets <code>rot = rot_from_velocity(v)</code> above <code>min_turn_speed</code>.</dd>
+   <dt>Systems</dt><dd>DensityFill writes each body's hi level, then downsamples down the chain with Max. PushOut runs on each level where it is a cell's hi. Dynamics reads push-out at the body's hi level, scaled by texel size, and sets <code>rot = rot_from_velocity(v)</code> above <code>min_turn_speed</code>.</dd>
    <dt>Config</dt><dd><code>+ min_turn_speed</code> (0.05 m/s), <code>max_turn_rad_s</code> (0 = off)</dd></dl>
    <div class="done"><b>Done when</b> with LOD off P1–P7 pass, and push-out at a level-0 wall points away from it.</div></div>
 
   <div class="card" id="pathfinding"><h3>pathfinding</h3><div class="what">Nav at level 1 near, level 0 everywhere</div><dl>
-   <dt>Change</dt><dd><code>build_nav_system</code> builds nav from density at level 1 (the level-1 window) and level 0 (the whole world). <code>solve_system</code> uses level 1 when both ends are inside its window. Otherwise it routes on level 0 and refines the first leg on level 1. <code>follow_system</code> checks walls at the level the path was made on.</dd></dl>
+   <dt>Change</dt><dd><code>build_nav_system</code> builds nav from density at level 1 and level 0. <code>solve_system</code> uses level 1 when both ends are in cells that have level 1. Otherwise it routes on level 0 and refines the first leg on level 1. <code>follow_system</code> checks walls at the level the path was made on.</dd></dl>
    <div class="done"><b>Done when</b> F1–F6 pass with LOD off, and a level-0 route uses only free level-0 nodes.</div></div>
 
   <div class="card" id="vision"><h3>vision</h3><div class="what">Near scan per level, and a separate long-range system</div><dl>
-   <dt>Near</dt><dd><code>scan_system</code> reads the creature's group colour map at its <code>finest_at</code> level, with range in cells shifted to texels. No <code>seen_mask</code>: grass is already in the map. Hits gain <code>lod: Lod</code>.</dd>
-   <dt>Long range <span class="tag">new</span></dt><dd>A separate <code>long_range_scan_system</code> for creatures with <code>LongRangeVision { range: u16, coarse: Lod, refine_k: u8 }</code>. Pass 1 scans level <code>coarse</code> (default 0) in a circle of <code>range</code> cells and lists matching texels nearest first. Pass 2, for the first <code>refine_k</code> (4) of them, scans their cells at the finest level present. It writes its own <code>LongVisionResult</code>, so near and long hits never overwrite each other.</dd>
+   <dt>Near</dt><dd><code>scan_system</code> reads the creature's group colour map at each cell's hi level, with range in cells shifted to texels. Each match is weighted by <code>presence / 15</code>, not 1. No <code>seen_mask</code>. Hits gain <code>lod: Lod</code>.</dd>
+   <dt>Long range <span class="tag">new</span></dt><dd>A separate <code>long_range_scan_system</code> for creatures with <code>LongRangeVision { range: u16, refine_k: u8 }</code>. Pass 1 scans the circle of <code>range</code> cells at local index 1 and lists matching texels nearest first. Pass 2, for the first <code>refine_k</code> (4) of them, scans their cells at local 3 for the exact cell. It writes its own <code>LongVisionResult</code>, so near and long hits never overwrite each other.</dd>
    <dt>Runs</dt><dd>Behaviour tick, sliced. Long range runs every <code>long_every_n</code> slices.</dd></dl>
    <div class="done"><b>Done when</b> V1–V6 pass with LOD off, and on a hand-filled map long range finds the same nearest cell as a full fine scan.</div></div>
 
   <div class="card" id="stats-needs-actions"><h3>stats · needs · actions</h3><div class="what">Read through LOD, logic unchanged</div><dl>
-   <dt>stats</dt><dd><code>comfort_system</code> takes the mean over the footprint and ring at the creature's finest level, converting the rect to texels.</dd>
+   <dt>stats</dt><dd><code>comfort_system</code> takes the mean over the footprint and ring at the creature's hi level, converting the rect to texels.</dd>
    <dt>needs</dt><dd>No change. It reads near and long vision results, in metres at every level.</dd>
-   <dt>actions</dt><dd><code>BiteMap</code> → <code>LodTex</code>, stamped at the same level as the NutritionMap read. Bite, track and MoveTo cover read the group colour map at the finest level; for targets under grass they check PositionHash instead.</dd></dl>
+   <dt>actions</dt><dd><code>BiteMap</code> → <code>LodTex</code>, stamped at the same level as the NutritionMap read. Bite, track and MoveTo cover read the group colour map at the cell's hi level. Bite power is multiplied by the texel's <code>presence / 15</code> for the target colour.</dd></dl>
    <div class="done"><b>Done when</b> their v0 tests pass with LOD off, and a Bite in a level-1 texel reads and writes level 1 in both maps.</div></div>
 
   <div class="card" id="dna"><h3>dna</h3><div class="what">Sprite gene and DnaMap per level</div><dl>
    <dt>Gene</dt><dd><code>RenderGene { color, sprite: u16 }</code>, drawn as <code>sprite % set_len</code>. The new element kind <code>Elem::Choice</code> is not lerped: the offspring gets a fresh random <code>u16</code>. A missing <code>sprite</code> loads as 0.</dd>
-   <dt>DnaMap</dt><dd><code>LodSlots</code> with <code>dna_slots</code> per level. <code>spray_system</code> stamps every active level covering the square. <code>take_system</code> reads the female's finest level. <code>expire_system</code> frees a sample from every level.</dd>
+   <dt>DnaMap</dt><dd><code>LodSlots</code> with <code>dna_slots</code> per level. <code>spray_system</code> stamps every level of the cells in the square. <code>take_system</code> reads the female's hi level. <code>expire_system</code> frees a sample from every level.</dd>
    <dt>Species</dt><dd>Gains <code>type: "pike"</code>, the creature type name</dd></dl>
-   <div class="done"><b>Done when</b> the sprite round-trips, Choice is never lerped, and a spray appears in each active level.</div></div>
+   <div class="done"><b>Done when</b> the sprite round-trips, Choice is never lerped, and a spray appears at every level of its cells.</div></div>
 
   <div class="card" id="creatures"><h3>creatures <span class="tag">new</span></h3><div class="what">What a creature is, separate from the values it is filled with</div><dl>
    <dt>Data</dt><dd><code>assets/creatures.ron</code>: one <code>CreatureType</code> per kind (minnow, pike, carp, snail, crayfish, algae, poop, corpse)</dd>
@@ -210,14 +219,14 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
    <div class="done"><b>Done when</b> every sim species file passes <code>check_species</code> and the Creatures tab shows every type.</div></div>
 
   <div class="card" id="sim"><h3>sim</h3><div class="what">LOD in headless runs</div><dl>
-   <dt>Input</dt><dd><code>input.json</code> gains <code>lod: { enabled, bands, zoom_min, screen_px_max, slots }</code> and <code>viewport: { centre, zoom }</code>. If <code>lod</code> is missing, LOD is off, which is v0.</dd>
+   <dt>Input</dt><dd><code>input.json</code> gains <code>lod: { enabled, screen_px, zoom_steps, zones, slots }</code> and <code>viewport: { centre, zoom }</code>. If <code>lod</code> is missing, LOD is off, which is v0.</dd>
    <dt>Does</dt><dd>Loads <code>CreatureTypes</code> and checks every species file before the run</dd>
-   <dt>Metrics</dt><dd>Bytes per level, active levels, PositionHash and DnaMap overflow counts</dd></dl>
+   <dt>Metrics</dt><dd>Bytes per level, cells per zone, PositionHash and DnaMap overflow counts</dd></dl>
    <div class="done"><b>Done when</b> v0 inputs run unchanged and the LOD keys appear in the report.</div></div>
 
-  <div class="card" id="game"><h3>game</h3><div class="what">Camera → Viewport, rotated sprites, view LODs</div><dl>
-   <dt>Does</dt><dd>Writes <code>Viewport</code> from the camera every frame. Draws entities with one of three view LODs, rotated by the interpolated <code>rot</code>. Has a settings panel (bands, zoom_min, view thresholds; changing them reallocates) and an overlay showing the level windows.</dd>
-   <dt>Map overlays</dt><dd>Density, comfort and nutrition draw the finest level present per screen pixel</dd>
+  <div class="card" id="game"><h3>game</h3><div class="what">Fixed screen, camera, rotated sprites, view LODs</div><dl>
+   <dt>Does</dt><dd>Fixed, non-resizable screen of <code>screen_px</code>. Writes <code>Viewport</code> every frame. Draws entities with one of three view LODs, rotated by the interpolated <code>rot</code>. Has a settings panel (zones, zoom_steps, view thresholds; changing them reallocates) and an overlay showing the level windows.</dd>
+   <dt>Map overlays</dt><dd>Density, comfort and nutrition draw each cell's hi level</dd>
    <dt>Depends</dt><dd>sim, creatures, full <code>bevy</code></dd></dl>
    <div class="done"><b>Done when</b> sprites face their direction of motion and views switch at the set thresholds.</div></div>
  </div>
@@ -258,15 +267,15 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
 <section class="band" id="testbed"><div class="wrap">
  <h2>Testbed changes</h2>
  <div class="cards">
-  <div class="card"><h3>LOD tab <span class="tag">new</span></h3><ul><li>World view with a camera rect and a zoom slider</li><li>Level windows drawn as outlines, inactive levels greyed, stale chunks hatched</li><li>Level picker showing any map's texture at levels 3/2/1/0</li><li>Settings: bands, zoom_min, screen_px_max, slots (Apply reallocates)</li><li>Metrics: bytes per level, overflow counts</li></ul></div>
-  <div class="card"><h3>Simulation tabs</h3><ul><li>LOD on/off, plus the same camera rect and zoom</li><li>Entities drawn as rotated sprites, circles or dots, picked by zoom</li><li>Vision tab: long-range demo drawing the coarse candidates, then the refined hit</li><li>Maps tab: the 2 colour maps, before and after the grass replace</li></ul></div>
+  <div class="card"><h3>LOD tab <span class="tag">new</span></h3><ul><li>World view with a camera rect and a zoom slider</li><li>Zones A–D drawn as outlines; each cell coloured by its hi level; stale chunks hatched</li><li>Level picker showing any map's texture at levels 3/2/1/0</li><li>Settings: zones, zoom_steps, screen_px, slots (Apply reallocates)</li><li>Metrics: bytes per level, overflow counts</li></ul></div>
+  <div class="card"><h3>Simulation tabs</h3><ul><li>LOD on/off, plus the same camera rect and zoom</li><li>Entities drawn as rotated sprites, circles or dots, picked by zoom</li><li>Vision tab: long-range demo drawing the coarse candidates, then the refined hit</li><li>Maps tab: the 2 colour maps with a cover view showing how much grass weakens each texel</li></ul></div>
   <div class="card"><h3>Creatures tab <span class="tag">new</span></h3><ul><li>List of creature types</li><li>Sprite, circle and dot side by side, a rotation slider, the variants</li><li>DNA chains (kind, tag, element names), base components, actions with sub-action templates, needs</li></ul></div>
   <div class="card"><h3>Canvas2D sprites</h3><p>No Bevy in the testbed. A greyscale PNG is tinted once per (sprite, colour bucket) into an offscreen canvas (multiply, then destination-in for alpha) and drawn with <code>ctx.rotate(rot)</code>.</p></div>
  </div>
 </div></section>
 
 <section class="band" id="tests"><div class="wrap">
- <h2>Proposed new tests: 37, waiting for your approval</h2>
+ <h2>Proposed new tests: 39, waiting for your approval</h2>
  <p class="lead"><span class="tag">awaiting approval</span> All v0 tests stay and run with LOD off. Every new test checks one promise from this document, runs at most 3 frames after a direct set-up on a small hand-built map with fixed seeds, and compares against exact values. There are no benchmarks, timings, soak runs or statistics.</p>
  <div class="scroll"><table class="tests">
   <thead><tr><th>Id</th><th>Test</th><th>Passes when</th></tr></thead>
@@ -275,41 +284,43 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
    <tr><td class="id">C9</td><td>Rotation formula</td><td><code>rot_from_velocity</code> equals atan2(v.y, v.x) above min speed and returns prev_rot below it (pure)</td></tr>
    <tr><td class="id">C10</td><td>Old data</td><td>A v0 Transform2 without rot deserialises with rot = 0</td></tr>
    <tr class="grp"><td colspan="3"><code>lod</code></td></tr>
-   <tr><td class="id">O1</td><td>Window size formula</td><td><code>window_cells(k)</code> equals the formula for 3 setting sets, rounded up to whole chunks (pure)</td></tr>
-   <tr><td class="id">O2</td><td>Fixed size</td><td>After 3 frames of camera moves and zoom changes, every texture's length equals its start-up length</td></tr>
-   <tr><td class="id">O3</td><td>Active by zoom</td><td>At zoom just above and just below each <code>zoom_min[k]</code>, level k is active or inactive; level 0 is always active</td></tr>
-   <tr><td class="id">O4</td><td>Window moves by chunks</td><td>Moving the camera 1.5 chunks right moves each window origin by exactly 1 chunk and marks exactly the newly exposed column stale</td></tr>
+   <tr><td class="id">O1</td><td>Zone of a cell</td><td><code>zone_of</code> gives A/B/C/D for cells on either side of each zone edge, for default and custom zone sizes (pure)</td></tr>
+   <tr><td class="id">O2</td><td>Levels per zone</td><td><code>max_level</code> gives exactly the table for all 4 zones × 4 shifts (at shift 3 every zone is level 0), and <code>resolve_local</code> gives round(local × hi / 3) for all 4 × 4 cases (pure)</td></tr>
+   <tr><td class="id">O10</td><td>Shift from zoom</td><td><code>shift_of</code> gives 0, 1, 2, 3 for zooms just above and below each of the 3 steps (pure)</td></tr>
+   <tr><td class="id">O3</td><td>Fixed size</td><td>After 3 frames of camera moves and zoom changes, every texture's length equals its start-up length, which equals <code>texture_cells</code> clipped to the world</td></tr>
+   <tr><td class="id">O4</td><td>Moves by chunks</td><td>Moving the camera 1.5 chunks right moves each texture origin by exactly 1 chunk and marks exactly the newly covered column stale</td></tr>
    <tr><td class="id">O5</td><td>Wrap addressing</td><td>After a move, a value written at a cell reads back at the same cell through the wrapped index</td></tr>
-   <tr><td class="id">O6</td><td>Fallback</td><td><code>sample(Lod(3), cell)</code> with level 3 inactive, stale, or out of its window returns the level-2 value and reports Lod(2)</td></tr>
+   <tr><td class="id">O6</td><td>Sample clamps</td><td>In a zone C cell, <code>sample(Lod(3))</code> returns the level-1 value and reports Lod(1); <code>sample(Lod(0))</code> returns level 0</td></tr>
    <tr><td class="id">O7</td><td>Reduce rules</td><td>On a hand-built 2 × 2 block: Or, Max, Mean and Sum give the exact expected value</td></tr>
    <tr><td class="id">O8</td><td>Slots per level</td><td><code>LodSlots</code> holds <code>slots[k]</code> entries per texel; the next entry goes to overflow and is still found by lookup</td></tr>
-   <tr><td class="id">O9</td><td>LOD off</td><td><code>enabled = false</code> gives one level-3 texture over the whole world and no windows</td></tr>
+   <tr><td class="id">O9</td><td>LOD off</td><td><code>enabled = false</code> gives one level-3 texture over the whole world and no camera</td></tr>
    <tr class="grp"><td colspan="3"><code>maps</code></td></tr>
    <tr><td class="id">L1</td><td>Two colour maps</td><td>A Ground entity sets its bit in <code>lower</code> only; a Crowd entity sets it in <code>higher</code> only</td></tr>
-   <tr><td class="id">L2</td><td>Grass replaces</td><td>A texel holding a minnow and covered by weed holds exactly the weed's mask after one fill</td></tr>
-   <tr><td class="id">L3</td><td>Grass after entities</td><td>Entities spawned after the grass in query order are still replaced (the fill order is a system order, checked on the schedule)</td></tr>
+   <tr><td class="id">L2</td><td>Grass cuts</td><td>A full-presence minnow cell under weed with hide 0.7 holds minnow presence 5 and weed presence 15; after the weed is gone, the minnow is back at 15</td></tr>
+   <tr><td class="id">L3</td><td>Blend after entities</td><td>Grass blending runs after the entity fill (schedule order check), and cover from two grasses is the max</td></tr>
    <tr><td class="id">L4</td><td>Static index</td><td>A rock spanning 3 level-0 texels lists its id in exactly those 3; overflow past <code>static_slots</code> is counted</td></tr>
    <tr><td class="id">L5</td><td>Static raster</td><td>After a camera move exposes a chunk, its level-3 static density equals a plain full-resolution bake of the same rocks</td></tr>
    <tr><td class="id">L6</td><td>StaticLow</td><td>Level-0 static density equals the max of the full-resolution static density over each 8 × 8 block</td></tr>
-   <tr><td class="id">L7</td><td>Finest write</td><td>A body inside the level-3 window writes level 3; one outside every window writes level 0 only (before downsample)</td></tr>
-   <tr><td class="id">L8</td><td>Hash per level</td><td>An entity is found at every active level covering it, at the texel <code>texel_of(k, pos)</code></td></tr>
+   <tr><td class="id">L7</td><td>Writes hi</td><td>A body in zone A writes level 3, in zone C writes level 1, in zone D writes level 0, before downsample</td></tr>
+   <tr><td class="id">L8</td><td>Hash every level</td><td>An entity in zone B is found at levels 2, 1 and 0, at <code>texel_of(k, pos)</code>, and nowhere else</td></tr>
    <tr><td class="id">L9</td><td>LOD off = v0</td><td>With LOD off, M1–M7 pass unchanged</td></tr>
    <tr class="grp"><td colspan="3"><code>physics</code></td></tr>
    <tr><td class="id">P10</td><td>Facing</td><td>After one Dynamics step, rot equals <code>rot_from_velocity</code> of the new velocity</td></tr>
    <tr><td class="id">P11</td><td>Coarse push-out</td><td>Next to a level-0 static wall, push-out points away from the wall</td></tr>
    <tr class="grp"><td colspan="3"><code>pathfinding</code></td></tr>
-   <tr><td class="id">F7</td><td>Level choice</td><td>Ends inside the level-1 window solve on level 1; an end outside it solves on level 0 and every node is free</td></tr>
+   <tr><td class="id">F7</td><td>Level choice</td><td>Ends in cells with level 1 solve on level 1; an end in zone D solves on level 0, and every node is free</td></tr>
    <tr class="grp"><td colspan="3"><code>vision</code></td></tr>
-   <tr><td class="id">V8</td><td>Long range = fine</td><td>On a hand-filled map, the long-range nearest cell equals a full level-3 scan of the same circle</td></tr>
+   <tr><td class="id">V8</td><td>Long range = fine</td><td>On a hand-filled map, the long-range nearest cell equals a full hi-level scan of the same circle</td></tr>
    <tr><td class="id">V9</td><td>Hit precision</td><td>A near hit read at level 1 reports Lod(1), at the centre of that level-1 texel</td></tr>
    <tr><td class="id">V10</td><td>Separate results</td><td>Long range writes <code>LongVisionResult</code> only; <code>VisionResult</code> is unchanged</td></tr>
+   <tr><td class="id">V11</td><td>Weighted count</td><td>A near hit's count over 3 minnow texels under weed with cover 191 equals 3 × (1 − 191/255)</td></tr>
    <tr class="grp"><td colspan="3"><code>actions · stats</code></td></tr>
-   <tr><td class="id">A11</td><td>Bite level</td><td>A 1-frame Bite on a level-1 texel stamps BiteMap at level 1 and reads NutritionMap at level 1</td></tr>
+   <tr><td class="id">A11</td><td>Bite level and power</td><td>A 1-frame Bite in a zone B cell stamps BiteMap and reads NutritionMap at level 2, and hits with <code>bite_power × presence / 15</code> under weed</td></tr>
    <tr><td class="id">S9</td><td>Comfort at level</td><td>Comfort at level 2 equals the mean of the level-2 texels covering the footprint and ring</td></tr>
    <tr class="grp"><td colspan="3"><code>dna</code></td></tr>
    <tr><td class="id">D6</td><td>Sprite round trip</td><td>RenderGene with sprite survives DNA → creature → read back; a file without sprite loads 0</td></tr>
    <tr><td class="id">D7</td><td>Choice not lerped</td><td>With a fixed seed, the offspring sprite equals the RNG's next u16, not a mix of the parents' values</td></tr>
-   <tr><td class="id">D8</td><td>Spray per level</td><td>One spray appears in every active level covering it; expire frees it from all of them</td></tr>
+   <tr><td class="id">D8</td><td>Spray every level</td><td>One spray in zone A appears at levels 3, 2, 1 and 0; expire frees it from all</td></tr>
    <tr class="grp"><td colspan="3"><code>creatures · game · sim</code></td></tr>
    <tr><td class="id">K1</td><td>Known names</td><td>Every chain, component, action and need in creatures.ron exists in its crate</td></tr>
    <tr><td class="id">K2</td><td>Species match type</td><td>Every sim species file passes; a file missing a chain errors naming it</td></tr>
@@ -322,30 +333,31 @@ texels[k]            = window_cells[k] / cells_per_texel(k)          // fixed fo
 
 <section class="band" id="decisions"><div class="wrap">
  <h2>Decisions for you</h2>
- <div class="dec"><b>1. Fixed sizes through level windows (a clipmap).</b> Levels 1–3 cover a fixed area around the camera, sized from <code>zoom_min</code> and <code>screen_px_max</code>; level 0 covers the world. This is how the textures can be fixed-size while the world is 4096². <span class="tag">recommended</span></div>
- <div class="dec"><b>2. Coarser levels exist in near zones too,</b> built by downsampling (one extra pass, ≤ 1/3 of the finest level's size). This lets any system read coarse anywhere, which long-range vision needs. <span class="tag">recommended</span></div>
- <div class="dec"><b>3. StaticBase as your idea:</b> level-0 static id index plus level-0 colour, density and comfort, with fine statics rasterised into windows from the static entities' own shapes when chunks are exposed. Default <code>static_slots</code> = 8 ids per level-0 texel. <span class="tag">recommended</span></div>
- <div class="dec"><b>4. Slot counts:</b> PositionHash <code>[32, 16, 8, 4]</code>, DnaMap <code>[24, 12, 6, 3]</code> (levels 0–3), each with a fixed overflow table so nothing is lost. The overflow count is reported. <span class="tag">recommended</span></div>
- <div class="dec"><b>5. Under grass, Bite and track check PositionHash,</b> because the colour map no longer shows what is under grass. Without this, a creature could not bite food it found under weed. <span class="tag">recommended</span></div>
+ <div class="dec"><b>1. Fixed screen, fixed zone sizes.</b> The game window is <code>screen_px</code> and not resizable. Zones are 3 <code>Vec2</code> sizes in cells centred on the camera, and the textures are those sizes, clipped to the world. <span class="tag">as you said</span></div>
+ <div class="dec"><b>2. Zoom shifts levels.</b> The zoom is part of <code>Viewport</code>. Each of the 3 <code>zoom_steps</code> below the current zoom moves every zone one level up, until everything is level 0. <span class="tag">as you said</span></div>
+ <div class="dec"><b>2b. All levels everywhere, local index.</b> A cell has every level from its zone's finest down to 0 (the viewport area 3–0, the next 2–0, …, the farthest only 0). Systems ask with a local index 0..=3, resolved to round(local × hi / 3), so the same code works in every zone. <span class="tag">as you said</span></div>
+ <div class="dec"><b>3. Colour: presence per bucket.</b> 32 buckets × 4 bits per texel (16 B, 2 maps). Moving entities, then grass (cuts by hide 0.7, adds itself), then baked rocks (replace). Animals under grass are still found and bitten, weighted by presence. <span class="tag">agreed</span></div>
+ <div class="dec"><b>4. StaticBase as your idea:</b> level-0 static id index plus level-0 colour, density and comfort, with fine statics rasterised from the static entities' own shapes when chunks become covered. Default <code>static_slots</code> = 8 ids per level-0 texel. <span class="tag">recommended</span></div>
+ <div class="dec"><b>5. Slot counts:</b> DnaMap <code>[24, 12, 6, 3]</code> (levels 0–3) with a fixed overflow table so nothing is lost; the overflow count is reported. PositionHash has no slots: one sorted list over the world. <span class="tag">agreed</span></div>
  <div class="dec"><b>6. View LOD by on-screen size,</b> with thresholds in render.ron. <span class="tag">recommended</span></div>
- <div class="dec"><b>7. Offspring sprite fully random</b> (not inherited). <span class="tag">recommended, as you wrote</span></div>
+ <div class="dec"><b>7. Offspring sprite fully random</b> (not inherited). <span class="tag">as you wrote</span></div>
  <div class="dec"><b>8. Far areas keep the full tick rate</b> for now. <span class="tag">recommended</span></div>
 </div></section>
 
 <section class="band" id="order"><div class="wrap">
  <h2>Build order: LOD off keeps every v0 test green while LOD goes in</h2>
  <div class="road">
-  <div><b>1</b><span>core + lod + LOD tab</span><span>rot, Lod, windows, LodTex, LodSlots, sampling, reduce; C9–C10, O1–O9</span></div>
-  <div><b>2</b><span>maps</span><span>2 colour maps with grass replace, static index and raster, per-level hash; L1–L9</span></div>
+  <div><b>1</b><span>core + lod + LOD tab</span><span>rot, Lod, zones, fixed textures, LodTex, LodSlots, sampling, reduce; C9–C10, O1–O10</span></div>
+  <div><b>2</b><span>maps</span><span>2 colour maps with grass blend, static index and raster, per-level hash; L1–L9</span></div>
   <div><b>3</b><span>physics, pathfinding</span><span>Per-level density and push-out, facing, two nav levels; P10–P11, F7</span></div>
-  <div><b>4</b><span>vision, stats, actions</span><span>Near scan per level, long-range system, BiteMap; V8–V10, S9, A11</span></div>
+  <div><b>4</b><span>vision, stats, actions</span><span>Near scan per level, long-range system, BiteMap; V8–V11, S9, A11</span></div>
   <div><b>5</b><span>dna + creatures + Creatures tab</span><span>Sprite gene, DnaMap per level, types file; D6–D8, K1–K3</span></div>
-  <div><b>6</b><span>sim, game</span><span>Viewport input, metrics, camera → Viewport, view LODs; I8, G6–G7</span></div>
+  <div><b>6</b><span>sim, game</span><span>Camera input, metrics, fixed screen, view LODs; I8, G6–G7</span></div>
  </div>
  <p style="margin-top:14px">Each step goes through the package workflow: a crate tech document in <code>Documents/crates/</code>, your approval, then implementation.</p>
 </div></section>
 </main>
 
-<footer class="band"><div class="wrap">Little Needs 2D · v0.1.0 crate plan · rev 2 · 2026-12-17</div></footer>
+<footer class="band"><div class="wrap">Little Needs 2D · v0.1.0 crate plan · rev 3 · 2026-12-17</div></footer>
 </body>
 </html>

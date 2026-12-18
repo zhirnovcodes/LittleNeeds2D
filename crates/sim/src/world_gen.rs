@@ -38,7 +38,7 @@ pub fn spawn_world(world: &mut World, s: &Scenario) -> Result<(), SimError> {
 
     for (pos, size) in scatter(w, h, &s.world.rocks, &mut rng) {
         world.spawn((
-            Transform2 { pos, size, layer: Layer::Ground },
+            Transform2 { pos, size, layer: Layer::Ground, rot: 0.0 },
             Render::new(objects.rock.colour),
             RigidBody { density: objects.rock.density, layers: CollisionMask::BOTH },
             MapStatic,

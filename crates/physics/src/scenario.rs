@@ -25,7 +25,7 @@ pub fn spawn_body(
 ) -> Entity {
     world
         .spawn((
-            Transform2 { pos, size, layer },
+            Transform2 { pos, size, layer, rot: 0.0 },
             Render::new(colour),
             RigidBody::on(density, layer.group()),
             Dynamic { inertia, velocity, friction },
@@ -37,7 +37,7 @@ pub fn spawn_body(
 pub fn spawn_rock(world: &mut World, pos: Vec2, size: f32, layers: CollisionMask) -> Entity {
     world
         .spawn((
-            Transform2 { pos, size, layer: Layer::Ground },
+            Transform2 { pos, size, layer: Layer::Ground, rot: 0.0 },
             Render::new(Rgba8::rgb(90, 90, 96)),
             RigidBody { density: ROCK_DENSITY, layers },
             MapStatic,

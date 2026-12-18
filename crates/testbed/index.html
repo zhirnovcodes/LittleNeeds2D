@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button><button data-tab="grass">Grass</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button><button data-tab="grass">Grass</button><button data-tab="lod">LOD</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -68,6 +68,10 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
       <div class="range" data-range="core"></div>
       <div class="mono" id="rangeOut"></div>
     </div>
+    <div class="panel wide">
+      <h3>World: entities drift and face their velocity (white line = facing)</h3>
+      <canvas id="coreWorld" width="1024" height="640"></canvas>
+    </div>
     <div class="panel">
       <h3>Chance</h3>
       <div class="range">roll every
@@ -92,20 +96,30 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-maps" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Map (256 x 160 texels at x4)</h3>
+      <h3>Map (256 x 160 cells at x4)</h3>
       <div class="range">
         View <select id="view">
-          <option value="composite">entities</option>
-          <option value="mix">viewer colour (mask)</option>
-          <option value="layer">layer</option>
-          <option value="seen">seen</option>
-          <option value="range">range</option>
+          <option value="colour">colour (what entities see)</option>
           <option value="hash">hash count</option>
           <option value="comfort">comfort</option>
+          <option value="nutrition">nutrition</option>
+          <option value="rocks">rocks</option>
         </select>
-        Option <select id="opt"></select>
+        Layer <select id="mgroup">
+          <option value="0">Lower</option><option value="1">Higher</option><option value="2">Both</option>
+        </select>
+        LOD level <select id="mlevel">
+          <option value="3">3 (1 cell per texel)</option><option value="2">2 (2 x 2 cells)</option>
+          <option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option>
+        </select>
         <label><input id="tiles" type="checkbox"> Tiles</label>
       </div>
+      <div class="range">
+        Grass hide <input id="mhide" type="range" min="0" max="1" step="0.05" value="0.7" style="width:120px"> <span class="mono" id="mhideOut"></span>
+        <label><input id="mgrass" type="checkbox" checked> grass pass</label>
+        <label><input id="mrock" type="checkbox" checked> rock pass</label>
+      </div>
+      <div class="mono">All 4 LOD levels are filled over the whole map every tick. Click a cell to inspect it.</div>
       <canvas id="map" width="1024" height="640"></canvas>
     </div>
     <div class="panel">
@@ -433,6 +447,42 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
   </div>
 </div>
+<!-- LOD tab -->
+<div id="page-lod" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>World (4096 x 4096 cells): moving dots, the area each level is written in (L0 to L3), and the viewport (white; drag it, or click to move it)</h3>
+      <div class="range">
+        dots <input id="lo_n" type="number" value="2000" min="1" max="20000">
+        seed <input id="lo_seed" type="number" value="1">
+        <button id="lo_reset">Rebuild dots</button>
+        zoom <input id="lo_zoom" type="range" min="-2" max="4" step="0.05" value="3"> <span class="mono" id="lo_zoomVal">8.00</span>
+      </div>
+      <canvas id="loWorld" width="800" height="800"></canvas>
+      <div class="mono" id="lo_legend"></div>
+    </div>
+    <div class="panel wide">
+      <h3>Texture view: the chosen level's texture as it is, fitted to 512 x 512 (very dark = outside the texture)</h3>
+      <div class="range">
+        Level <select id="lo_lvl"><option value="3">3 (1 cell per texel)</option><option value="2">2 (2 x 2 cells)</option><option value="1">1 (4 x 4 cells)</option><option value="0">0 (8 x 8 cells)</option></select>
+      </div>
+      <canvas id="loHue" width="512" height="512"></canvas>
+      <div class="mono" id="lo_hover">Hover the texture view.</div>
+      <div id="lo_swatches"></div>
+    </div>
+    <div class="panel">
+      <h3>Settings: Apply reallocates the textures</h3>
+      <div class="range">enabled <input id="lo_enabled" type="checkbox" checked></div>
+      <div class="range">zoom min (px per cell) <input id="lo_zmin" type="number" step="0.5"> zoom max <input id="lo_zmax" type="number" step="0.5"></div>
+      <div class="range">screen <input id="lo_sw" type="number"> x <input id="lo_sh" type="number"> chunk (cells) <input id="lo_chunk" type="number" step="8"></div>
+      <div class="range"><button id="lo_apply">Apply</button> <button id="lo_defaults">Defaults</button> <span class="mono err" id="lo_err"></span></div>
+    </div>
+    <div class="panel">
+      <h3>Metrics</h3>
+      <div class="mono" id="lo_metrics"></div>
+    </div>
+  </div>
+</div>
 <!-- Grass tab -->
 <div id="page-grass" class="page">
   <div class="grid">
@@ -637,24 +687,23 @@ $('curveText').addEventListener('input', () => {
 document.querySelectorAll('[data-every]').forEach((b) => b.addEventListener('click', () => W.core_chance_every(+b.dataset.every)));
 
 // ---- maps ----
-function fillOptions() {
-  const v = $('view').value, sel = $('opt');
-  const list = {
-    layer: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass'],
-    mix: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass', 'seen Lower', 'seen Higher'],
-    seen: ['Lower', 'Higher'],
-    range: ['Ground', 'LowerGrass', 'Crowd', 'HigherGrass', 'seen Lower', 'seen Higher'],
-    hash: ['Ground', 'Crowd'],
-    comfort: ['Ground', 'Crowd'],
-  }[v] || ['-'];
-  sel.innerHTML = list.map((t, i) => `<option value="${i}">${t}</option>`).join('');
+// Grass hide and the pass toggles go to the simulation; view, layer and level only change the picture.
+let mapsReady = false;
+function mapsHide() {
+  $('mhideOut').textContent = (+$('mhide').value).toFixed(2);
+  W.maps_set_grass_hide(+$('mhide').value);
 }
-$('view').addEventListener('change', fillOptions);
-fillOptions();
+function mapsPasses() { W.maps_set_passes($('mgrass').checked, $('mrock').checked); }
+$('mhide').addEventListener('input', () => mapsReady && mapsHide());
+['mgrass', 'mrock'].forEach((id) => $(id).addEventListener('change', () => mapsReady && mapsPasses()));
+function mapsCellOf(ev) {
+  const r = $('map').getBoundingClientRect();
+  return [Math.floor((ev.clientX - r.left) * MAP_W / r.width), Math.floor((ev.clientY - r.top) * MAP_H / r.height)];
+}
 
 function drawMap() {
-  const v = $('view').value, o = +$('opt').value || 0;
-  const bytes = W.maps_view(v, o);
+  if (!mapsReady) { mapsReady = true; mapsHide(); mapsPasses(); }
+  const bytes = W.maps_view($('view').value, +$('mgroup').value, +$('mlevel').value);
   mapOffCtx.putImageData(new ImageData(new Uint8ClampedArray(bytes), MAP_W, MAP_H), 0, 0);
   mapCtx.drawImage(mapOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
   if ($('tiles').checked) {
@@ -668,27 +717,34 @@ function drawMap() {
   }
 }
 $('map').addEventListener('click', (ev) => {
-  const r = $('map').getBoundingClientRect();
-  const x = Math.floor((ev.clientX - r.left) * (MAP_W * SCALE / r.width) / SCALE);
-  const y = Math.floor((ev.clientY - r.top) * (MAP_H * SCALE / r.height) / SCALE);
-  const ins = JSON.parse(W.maps_inspect(x, y));
+  const [x, y] = mapsCellOf(ev);
+  const ins = JSON.parse(W.maps_inspect(x, y, +$('mlevel').value));
   if (ins.error) { $('inspector').textContent = ins.error; return; }
-  const L = ins.layers.map((l) =>
-    `${l.layer.padEnd(12)} in range ${l.in_range}`).join('\n');
-  const bits = ins.layers.map((l) => `${l.layer.padEnd(12)} ` + (l.buckets.join(' | ') || '-')).join('\n');
-  const ents = ins.entities.map((e) => `  ${e.entity} ${e.layer} size ${e.size.toFixed(2)} ${e.colour}  ${e.hue}`).join('\n') || '  none';
-  const com = ins.comfort.map((c) => `${c.layer} ${c.value.toFixed(3)}`).join('   ');
-  $('inspector').textContent =
-    `texel (${ins.x}, ${ins.y})  tile (${ins.tile[0]}, ${ins.tile[1]})  phase ${ins.phase}\n` +
-    `${L}\nbuckets present (mask):\n${bits}\n` +
-    `entities covering texel:\n${ents}\ncomfort: ${com}`;
+  const lines = [`cell (${ins.x}, ${ins.y})  tile (${ins.tile[0]}, ${ins.tile[1]})  phase ${ins.phase}`];
+  for (const L of ins.levels) {
+    lines.push(`level ${L.level} ${L.has ? '' : '(cell does not have it) '}texel (${L.texel[0]}, ${L.texel[1]})`);
+    for (const g of L.groups) {
+      const b = g.buckets.map((q) => `${q.b}:${q.n}`).join(' ') || '-';
+      const rock = g.rock ? `  rock ${g.rock.cells} cells, keep ${g.rock.keep.toFixed(2)}, grey bucket ${g.rock.bucket}` : '';
+      lines.push(`  ${g.group.padEnd(6)} in range ${g.in_range}  presence ${b}${rock}`);
+    }
+    const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
+    lines.push('  comfort ' + L.comfort.map((c) => `${c.layer} ${f(c.value)}`).join('  ') +
+      '   nutrition ' + L.nutrition.map((c) => `${c.layer} ${f(c.value)}`).join('  '));
+  }
+  lines.push(`entities covering the cell (level ${ins.level} hash):`);
+  lines.push(ins.entities.map((e) => `  ${e.entity} ${e.layer} size ${e.size.toFixed(2)} ${e.colour}  ${e.hue}`).join('\n') || '  none');
+  $('inspector').textContent = lines.join('\n');
 });
 
 function drawMetrics(m) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(3));
   $('metrics').textContent =
     `hash ${f(m.hash_ms)} ms   colour ${f(m.color_ms)} ms   comfort ${f(m.comfort_ms)} ms (rolling 30)\n` +
-    `entities ${JSON.stringify(m.entities)}   oversize colour ${m.oversize_color}   comfort ${m.oversize_comfort}   statics ${m.statics}`;
+    `entities ${JSON.stringify(m.entities)}   oversize colour ${m.oversize_color}   comfort ${m.oversize_comfort}   statics ${m.statics}\n` +
+    `LOD ${m.lod ? 'on' : 'off'}  shift ${m.shift}  grass texels ${m.grass_texels}  raster chunks ${m.raster_chunks}  static overflow ${m.static_overflow}\n` +
+    (m.windows || []).map((w) => `L${w.level} ${w.active ? 'active' : 'off   '} window ${w.rect.join(',')}`).join('\n') + '\n' +
+    (m.bytes ? 'bytes ' + Object.entries(m.bytes).map(([k, b]) => `${k} ${b}`).join('  ') : '');
 }
 
 // ---- grass ----
@@ -777,6 +833,12 @@ function frameLoop(ts) {
     if (tab === 'dna') {
       drawDna();
     }
+    if (tab === 'lod') {
+      drawLod();
+    }
+    if (tab === 'core') {
+      drawCoreWorld();
+    }
     if (ts - lastPanelMs > 100) {
       lastPanelMs = ts;
       if (tab === 'core') {
@@ -803,6 +865,8 @@ function frameLoop(ts) {
         drawAiMetrics(JSON.parse(W.status()));
         aiSel = JSON.parse(W.ai_selected());
         drawAiSelected(aiSel);
+      } else if (tab === 'lod') {
+        drawLodMetrics();
       } else if (tab === 'dna') {
         drawDnaMetrics(JSON.parse(W.status()));
         dnSel = JSON.parse(W.dna_selected());
@@ -1642,6 +1706,155 @@ addEventListener('TrunkApplicationStarted', () => {
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });
+// ---- core world: entities drift and face their velocity ----
+const coreWCtx = $('coreWorld').getContext('2d');
+let corePalette = null;
+// Every frame: one path per colour bucket for the circles, one path for all facing lines.
+function drawCoreWorld() {
+  if (!corePalette) corePalette = JSON.parse(W.bucket_palette());
+  const f = W.core_world();
+  const k = 4, c = coreWCtx;
+  c.fillStyle = '#0a1414';
+  c.fillRect(0, 0, 1024, 640);
+  c.strokeStyle = 'rgba(160,180,180,0.3)';
+  c.strokeRect(0.5, 0.5, 256 * k, 160 * k);
+  const paths = new Array(32);
+  const lines = new Path2D();
+  for (let i = 0; i < f.length; i += 5) {
+    const px = f[i] * 10 * k, py = f[i + 1] * 10 * k, r = Math.max(2, f[i + 2] / 2 * k), rot = f[i + 3], b = f[i + 4];
+    const p = paths[b] || (paths[b] = new Path2D());
+    p.moveTo(px + r, py);
+    p.arc(px, py, r, 0, Math.PI * 2);
+    lines.moveTo(px, py);
+    lines.lineTo(px + Math.cos(rot) * (r + 6), py + Math.sin(rot) * (r + 6));
+  }
+  for (let b = 0; b < 32; b++) {
+    if (paths[b]) { c.fillStyle = corePalette[b]; c.fill(paths[b]); }
+  }
+  c.strokeStyle = '#ffffff';
+  c.stroke(lines);
+}
+
+// ---- LOD ----
+const LO_W = 800, LO_HUE = 512, LO_WORLD = 4096;
+const loWorldCanvas = $('loWorld'), loWCtx = loWorldCanvas.getContext('2d');
+const loHueCanvas = $('loHue'), loHCtx = loHueCanvas.getContext('2d');
+loHCtx.imageSmoothingEnabled = false;
+const LO_LEVEL_COL = ['#e0a040', '#60c0ff', '#a0ff70', '#ff6080'];
+let loCentre = [LO_WORLD / 2, LO_WORLD / 2];
+let loDrag = null;
+let loLastHue = 0;
+let loConfigLoaded = false;
+let loPalette = null;
+let loDefaults = null;
+const loZoomOf = () => Math.pow(2, +$('lo_zoom').value);
+$('lo_zoom').addEventListener('input', () => { $('lo_zoomVal').textContent = loZoomOf().toFixed(2); });
+$('lo_zoomVal').textContent = loZoomOf().toFixed(2);
+
+function loCellOf(ev) {
+  const r = loWorldCanvas.getBoundingClientRect();
+  return [(ev.clientX - r.left) * (LO_W / r.width) / LO_W * LO_WORLD, (ev.clientY - r.top) * (LO_W / r.height) / LO_W * LO_WORLD];
+}
+const loClamp = (c) => [Math.min(LO_WORLD, Math.max(0, c[0])), Math.min(LO_WORLD, Math.max(0, c[1]))];
+loWorldCanvas.addEventListener('mousedown', (ev) => {
+  const c = loCellOf(ev);
+  loDrag = { start: c, c0: loCentre.slice() };
+  loCentre = loClamp(c);
+});
+window.addEventListener('mousemove', (ev) => {
+  if (!loDrag) return;
+  const c = loCellOf(ev);
+  loCentre = loClamp([loDrag.c0[0] + c[0] - loDrag.start[0], loDrag.c0[1] + c[1] - loDrag.start[1]]);
+});
+window.addEventListener('mouseup', () => { loDrag = null; });
+
+function drawLodWorld(s) {
+  if (!loPalette) loPalette = JSON.parse(W.bucket_palette());
+  const k = LO_W / LO_WORLD, ctx = loWCtx;
+  ctx.fillStyle = '#0a1414';
+  ctx.fillRect(0, 0, LO_W, LO_W);
+  // Dots, one path per colour bucket.
+  const paths = new Array(32);
+  const d = s.dots;
+  for (let i = 0; i < d.length; i += 4) {
+    const x = d[i] * k, y = d[i + 1] * k, r = Math.max(1, d[i + 2] / 2 * k), b = d[i + 3];
+    const p = paths[b] || (paths[b] = new Path2D());
+    p.moveTo(x + r, y); p.arc(x, y, r, 0, Math.PI * 2);
+  }
+  for (let b = 0; b < 32; b++) if (paths[b]) { ctx.fillStyle = loPalette[b]; ctx.fill(paths[b]); }
+  // L0..L3: the area each level is written in. Viewport in white.
+  ctx.lineWidth = 2;
+  for (const L of s.levels) {
+    if (!L.rect) continue;
+    const [x0, y0, x1, y1] = L.rect;
+    ctx.strokeStyle = LO_LEVEL_COL[L.lod];
+    ctx.strokeRect(x0 * k + 1, y0 * k + 1, (x1 - x0) * k - 2, (y1 - y0) * k - 2);
+    ctx.fillStyle = LO_LEVEL_COL[L.lod];
+    ctx.font = '12px monospace';
+    ctx.fillText(`L${L.lod}`, x0 * k + 5, y0 * k + 15);
+  }
+  const [v0, w0, v1, w1] = s.viewport;
+  ctx.strokeStyle = '#ffffff';
+  ctx.strokeRect(v0 * k, w0 * k, (v1 - v0) * k, (w1 - w0) * k);
+  $('lo_legend').innerHTML = s.levels.map((L) =>
+    `<span style="color:${LO_LEVEL_COL[L.lod]}">L${L.lod}</span> ${L.rect ? 'written' : 'not used at this zoom'}`
+  ).join('   ') + `   <span style="color:#fff">viewport</span> ${v1 - v0} x ${w1 - w0} cells, zoom ${s.zoom.toFixed(2)}, shift ${s.shift}`;
+}
+
+function drawLodHue() {
+  const bytes = W.lod_hue(+$('lo_lvl').value);
+  loHCtx.putImageData(new ImageData(new Uint8ClampedArray(bytes), LO_HUE, LO_HUE), 0, 0);
+}
+$('lo_lvl').addEventListener('change', () => { loLastHue = 0; });
+
+loHueCanvas.addEventListener('mousemove', (ev) => {
+  const r = loHueCanvas.getBoundingClientRect();
+  const px = (ev.clientX - r.left) * (LO_HUE / r.width), py = (ev.clientY - r.top) * (LO_HUE / r.height);
+  const ins = JSON.parse(W.lod_inspect(+$('lo_lvl').value, px, py));
+  if (ins.error) { $('lo_hover').textContent = ins.error; $('lo_swatches').innerHTML = ''; return; }
+  $('lo_hover').textContent = `level ${ins.lod}  cell (${ins.cell[0]}, ${ins.cell[1]})  texel (${ins.texel[0]}, ${ins.texel[1]})  zone ${ins.zone}  buckets ${ins.buckets.map((b) => b.b).join(', ') || 'none'}`;
+  $('lo_swatches').innerHTML = ins.buckets.map((b) => `<span class="sw" style="background:${b.hex}" title="bucket ${b.b}"></span>`).join('');
+});
+
+function fillLodForm(c) {
+  $('lo_enabled').checked = c.enabled;
+  $('lo_zmin').value = c.zoom_min; $('lo_zmax').value = c.zoom_max;
+  $('lo_sw').value = c.screen[0]; $('lo_sh').value = c.screen[1]; $('lo_chunk').value = c.chunk;
+}
+function readLodForm() {
+  return {
+    enabled: $('lo_enabled').checked,
+    zoom_min: +$('lo_zmin').value,
+    zoom_max: +$('lo_zmax').value,
+    screen: [+$('lo_sw').value, +$('lo_sh').value],
+    chunk: +$('lo_chunk').value,
+  };
+}
+$('lo_apply').addEventListener('click', () => { $('lo_err').textContent = W.lod_apply(JSON.stringify(readLodForm())); });
+$('lo_defaults').addEventListener('click', () => {
+  fillLodForm(loDefaults);
+  $('lo_err').textContent = W.lod_apply(JSON.stringify(loDefaults));
+});
+$('lo_reset').addEventListener('click', () => {
+  W.lod_reset(+$('lo_n').value, BigInt(Math.trunc(+$('lo_seed').value) || 0));
+});
+
+function drawLod() {
+  if (!loConfigLoaded) { loDefaults = JSON.parse(W.lod_config()); fillLodForm(loDefaults); loConfigLoaded = true; }
+  W.lod_set_viewport(loCentre[0], loCentre[1], loZoomOf());
+  drawLodWorld(JSON.parse(W.lod_world()));
+  const now = performance.now();
+  if (now - loLastHue > 200) { loLastHue = now; drawLodHue(); }
+}
+function drawLodMetrics() {
+  const m = JSON.parse(W.lod_metrics());
+  const lines = m.levels.map((l) =>
+    `L${l.lod} ${l.used ? 'used  ' : 'unused'} texture ${l.texture_cells[0]}x${l.texture_cells[1]} cells = ${l.texels[0]}x${l.texels[1]} texels, ${l.bytes} bytes (fixed)`
+  );
+  lines.push(`total ${m.total_bytes} bytes; one full-resolution 4096 x 4096 texture would be ${m.full_res_bytes} bytes`);
+  lines.push(`tick ${m.tick}   shift ${m.shift}   generation ${m.generation}   dots ${m.dots}`);
+  $('lo_metrics').textContent = lines.join('\n');
+}
 </script>
 </body>
 </html>

@@ -193,7 +193,7 @@ fn track(i: &ActionInput, t: Target) -> Option<Vec2> {
         return None;
     }
     let ws = i.world;
-    let grid = &i.color.layer(t.layer).mask;
+    let group = t.layer.group();
     let here = texel_of(ws, t.pos);
     let r = i.cfg.track_radius * TEXELS_PER_METRE;
     let rr = r.ceil() as i32;
@@ -208,7 +208,7 @@ fn track(i: &ActionInput, t: Target) -> Option<Vec2> {
             if x < 0 || y < 0 || x >= ws.w as i32 || y >= ws.h as i32 {
                 continue;
             }
-            if !grid.get(x as u32, y as u32).contains_any(t.mask) {
+            if !i.color.level3_mask(group, IVec2::new(x, y)).contains_any(t.mask) {
                 continue;
             }
             if best.is_none_or(|(b, _)| d2 < b) {

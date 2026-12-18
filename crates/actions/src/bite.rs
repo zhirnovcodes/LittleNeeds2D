@@ -193,7 +193,7 @@ pub fn apply_creatures_system(
             for (x, y) in b.rect(ws).cells() {
                 let w = map.want[bc].get(x as u32, y as u32);
                 if w > 0.0 {
-                    gain += taken(nut.read(b.layer, x as u32, y as u32), w) * per / w;
+                    gain += taken(nut.level3(b.layer, ln_core::IVec2::new(x as i32, y as i32)), w) * per / w;
                 }
             }
             s.add(StatKind::Satiety, gain);
@@ -228,7 +228,7 @@ pub fn apply_food_system(
         let base = e.nutrition / n as f32;
         let mut loss = 0.0f32;
         for (x, y) in fp.cells() {
-            let total = nut.read(cl, x as u32, y as u32);
+            let total = nut.level3(cl, ln_core::IVec2::new(x as i32, y as i32));
             if total <= 0.0 {
                 continue;
             }

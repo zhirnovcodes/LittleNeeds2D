@@ -6,7 +6,7 @@ use crate::grid::{clamp_to_world, centre_texel, footprint_from_centre, TexRect, 
 
 /// Tile index ty * tiles_x + tx.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TileId(pub u16);
+pub struct TileId(pub u32);
 
 /// (tx, ty) of a clamped texel.
 pub fn tile_of(c: ln_core::IVec2) -> (u32, u32) {
@@ -41,7 +41,7 @@ pub fn for_phase(ws: WorldSize, phase: u8, mut f: impl FnMut(TileId)) {
     let (px, py) = ((phase & 1) as u32, (phase >> 1) as u32);
     for ty in (py..ws.tiles_y()).step_by(2) {
         for tx in (px..ws.tiles_x()).step_by(2) {
-            f(TileId((ty * ws.tiles_x() + tx) as u16));
+            f(TileId(ty * ws.tiles_x() + tx));
         }
     }
 }
@@ -93,7 +93,7 @@ impl<P: Copy> TileBins<P> {
         for (entity, layer, pos, size, p) in src {
             let c = clamp_to_world(centre_texel(pos), ws);
             let (tx, ty) = tile_of(c);
-            let tile = TileId((ty * tiles_x + tx) as u16);
+            let tile = TileId(ty * tiles_x + tx);
             let fp_raw = footprint_from_centre(c, size);
             let item = BinItem {
                 entity,

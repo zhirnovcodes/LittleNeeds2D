@@ -9,6 +9,7 @@ mod core_host;
 mod dna_host;
 mod grass_host;
 mod log;
+mod lod_host;
 mod maps_host;
 mod needs_host;
 mod paths_host;
@@ -25,6 +26,7 @@ use grass_host::GrassHost;
 use core_host::{curve_text, CoreHost};
 use ln_core::{SimControl, SimSpeed, SimTick, SimStats, TICK_HZ, GREY_COLUMN, column_hues};
 use maps::CollisionLayer;
+use lod_host::{LodConfig, LodHost, lod_config_text};
 use maps_host::MapsHost;
 use needs_host::NeedsHost;
 use paths_host::PathsHost;
@@ -53,6 +55,7 @@ enum Tab {
     Dna,
     Ai,
     Grass,
+    Lod,
 }
 
 struct Host {
@@ -70,6 +73,7 @@ struct Host {
     dna: DnaHost,
     ai: AiHost,
     grass: GrassHost,
+    lod: LodHost,
 }
 
 thread_local! {
@@ -149,7 +153,7 @@ pub fn start() {
         n: DEFAULT_N,
         seed: DEFAULT_SEED,
         core: CoreHost::new(DEFAULT_N, DEFAULT_SEED),
-        maps: MapsHost::new(DEFAULT_N, DEFAULT_SEED),
+        maps: MapsHost::new(DEFAULT_N, DEFAULT_SEED, true),
         physics: PhysicsHost::new(DEFAULT_N, DEFAULT_SEED),
         paths: PathsHost::new(DEFAULT_N, DEFAULT_SEED),
         vision: VisionHost::new(DEFAULT_N, DEFAULT_SEED),
@@ -159,6 +163,7 @@ pub fn start() {
         dna: DnaHost::new(150, DEFAULT_SEED),
         ai: AiHost::new(150, DEFAULT_SEED),
         grass: GrassHost::new(DEFAULT_SEED),
+        lod: LodHost::new(2000, DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -179,6 +184,7 @@ pub fn set_tab(tab: &str) {
             "dna" => Tab::Dna,
             "ai" => Tab::Ai,
             "grass" => Tab::Grass,
+            "lod" => Tab::Lod,
             _ => return,
         };
         if t != h.tab {
@@ -195,6 +201,7 @@ pub fn set_tab(tab: &str) {
             h.dna.resumed = true;
             h.ai.resumed = true;
             h.grass.resumed = true;
+            h.lod.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -248,6 +255,10 @@ pub fn frame(lag_ms: f64) {
             h.grass.update();
             true
         }
+        Tab::Lod => {
+            h.lod.update();
+            true
+        }
     });
     if updated && lag_ms > 0.0 {
         let until = bevy_platform::time::Instant::now() + Duration::from_secs_f64(lag_ms / 1000.0);
@@ -259,7 +270,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -269,7 +280,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -292,6 +303,7 @@ pub fn step() {
             Tab::Dna => &mut h.dna.app,
             Tab::Ai => &mut h.ai.app,
             Tab::Grass => &mut h.grass.app,
+            Tab::Lod => &mut h.lod.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -330,6 +342,7 @@ pub fn status() -> String {
             Tab::Dna => (h.dna.entities(), "dna"),
             Tab::Ai => (h.ai.entities(), "ai"),
             Tab::Grass => (h.grass.entities(), "grass"),
+            Tab::Lod => (h.lod.entities(), "lod"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -343,6 +356,7 @@ pub fn status() -> String {
             Tab::Dna => &h.dna.app,
             Tab::Ai => &h.ai.app,
             Tab::Grass => &h.grass.app,
+            Tab::Lod => &h.lod.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -524,6 +538,21 @@ pub fn core_panels() -> String {
 }
 
 #[wasm_bindgen]
+pub fn core_world() -> Vec<f32> {
+    with(|h| h.core.world_floats())
+}
+
+/// Display colours of the 32 buckets, as hex strings (JSON array).
+#[wasm_bindgen]
+pub fn bucket_palette() -> String {
+    let hex: Vec<String> = (0..32u8).map(|b| {
+        let (r, g, bl) = swatch(b);
+        hex_of(r, g, bl)
+    }).collect();
+    serde_json::to_string(&hex).unwrap_or_default()
+}
+
+#[wasm_bindgen]
 pub fn core_range(hmin: u16, hmax: u16, vmin: u8, vmax: u8, hue: bool, grey: bool) -> String {
     with(|h| h.core.range(hmin, hmax, vmin, vmax, hue, grey).to_string())
 }
@@ -538,10 +567,40 @@ pub fn core_curve(text: &str) -> String {
     curve_text(text).to_string()
 }
 
-/// RGBA bytes, 256 x 160, for putImageData. view: composite | layer | seen | range | hash | comfort.
+/// RGBA bytes, 256 x 160, for putImageData. view: colour | hash | comfort | nutrition | rocks.
+/// groups: 0 Lower, 1 Higher, 2 Both. level 0..=3: the texture level shown at each cell.
 #[wasm_bindgen]
-pub fn maps_view(view: &str, opt: u32) -> Vec<u8> {
-    with(|h| h.maps.view(view, opt))
+pub fn maps_view(view: &str, groups: u32, level: u32) -> Vec<u8> {
+    with(|h| h.maps.view(view, groups, level))
+}
+
+/// LOD on or off (rebuilds the maps App).
+#[wasm_bindgen]
+pub fn maps_set_lod(on: bool) {
+    with(|h| h.maps.set_lod(on));
+}
+
+/// Viewport centre in cells and zoom in px per cell (clamped to the LOD zoom range).
+#[wasm_bindgen]
+pub fn maps_set_viewport(cx: f32, cy: f32, zoom: f32) {
+    with(|h| h.maps.set_viewport(cx, cy, zoom));
+}
+
+#[wasm_bindgen]
+pub fn maps_set_grass_hide(hide: f32) {
+    with(|h| h.maps.set_grass_hide(hide));
+}
+
+/// Pass toggles: grass and rock colour passes on or off.
+#[wasm_bindgen]
+pub fn maps_set_passes(grass: bool, rock: bool) {
+    with(|h| h.maps.set_passes(grass, rock));
+}
+
+/// The LOD zoom range and screen size (px), for the page sliders and the viewport rectangle.
+#[wasm_bindgen]
+pub fn maps_info() -> String {
+    with(|h| h.maps.info().to_string())
 }
 
 #[wasm_bindgen]
@@ -550,8 +609,8 @@ pub fn maps_set_range(hmin: u16, hmax: u16, vmin: u8, vmax: u8, hue: bool, grey:
 }
 
 #[wasm_bindgen]
-pub fn maps_inspect(x: u32, y: u32) -> String {
-    with(|h| h.maps.inspect(x, y).to_string())
+pub fn maps_inspect(x: u32, y: u32, level: u32) -> String {
+    with(|h| h.maps.inspect(x, y, level).to_string())
 }
 
 /// Vision tab. Own count and seed.
@@ -875,4 +934,55 @@ pub fn ai_view(mode: &str) -> Vec<u8> {
 #[wasm_bindgen]
 pub fn ai_selected() -> String {
     with(|h| h.ai.selected().to_string())
+}
+
+/// LOD tab. Rebuilds the dots: n dots, seed (the world is fixed at 4096 cells).
+#[wasm_bindgen]
+pub fn lod_reset(n: u32, seed: u64) {
+    with(|h| h.lod.respawn(n.clamp(1, 20000), seed));
+}
+
+/// Viewport centre in cells and zoom (0.25 to 16).
+#[wasm_bindgen]
+pub fn lod_set_viewport(cx: f32, cy: f32, zoom: f32) {
+    with(|h| h.lod.set_viewport(cx, cy, zoom));
+}
+
+/// Applies LodConfig JSON. Returns "" or the error text.
+#[wasm_bindgen]
+pub fn lod_apply(text: &str) -> String {
+    with(|h| match lod_config_text(text).and_then(|c: LodConfig| h.lod.apply(c)) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    })
+}
+
+/// The current LodConfig as JSON (the defaults before any Apply).
+#[wasm_bindgen]
+pub fn lod_config() -> String {
+    with(|h| h.lod.config_json().to_string())
+}
+
+/// World view JSON: windows, viewport, dots, exposures of the last 0.5 s.
+#[wasm_bindgen]
+pub fn lod_world() -> String {
+    with(|h| h.lod.world_json().to_string())
+}
+
+/// Metrics JSON: per level bytes and windows, totals, dropped, generation, exposures in view.
+#[wasm_bindgen]
+pub fn lod_metrics() -> String {
+    with(|h| h.lod.metrics_json().to_string())
+}
+
+/// One level's texture as 512 x 512 RGBA.
+#[wasm_bindgen]
+pub fn lod_hue(lvl: u32) -> Vec<u8> {
+    with(|h| h.lod.hue_view(lvl))
+}
+
+/// The texel under hue-view pixel (px, py) of level lvl, JSON.
+#[wasm_bindgen]
+pub fn lod_inspect(lvl: u32, px: f32, py: f32) -> String {
+    with(|h| h.lod.inspect(lvl, px, py).to_string())
 }

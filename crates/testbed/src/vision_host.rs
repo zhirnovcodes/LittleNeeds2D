@@ -184,7 +184,7 @@ fn spawn_grass(world: &mut World, seed: u64) {
         let (layer, colour) = if i < 6 { (Layer::LowerGrass, ALGAE) } else { (Layer::HigherGrass, WEED) };
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
         let size = rng.range_f32(10.0, 30.0);
-        world.spawn((Transform2 { pos, size, layer }, Render::new(colour), MapStatic));
+        world.spawn((Transform2 { pos, size, layer, rot: 0.0 }, Render::new(colour), MapStatic));
     }
 }
 
@@ -306,7 +306,7 @@ impl VisionHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(VisionPlugin)
             .insert_resource(Selected::default())
@@ -375,7 +375,7 @@ impl VisionHost {
             return;
         };
         w.spawn((
-            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: info.group.base() },
+            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: info.group.base(), rot: 0.0 },
             Render::new(info.colour),
             Probe,
         ));
@@ -458,7 +458,7 @@ impl VisionHost {
                     "kind": inf.kind.label(),
                     "colour": hex_of(inf.colour.r, inf.colour.g, inf.colour.b),
                     "group": if inf.group == LayerGroup::Lower { "lower" } else { "higher" },
-                    "count": hit.map_or(0, |h| h.count),
+                    "count": hit.map_or(0.0, |h| h.count),
                     "nearest": hit.and_then(|h| h.nearest).map(|p| json!([p.x, p.y])),
                     "dist": hit.and_then(|h| h.dist.is_finite().then_some(h.dist)),
                 })
@@ -482,17 +482,12 @@ impl VisionHost {
         let w = self.app.world();
         let ws = *w.resource::<WorldSize>();
         let map = w.resource::<ColorMap>();
-        let layer = Layer::from_index(opt as u8).unwrap_or(Layer::Ground);
         let group = if opt == 0 { LayerGroup::Lower } else { LayerGroup::Higher };
         let circle = selected_view(w);
         let mut pic = Vec::with_capacity((ws.w * ws.h * 4) as usize);
         for y in 0..ws.h as i32 {
             for x in 0..ws.w as i32 {
-                let m = if view == "seen" {
-                    map.seen_mask(group, x as u32, y as u32)
-                } else {
-                    map.layer(layer).mask.get(x as u32, y as u32)
-                };
+                let m = map.level3_mask(group, ln_core::IVec2::new(x, y));
                 let mut px = if m.is_empty() { DARK } else { mask_colour(m) };
                 if circle.as_ref().is_some_and(|v| in_view(v, x, y)) {
                     px = px.map(|c| (c as f32 * 0.65 + 255.0 * 0.35) as u8);

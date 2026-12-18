@@ -74,7 +74,7 @@ fn app() -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: 11 })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PhysicsPlugin::default())
         .add_plugins(PathfindingPlugin)
         .add_plugins(StatsPlugin)
@@ -91,7 +91,7 @@ fn app() -> App {
 /// Decision and a NeedsState, so the bridge can be fed by hand. One update attaches its chain.
 fn creature(app: &mut App, pos: (f32, f32), size: f32, stats: [f32; 7], max_speed: f32, movable: bool) -> Entity {
     let mut e = app.world_mut().spawn((
-        Transform2 { pos: Vec2::new(pos.0, pos.1), size, layer: G },
+        Transform2 { pos: Vec2::new(pos.0, pos.1), size, layer: G, rot: 0.0 },
         Render::new(Rgba8::rgb(200, 60, 60)),
         Stats(stats),
         Bio { max_speed, metabolism: 1.0, recovery: 1.0 },

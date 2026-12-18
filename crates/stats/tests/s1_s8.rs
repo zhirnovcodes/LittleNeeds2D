@@ -32,7 +32,7 @@ fn build_app(cfg: StatsConfig) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 1, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 1, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(StatsPlugin)
         .insert_resource(cfg)
         .init_resource::<Recorder>()
@@ -78,7 +78,7 @@ fn bio() -> Bio {
 
 fn spawn(app: &mut App, pos: Vec2, layer: Layer, stats: Stats, rates: StatRates, b: Bio, sex: Sex) -> Entity {
     app.world_mut()
-        .spawn((Transform2 { pos, size: 1.0, layer }, stats, rates, b, sex))
+        .spawn((Transform2 { pos, size: 1.0, layer, rot: 0.0 }, stats, rates, b, sex))
         .id()
 }
 
@@ -123,7 +123,7 @@ fn s1_rates_equal_rate_times_time_for_every_n() {
 fn vision(hits: &[(Option<IVec2>, f32)]) -> VisionResult {
     let mut v = ArrayVec::new();
     for &(nearest, dist) in hits {
-        v.push(VisionHit { count: nearest.is_some() as u32, nearest, dist });
+        v.push(VisionHit { count: nearest.is_some() as u8 as f32, nearest, dist, lod: ln_core::Lod::L3 });
     }
     VisionResult { hits: v, scanned: 0, tick: 0 }
 }
@@ -145,7 +145,7 @@ fn s2_safety_drops_by_linear_weight_and_recovers_at_the_rate() {
         let e = app
             .world_mut()
             .spawn((
-                Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground },
+                Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground, rot: 0.0 },
                 full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]),
                 rates.clone(),
                 bio(),
@@ -163,7 +163,7 @@ fn s2_safety_drops_by_linear_weight_and_recovers_at_the_rate() {
     let two_e = app
         .world_mut()
         .spawn((
-            Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]),
             rates.clone(),
             bio(),
@@ -187,7 +187,7 @@ fn s2_safety_drops_by_linear_weight_and_recovers_at_the_rate() {
     let climb = app
         .world_mut()
         .spawn((
-            Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: Vec2::ZERO, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]),
             rates.clone(),
             bio(),
@@ -198,7 +198,7 @@ fn s2_safety_drops_by_linear_weight_and_recovers_at_the_rate() {
         .id();
     run_ticks(&mut app, 1);
     assert!((stats_of(&app, climb).get(StatKind::Safety) - 40.0).abs() <= 1e-4);
-    app.world_mut().get_mut::<VisionResult>(climb).unwrap().hits[0] = VisionHit { count: 0, nearest: None, dist: f32::INFINITY };
+    app.world_mut().get_mut::<VisionResult>(climb).unwrap().hits[0] = VisionHit { count: 0.0, nearest: None, dist: f32::INFINITY, lod: ln_core::Lod::L3 };
     run_ticks(&mut app, 3);
     let got = stats_of(&app, climb).get(StatKind::Safety);
     assert!((got - (40.0 + 5.0 * 3.0 * DT)).abs() <= 1e-4, "after 3 ticks: {got}, want 40.5");
@@ -221,7 +221,7 @@ fn s3_comfort_equals_brute_force_mean_over_expanded_clipped_square() {
         (Vec2::new(25.5, 15.5), 1.0, Layer::Crowd, -0.9),
     ];
     for (pos, size, layer, v) in sources {
-        app.world_mut().spawn((Transform2 { pos, size, layer }, ComfortSource::new(v)));
+        app.world_mut().spawn((Transform2 { pos, size, layer, rot: 0.0 }, ComfortSource::new(v)));
     }
     let creatures = [
         (Vec2::new(5.0, 5.0), 1.0, Layer::Ground),
@@ -237,7 +237,7 @@ fn s3_comfort_equals_brute_force_mean_over_expanded_clipped_square() {
         .map(|&(pos, size, layer)| {
             app.world_mut()
                 .spawn((
-                    Transform2 { pos, size, layer },
+                    Transform2 { pos, size, layer, rot: 0.0 },
                     Stats([50.0; 7]),
                     base_rates(),
                     bio(),
@@ -251,8 +251,9 @@ fn s3_comfort_equals_brute_force_mean_over_expanded_clipped_square() {
     let ws = WorldSize::V0;
     let world = app.world();
     let map = world.resource::<ComfortMap>();
+    let st = world.resource::<lod::LodState>();
     // Guard: the map must hold the sources, or every creature would match a zero map.
-    assert!(map.read(collision_of(Layer::Ground.group()), 50, 50).abs() > 0.1, "comfort map is empty");
+    assert!(map.read(st, collision_of(Layer::Ground.group()), ln_core::IVec2::new(50, 50)).abs() > 0.1, "comfort map is empty");
     for (e, (pos, size, layer)) in ents.iter().zip(creatures) {
         // Brute force: every texel of the world, kept when inside the footprint expanded by 1 and clipped.
         let r = footprint_raw(pos, size).expand(1);
@@ -261,7 +262,7 @@ fn s3_comfort_equals_brute_force_mean_over_expanded_clipped_square() {
         for y in 0..ws.h as i32 {
             for x in 0..ws.w as i32 {
                 if x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1 {
-                    sum += map.read(cl, x as u32, y as u32) as f64;
+                    sum += map.read(st, cl, ln_core::IVec2::new(x, y)) as f64;
                     n += 1;
                 }
             }

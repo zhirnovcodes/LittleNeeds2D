@@ -38,8 +38,8 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
     let cell = texel_of(i.world, t.pos);
     let (x, y) = (cell.x as u32, cell.y as u32);
     let cl: CollisionLayer = collision_of(t.layer.group());
-    let food = i.food.read(cl, x, y);
-    let colour_gone = i.color.layer(t.layer).mask.get(x, y).is_empty();
+    let food = i.food.level3(cl, ln_core::IVec2::new(x as i32, y as i32));
+    let colour_gone = i.color.level3_mask(t.layer.group(), ln_core::IVec2::new(x as i32, y as i32)).is_empty();
 
     if *done == 0 {
         let empty = if attack { colour_gone } else { food <= 0.0 };

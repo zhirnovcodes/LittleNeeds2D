@@ -64,6 +64,7 @@ impl Plugin for SimPlugin {
                 size: WorldSize { w: s.world.w, h: s.world.h },
                 comfort_every: ut.maps_comfort,
                 comfort_offset: 0,
+                ..MapsPlugin::default()
             })
             .add_plugins(PhysicsPlugin { config: s.params.physics })
             .add_plugins(PathfindingPlugin)

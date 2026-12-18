@@ -30,6 +30,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Pure-Rust deflate backend for zip (the default rust_backend).
 flate2 = "1"
 
+[dev-dependencies]
+lod = { path = "../lod" }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Process memory for the run report. Not available in the browser (WASM memory is reported instead).
 memory-stats = "1"

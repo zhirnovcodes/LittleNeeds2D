@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>core v0.1.0 + lod crate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-17 · rev 1 · v0.1.0 build step 1</span>
+<h1>core v0.1.0 + lod: rotation, Lod, level windows and LOD storage</h1>
+<div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0">
+<b>Rev 4 (2026-12-18): every level from the finest down to 0, read by local index.</b> Overrides the two-level rule wherever it appears below (rev 3 hi/lo, section 5 Detail, D6).
+<ul>
+<li><b>Levels at a cell:</b> <code>max_level(zone, shift) = max(0, 3 − zone − shift)</code> is the cell's finest level, and the cell has every level from it down to 0: the viewport area 3–0, the next zone 2–0, then 1–0, the farthest area only 0.</li>
+<li><b>Local index:</b> systems ask with a local index 0..=3. <code>resolve_local(local, max) = round(local × max / 3)</code>: max 3 → 3, 2, 1, 0; max 2 → 2, 1, 1, 0; max 1 → 1, 1, 0, 0; max 0 → all 0 (for local 3, 2, 1, 0).</li>
+<li><b>LodState:</b> <code>hi_at(cell)</code> (finest), <code>has(lod, cell)</code> (lod ≤ hi), <code>clamp_level(want, cell)</code> (min), <code>resolve(local, cell)</code>. <code>Detail</code>, <code>levels_at</code>, <code>lo_at</code>, <code>level_at</code> and <code>levels_of</code> are removed. LOD off: everything is level 3.</li>
+<li><b>LodTex:</b> <code>write</code> fills hi; <code>get(lod)</code> reads any level ≤ hi; <code>sample(want)</code> reads min(want, hi); <code>get_local(local, cell) -&gt; Option&lt;(T, Lod)&gt;</code> replaces <code>get_at</code>. <code>downsample</code> goes 3 → 2 → 1 → 0 and writes every level below a cell's hi, so each level is filled over every zone that has it (level 0 over the world).</li>
+<li><b>Tests:</b> O2 checks the max_level table and the 16 resolve_local cases; O6 sample/get/get_local under the new rule; O7 full-chain downsample; O9 LOD off via hi_at/resolve; O11 zones inside the textures of all levels max..0.</li>
+</ul></div>
+<div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0">
+<b>Rev 3 (2026-12-17): zones replace nested windows.</b> This revision overrides sections 4–5 and the tests, following the approved v0.1.0 crates page.
+<ul>
+<li><b>Settings:</b> <code>LodSettings { enabled, zones: [UVec2; 3], zoom_steps: [f32; 3], screen_px, texel_px, chunk }</code>. <code>bands</code>, <code>zoom_min</code> and <code>screen_px_max</code> are removed. <code>zones_for(screen, texel_px, zoom, bands, chunk)</code> gives the default zone sizes; the game defaults are 1920 × 1088, 3392 × 1920 and 5312 × 3008 cells.</li>
+<li><b>Textures:</b> level 3's texture is zone A's rect, level 2's is B, level 1's is C (each clipped to the world), and level 0 is the world. Their sizes are fixed at start-up.</li>
+<li><b>Zones and levels:</b> <code>zone_of(cell)</code> gives A/B/C/D. <code>shift_of(zoom)</code> counts the zoom steps the zoom is below. <code>levels_of(zone, shift)</code> gives hi = max(0, 3 − zone − shift) and lo = hi − 1 when hi &gt; 0, so a cell never has more than 2 levels.</li>
+<li><b>Level use:</b> level k is used when k ≤ 3 − shift. Unused levels still follow the camera, because their rects are the zone rects.</li>
+<li><b>LodState:</b> gains <code>shift</code>, <code>level_rect</code>, <code>zone_of</code>, <code>levels_at</code>, <code>hi_at</code>, <code>lo_at</code>, <code>has</code> and <code>clamp_level</code>. <code>finest_at</code> is removed.</li>
+<li><b>LodTex:</b> <code>write</code> fills hi. <code>get</code> reads only a cell's hi or lo. <code>sample(want)</code> clamps to the cell's levels and reports the level used. <code>downsample</code> writes each cell's lo from its hi and nothing else.</li>
+<li><b>Camera:</b> a shift change exposes every used level whole.</li>
+<li><b>Zones grow with the shift:</b> <code>zone_cells(z, shift) = zones[z] × zoom_steps[0] / zoom_steps[shift]</code>, so viewport ⊆ A ⊆ B ⊆ C at every zoom. <code>LodState.zone_rects</code> holds them. Level k's texture is the largest zone it is hi for over all shifts: L3 = A, L2 = max(B, 2A), L1 = max(C, 2B, 4A), clipped to the world. Test O11 checks the nesting.</li>
+<li><b>Tests:</b> <code>tests/o1_o10.rs</code>: O1 zone_of, O2 levels table (16 cases), O3 fixed sizes, O4 move by chunks, O4b shift change, O5 wrap, O6 sample clamps, O7 reduce and lo-only downsample, O8 slots, O9 LOD off, O10 shift_of.</li>
+</ul></div>
+<p class="lead">Step 1 of the v0.1.0 build order. core gains a facing angle on <code>Transform2</code>, the <code>Lod</code> level type and <code>rot_from_velocity</code>. The new <b>lod</b> crate owns the camera <code>Viewport</code>, the LOD settings, the four level windows around the camera, and the two storage types every map will move to: <code>LodTex&lt;T&gt;</code> (one value per texel) and <code>LodSlots&lt;T&gt;</code> (a few entries per texel). No map uses lod yet; maps moves in step 2. With <code>enabled = false</code> lod gives one level-3 texture over the whole world, which is v0.</p>
+<p class="lead"><b>rev 2: sizing replaced, see maps-v0.1.0.html section 2.</b> The level windows now come from the zoom range (<code>zoom_min</code>, <code>zoom_max</code>, <code>screen_px</code>, <code>chunk</code>): level 3 holds the screen at <code>zoom_max</code>, each coarser level is twice the side. <code>zones</code>, <code>zoom_steps</code>, <code>texel_px</code> and the bands are gone; <code>LodTex</code> gains <code>level</code>, <code>level_mut</code>, <code>side</code> and <code>copy_from</code>.</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In (core):</b> <code>Transform2.rot</code>, <code>Transform2::new</code>, <code>facing()</code>, <code>Lod</code>, <code>rot_from_velocity</code>; <code>WorldSize</code> and <code>TexRect</code> move from maps into core (D1).</li>
+<li><b>In (lod):</b> <code>Viewport</code>, <code>LodSettings</code>, <code>LodState</code> with its <code>LevelWindow</code>s, <code>ChunksExposed</code>, <code>LodTex&lt;T&gt;</code>, <code>LodSlots&lt;T&gt;</code>, <code>Reduce</code> and downsampling, <code>LodPlugin</code>; the testbed LOD tab; <code>examples/run.rs</code>; tests C9–C10, O1–O9.</li>
+<li><b>Out:</b> moving any map to LOD (maps, step 2); facing set by physics (step 3); the game's camera writing <code>Viewport</code> and sim's <code>input.json</code> keys (step 6).</li>
+<li><b>Depends (lod):</b> <code>ln_core</code>, <code>bevy_ecs</code>, <code>bevy_app</code>, <code>bevy_math</code>, <code>bevy_tasks</code> (all 0.20.1, default features off + <code>std</code> like core). No new outside crates.</li>
+<li><b>Bevy first:</b> exposures are a Bevy <code>Message</code>; the parallel downsample uses <code>bevy_tasks::ParallelSliceMut::par_chunk_map_mut</code> on <code>ComputeTaskPool</code> (single-threaded on wasm, same code); the camera system runs in <code>FixedFirst</code>, so core's <code>TickSet</code> is unchanged; maths is <code>IVec2</code>/<code>UVec2</code>/<code>Vec2</code>. The windows, wrap addressing and slot tables are ours: Bevy has no clipmap or CPU texture pyramid.</li>
+</ul>
+<p><b>Words.</b> A <i>cell</i> is the world unit, 0.1 m, the same thing core already calls a texel (<code>to_texel</code>). In this crate <i>texel</i> means a texel of one level: at level <code>k</code> it covers <code>cells_per_texel(k)</code>² cells. A <i>chunk</i> is 64 × 64 cells, the step windows move by.</p>
+
+<h2>2. core changes</h2>
+<pre>// components.rs
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transform2 {
+    pub pos: Vec2, pub size: f32, pub layer: Layer,
+    /// Facing in radians, 0 = +x, toward +y positive, in (−π, π]. Cell space (y down), so canvas
+    /// draws ctx.rotate(rot) and Bevy draws Quat::from_rotation_z(−rot). Missing in old data → 0.
+    #[serde(default)] pub rot: f32,
+}
+impl Transform2 {
+    pub const fn new(pos: Vec2, size: f32, layer: Layer) -> Self;   // rot = 0
+    pub fn facing(&amp;self) -> Vec2;                                     // (cos rot, sin rot)
+}
+
+// math.rs
+/// atan2(v.y, v.x) when |v| ≥ min_speed, else prev_rot. −π is returned as π.
+pub fn rot_from_velocity(v: Vec2, prev_rot: f32, min_speed: f32) -> f32;
+
+// lod.rs (new)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Lod(pub u8);                       // 0 = coarsest (8×8 cells) … 3 = finest (1 cell)
+impl Lod {
+    pub const L0: Lod; pub const L1: Lod; pub const L2: Lod; pub const L3: Lod;
+    pub const ALL: [Lod; 4];                  // L0..L3
+    pub const fn shift(self) -> u32;          // 3 − lod
+    pub const fn cells_per_texel(self) -> u32;// 1 &lt;&lt; shift
+    pub const fn coarser(self) -> Option&lt;Lod&gt;; pub const fn finer(self) -> Option&lt;Lod&gt;;
+    pub fn texel_of(self, cell: IVec2) -> IVec2;    // cell >> shift (floors negatives)
+    pub fn texel_rect(self, texel: IVec2) -> TexRect;// the cells it covers
+}
+
+// grid.rs (moved from maps, unchanged): WorldSize (Resource), TexRect.
+// maps keeps `pub use ln_core::{WorldSize, TexRect};` so no other crate changes its imports.</pre>
+<p>Adding a field breaks the 63 <code>Transform2 { pos, size, layer }</code> literals in the workspace (tests, examples, hosts, dna, sim). Each gets <code>rot: 0.0</code> added; nothing else changes. The core tab gives its entities a drift velocity and draws a short facing line from <code>rot_from_velocity</code>.</p>
+
+<h2>3. lod file layout</h2>
+<pre>crates/lod/
+  Cargo.toml          package "lod"
+  src/lib.rs          re-exports
+  src/settings.rs     Viewport, LodSettings, window_cells
+  src/state.rs        LevelWindow, LodState, ChunksExposed, finest_at
+  src/tex.rs          LodTex&lt;T&gt;, LodValue, Reduce, downsample
+  src/slots.rs        LodSlots&lt;T&gt;
+  src/plugin.rs       LodPlugin, lod_init_system, lod_camera_system
+  examples/run.rs     JSON metrics
+  tests/o1_o9.rs</pre>
+
+<h2>4. Settings and window sizes</h2>
+<pre>#[derive(Resource, Clone, Copy, Debug, PartialEq, Default)]
+pub struct Viewport { pub centre: Vec2 /* m */, pub size_m: Vec2 /* info only */, pub zoom: f32 /* screen px per cell / texel_px */ }
+
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LodSettings {
+    pub enabled: bool,          // default false
+    pub bands: [f32; 3],        // per level [L1, L2, L3], in viewport sizes on each side: [5.0, 3.0, 1.5]
+    pub zoom_min: [f32; 3],     // per level [L1, L2, L3]: level k is active when zoom ≥ zoom_min[k−1]: [1.0, 2.0, 4.0]
+    pub screen_px_max: UVec2,   // 1920 × 1080
+    pub texel_px: f32,          // screen px per cell at zoom 1: 1.0, so zoom = the game's px per cell
+    pub chunk: u32,             // 64 cells
+}
+
+/// Pure. Cells covered by level k's window (k = 1..3); level 0 and LOD off give the world.
+pub fn window_cells(lod: Lod, s: &amp;LodSettings, world: WorldSize) -> UVec2 {
+    // vp   = screen_px_max / (texel_px × zoom_min[k−1])
+    // want = round_up_to_chunk(vp × (1 + 2 × bands[k−1]))      per axis
+    // min(want, round_up_to_chunk(world))                         per axis (D3)
+}</pre>
+<p>Defaults on a 4096² world (one <code>f32</code> map). Full resolution would be 16.8 M texels, 67 MB.</p>
+<table>
+<tr><th>Level</th><th>Active at</th><th>Window (cells)</th><th>Texels</th><th>MB (f32)</th></tr>
+<tr><td>3</td><td>zoom ≥ 4</td><td>480×270 × 4 → 1920 × 1088</td><td>1920 × 1088</td><td>8.4</td></tr>
+<tr><td>2</td><td>zoom ≥ 2</td><td>960×540 × 7 → 4096 × 3840 (x clamped)</td><td>2048 × 1920</td><td>15.7</td></tr>
+<tr><td>1</td><td>zoom ≥ 1</td><td>clamped to the world</td><td>1024 × 1024</td><td>4.2</td></tr>
+<tr><td>0</td><td>always</td><td>world</td><td>512 × 512</td><td>1.0</td></tr>
+</table>
+<p>Level 2 is the biggest with these defaults; the LOD tab shows bytes per level so the numbers can be tuned (for example <code>zoom_min[L2] = 3</code> gives 2048 × 1280).</p>
+
+<h2>5. LodState and the camera</h2>
+<pre>#[derive(Clone, Debug)]
+pub struct LevelWindow {
+    pub origin_chunk: IVec2,     // world chunk of the window's top-left
+    pub size_chunks: UVec2,      // fixed after a build
+    pub active: bool,
+}
+#[derive(Resource, Clone, Debug, Default)]
+pub struct LodState { pub levels: [LevelWindow; 4], pub world: WorldSize, pub chunk: u32, pub enabled: bool, pub generation: u32 }
+
+impl LodState {
+    pub fn build(s: &amp;LodSettings, world: WorldSize, vp: &amp;Viewport) -> Self;  // pure, used by tests too
+    pub fn window_rect(&amp;self, lod: Lod) -> TexRect;   // cells; empty when inactive
+    pub fn texels(&amp;self, lod: Lod) -> UVec2;          // texture side; 0×0 when never allocated
+    pub fn covers(&amp;self, lod: Lod, cell: IVec2) -> bool;   // active and the cell is in its window
+    pub fn level_at(&amp;self, cell: IVec2, d: Detail) -> Lod;  // the cell's local pair, see below
+    pub fn finest_at(&amp;self, cell: IVec2) -> Lod;     // finest level that covers the cell
+}
+
+/// Local index into the (up to) 2 levels that hold data at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail { Low = 0, High = 1 }
+
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct ChunksExposed { pub lod: Lod, pub rect: TexRect /* cells, whole chunks */ }</pre>
+<ul>
+<li><b>LOD on:</b> level 0 is a fixed window over the whole world (origin 0). Levels 1–3 have the sizes of section 4.</li>
+<li><b>LOD off:</b> level 3 is a fixed window over the whole world, always active. Levels 0–2 are inactive and have 0 texels. No messages after the first build. This is v0.</li>
+<li><b>Placement:</b> per axis, <code>origin = clamp(floor(centre_cell / chunk) − size / 2, 0, world_chunks − size)</code>. <code>centre_cell = to_texel(vp.centre)</code>. A window that spans the world on an axis never moves on it (D3).</li>
+</ul>
+<h3>lod_camera_system (FixedFirst, after count_tick)</h3>
+<ol>
+<li>If <code>LodSettings</code> or <code>WorldSize</code> changed: <code>LodState::build</code>, <code>generation += 1</code>, one <code>ChunksExposed</code> per active window with its whole rect.</li>
+<li>For k = 1..3, <code>want = enabled &amp;&amp; zoom ≥ zoom_min[k−1]</code>. Turning on: place the window, expose it whole. Turning off: <code>active = false</code>; nothing fills or reads it.</li>
+<li>Active and the placement changed by <code>d</code> chunks: if <code>|d|</code> ≥ the size on an axis, the whole window is exposed. Otherwise the new column strip (<code>|d.x|</code> chunks wide, full height) and the new row strip (<code>|d.y|</code> chunks tall, the rest of the width) are sent as <code>ChunksExposed</code>: at most 2 messages per level. Nothing is copied: wrap addressing keeps every surviving texel where it is.</li>
+</ol>
+<p><b>Coverage is known, not tracked (D2).</b> Each tick runs in this order: camera system (FixedFirst) → every map fills its levels and downsamples (TickSet::Physics, start) → everything else reads. So by the time any system reads, every active window is filled, and <code>covers(lod, cell)</code>, which uses only the settings and the viewport, tells exactly which levels hold data there. Example: a creature inside the viewport reads level 3; the next tick the camera has moved away, the creature is outside the level-3 window, and its vision reads level 2 (or coarser). Moving maps refill every tick; statics rasterise the exposed chunks when they get the message, also before any read.</p>
+<h3>Two levels per place: Detail::High and Detail::Low (replaced by rev 4: all levels, local index)</h3>
+<p>At any cell at most 2 levels matter. <code>High</code> is the finest level covering the cell; <code>Low</code> is the next coarser one (level 0 stays 0). Systems don't pick a level number: they ask for <code>High</code> (e.g. close-range vision) or <code>Low</code> (cheap, coarse) and lod maps it to a level from the settings and the viewport.</p>
+<table>
+<tr><th>Where the cell is (distance from the viewport)</th><th>High (1)</th><th>Low (0)</th></tr>
+<tr><td>inside the viewport, up to 1.5 viewports</td><td>3</td><td>2</td></tr>
+<tr><td>1.5 – 3</td><td>2</td><td>1</td></tr>
+<tr><td>3 – 5</td><td>1</td><td>0</td></tr>
+<tr><td>beyond 5</td><td>0</td><td>0</td></tr>
+<tr><td>LOD off</td><td>3</td><td>3</td></tr>
+</table>
+<p>When zoomed out past a <code>zoom_min</code>, that level is off and the pairs shift one row down for the whole area. Explicit levels stay available through <code>get(lod, cell)</code> for the few systems that need a fixed one (long-range vision scans level 0).</p>
+
+<h2>6. LodTex&lt;T&gt;</h2>
+<pre>pub trait LodValue: Copy + Send + Sync + 'static { fn reduce(r: Reduce, c: [Self; 4]) -> Self; }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Reduce { Or, Max, Mean, Sum }
+// impls: f32 (Max, Mean, Sum; Or panics), ColorMask (Or only), u32 (all four; Sum saturates, Mean floors)
+
+pub struct LodTex&lt;T&gt; { levels: [Box&lt;[T]&gt;; 4], sides: [UVec2; 4], generation: u32, clear: T }
+impl&lt;T: LodValue&gt; LodTex&lt;T&gt; {
+    pub fn new(st: &amp;LodState, clear: T) -> Self;           // allocates texels(k) per level, once
+    pub fn ensure(&amp;mut self, st: &amp;LodState) -> bool;     // reallocates if generation differs; true if it did
+    pub fn idx(&amp;self, lod: Lod, texel: IVec2) -> usize;   // wrapped: texel.rem_euclid(side), row-major
+    pub fn clear_level(&amp;mut self, lod: Lod);
+    pub fn texel_mut(&amp;mut self, lod: Lod, texel: IVec2) -> &amp;mut T;  // no checks beyond debug_assert
+    pub fn write(&amp;mut self, st: &amp;LodState, cell: IVec2, f: impl FnOnce(&amp;mut T)) -> Lod; // at finest_at(cell)
+    pub fn get(&amp;self, st: &amp;LodState, lod: Lod, cell: IVec2) -> Option&lt;T&gt;;   // None unless covers(lod, cell)
+    pub fn get_at(&amp;self, st: &amp;LodState, cell: IVec2, d: Detail) -> Option&lt;(T, Lod)&gt;; // value at level_at(cell, d)
+    pub fn for_each_texel(&amp;mut self, st: &amp;LodState, lod: Lod, rect: TexRect, f: impl FnMut(IVec2, &amp;mut T)); // texels covering rect ∩ window
+    pub fn downsample(&amp;mut self, st: &amp;LodState, r: Reduce);
+    pub fn downsample_by(&amp;mut self, st: &amp;LodState, f: impl Fn([T; 4]) -> T + Sync);
+    pub fn bytes(&amp;self) -> [usize; 4];
+}</pre>
+<ul>
+<li><b>No reference to LodState inside:</b> a Bevy resource can't hold a reference to another, so every read and write takes <code>&amp;LodState</code>. <code>generation</code> tells the owner when settings changed and <code>ensure</code> must reallocate (D4).</li>
+<li><b>get_at:</b> the value at <code>level_at(cell, d)</code> and that level. <code>None</code> only for a cell outside the world (D6).</li>
+<li><b>downsample:</b> for k from the finest active level down to 1, every level-(k−1) texel whose 4 children lie in level k's window becomes <code>reduce(children)</code>. Windows are chunk-aligned and 64 is a multiple of 8, so a coarse texel is always fully in or fully out of the finer window. Texels outside it keep what entities wrote directly. Children are read through wrap addressing. Parallel: the destination level's rows are split with <code>par_chunk_map_mut</code>; each row maps its wrapped slot back to a world texel row (<code>origin + (slot − origin).rem_euclid(side)</code>) and skips rows outside the finer window. The source is another boxed slice (<code>split_at_mut</code> on the level array), so there is one writer per texel and no unsafe.</li>
+</ul>
+
+<h2>7. LodSlots&lt;T&gt;</h2>
+<pre>pub struct LodSlots&lt;T&gt; {
+    slots: [u8; 4],                          // per level, e.g. PositionHash [32, 16, 8, 4]
+    count: [Box&lt;[u8]&gt;; 4], data: [Box&lt;[T]&gt;; 4],   // texels × slots[k]
+    overflow: Vec&lt;(Lod, u32 /* texel idx */, T)&gt;,   // capacity fixed at new(), never grows
+    pub dropped: u32,                          // entries lost because overflow was full
+    sides: [UVec2; 4], generation: u32,
+}
+impl&lt;T: Copy + PartialEq&gt; LodSlots&lt;T&gt; {
+    pub fn new(st: &amp;LodState, slots: [u8; 4], overflow_cap: usize) -> Self;
+    pub fn ensure(&amp;mut self, st: &amp;LodState) -> bool;
+    pub fn clear_level(&amp;mut self, lod: Lod);        // counts to 0, drops that level's overflow
+    pub fn push(&amp;mut self, lod: Lod, texel: IVec2, v: T) -> bool;  // slot, else overflow, else dropped += 1
+    pub fn iter(&amp;self, lod: Lod, texel: IVec2) -> impl Iterator&lt;Item = T&gt;;  // slots, then matching overflow
+    pub fn remove(&amp;mut self, lod: Lod, texel: IVec2, pred: impl Fn(&amp;T) -> bool) -> usize; // swap-remove
+    pub fn overflow_len(&amp;self, lod: Lod) -> usize; pub fn bytes(&amp;self) -> [usize; 4];
+}</pre>
+<p>Overflow lookup is a linear scan; it is small and only reached past the slot count. Callers decide which levels to push to (the hash pushes to every active level covering the entity).</p>
+
+<h2>8. Plugin</h2>
+<table>
+<tr><th>What</th><th>Where</th></tr>
+<tr><td><code>LodPlugin { settings: LodSettings }</code> inserts <code>LodSettings</code>, <code>Viewport</code> (<code>init_resource</code>, so a host's value wins), <code>LodState::default()</code>, <code>add_message::&lt;ChunksExposed&gt;()</code>. Needs <code>WorldSize</code> (maps inserts it; tests insert it).</td><td>build</td></tr>
+<tr><td><code>lod_init_system</code>: builds the state, exposes every active window</td><td>Startup</td></tr>
+<tr><td><code>lod_camera_system</code></td><td>FixedFirst, after <code>count_tick</code></td></tr>
+<tr><td>Fill and downsample of each map</td><td>the map's owner, in its own system after its fill (step 2 on)</td></tr>
+</table>
+
+<h2>9. Testbed: LOD tab (new)</h2>
+<p>A new <code>lod_host.rs</code> and a <b>LOD</b> tab, with its own App (TimePlugin, CorePlugin, LodPlugin) and the usual run / pause / speed / step controls. Because no map uses lod yet, the tab fills 4 demo maps of its own, one per reduce rule (D8).</p>
+<ul>
+<li><b>Set-up:</b> world 256 / 1024 / 4096 cells (default 1024), N entities (default 300) and seed. Each has a random hue (any colour bucket of core), size 1–6 cells and a random drift. Every tick each one ORs its bucket into a <code>LodTex&lt;ColorMask&gt;</code> at its <code>finest_at</code> level and pushes its index into a <code>LodSlots&lt;u32&gt;</code> at every active level covering it. Then the colour map downsamples with Or.</li>
+<li><b>World view:</b> the world fitted to the canvas, the viewport rect (size <code>screen_px_max / (texel_px × zoom)</code> cells), dragged with the mouse, and a zoom slider (0.25–16, log). Window outlines in one colour per level, inactive levels grey dashed, chunks exposed in the last 0.5 s hatched.</li>
+<li><b>Hue view:</b> shows how colours mix as the definition drops. Picker: level 3 / 2 / 1 / 0, <i>High</i> or <i>Low</i>. A level draws its texture texel by texel in world space, inside its window. Each texel is drawn as the average of its buckets' colours (core's bucket colours), with a small number when it holds more than one bucket. <i>High</i> / <i>Low</i> draw <code>get_at(cell, d)</code> per canvas pixel, with a thin outline where the level changes. Hovering a texel lists its level and its buckets as swatches.</li>
+<li><b>Settings:</b> enabled, bands ×3, zoom_min ×3, screen_px_max, texel_px, hash slots ×4, overflow cap. Apply reallocates and logs it.</li>
+<li><b>Metrics:</b> per level: active, origin, window cells, texels, bytes (colour map + slots), overflow length; totals vs full resolution; <code>dropped</code>; generation; <b>exposed in view</b>: chunks of a <code>ChunksExposed</code> rect that overlap the viewport, for any active level outside level switch-ons (must stay 0, D7).</li>
+<li><b>Log:</b> every <code>ChunksExposed</code> (level, rect), every reallocation.</li>
+</ul>
+<p>The core tab: entities get a drift velocity; a short line from each centre shows <code>facing()</code>.</p>
+
+<h2>10. examples/run.rs</h2>
+<p><code>cargo run -p lod --example run [--world 4096] [--zoom 4]</code> builds an App with LOD on, moves the camera along a fixed path for 120 ticks with two zoom changes, and prints one JSON object: per level <code>{active, window_cells, texels, bytes_f32}</code>, <code>full_res_bytes_f32</code>, <code>exposed_messages</code>, <code>exposed_chunks</code>, <code>reallocations</code>, and <code>high_levels</code> / <code>low_levels</code> (how many of 1000 fixed cells map to each level for High and Low at the end). JSON only.</p>
+
+<h2>11. Tests</h2>
+<p>Following the tests skill: guarantees only, at most 3 frames, fixed set-ups, exact values. Files: <code>crates/core/tests/rot.rs</code>, <code>crates/lod/tests/o1_o9.rs</code>. App tests build <code>App::new()</code> + <code>TimePlugin</code> + <code>CorePlugin</code> + <code>LodPlugin</code> with <code>WorldSize</code> inserted, as the maps tests do, and set <code>Viewport</code> directly.</p>
+<table>
+<tr><th>Id</th><th>Passes when</th><th>How</th></tr>
+<tr><td>C9</td><td>rot_from_velocity equals atan2(v.y, v.x) above min speed and returns prev_rot below it</td><td>Pure. (3, 4) with min 0.05 equals <code>4f32.atan2(3.0)</code>; (0.01, 0) returns prev 1.0; (−1, −0.0) returns π, not −π.</td></tr>
+<tr><td>C10</td><td>A v0 Transform2 without rot deserialises with rot = 0</td><td>serde_json: serialise a Transform2, remove the <code>rot</code> key, deserialise, check rot == 0.0 and the rest equal.</td></tr>
+<tr><td>O1</td><td>window_cells equals the formula for 3 setting sets, rounded up to whole chunks</td><td>Pure. The defaults on 4096² (section 4 table) and two more sets worked out by hand in the test as literal numbers, one of them on a 1024² world so clamping shows.</td></tr>
+<tr><td>O2</td><td>After 3 frames of camera moves and zoom changes, every texture's length is its start-up length</td><td>App with a <code>LodTex&lt;f32&gt;</code> and a <code>LodSlots&lt;u32&gt;</code> resource; 3 updates each moving the centre several chunks and crossing a zoom_min; each update calls <code>ensure</code>; lengths and <code>size_chunks</code> equal the start, <code>ensure</code> returned false.</td></tr>
+<tr><td>O3</td><td>Level k active just above / inactive just below each zoom_min; level 0 always active</td><td>Pure on <code>LodState::build</code> plus one camera step per zoom: zoom_min[k−1] ± 0.001.</td></tr>
+<tr><td>O4</td><td>Moving the camera 1.5 chunks right moves each window origin by exactly 1 chunk and exposes exactly the new column</td><td>World 4096², small screen so no window is clamped, centre on a chunk boundary. One frame after moving +96 cells: every level 1–3 origin.x + 1, origin.y unchanged; one <code>ChunksExposed</code> per level with that column's rect.</td></tr>
+<tr><td>O5</td><td>After a move, a value written at a cell reads back at the same cell through the wrapped index</td><td>Write 7.0 at a cell in the newly exposed column through <code>write</code>; <code>get</code> returns 7.0, and <code>idx</code> equals the slot of the column that left on the other side.</td></tr>
+<tr><td>O6</td><td>Each place maps High / Low to the levels of the table in section 5</td><td>Pure on a built state (LOD on, zoom above every zoom_min): one cell in the viewport → (3, 2), one in each band → (2, 1), (1, 0), one beyond → (0, 0); zoomed below zoom_min[L3], the viewport cell → (2, 1); LOD off → (3, 3). <code>get_at</code> on a tex with a distinct value per level returns that level's value.</td></tr>
+<tr><td>O7</td><td>Or, Max, Mean and Sum give the exact expected value on a 2 × 2 block</td><td><code>f32</code> children [1, 2, 3, 6]: Max 6, Mean 3, Sum 12. Four <code>ColorMask</code> buckets: Or = all four bits. Also through <code>downsample</code> on a level-3 block, read at level 2.</td></tr>
+<tr><td>O8</td><td>LodSlots holds slots[k] entries per texel; the next goes to overflow and is still found</td><td>slots [4, 3, 2, 1]: push slots[k] + 1 values into one texel per level; <code>overflow_len(k) == 1</code>, <code>iter</code> yields all; with overflow_cap 0, <code>dropped == 1</code>.</td></tr>
+<tr><td>O9</td><td>enabled = false gives one level-3 texture over the whole world and no windows</td><td>World 256 × 160: level 3 rect = 0..256 × 0..192 (whole chunks), active; levels 0–2 inactive with 0 texels; 3 frames of camera moves send no message after the first build and change nothing.</td></tr>
+</table>
+
+<h2>12. Decisions for you</h2>
+<ol>
+<li><b>D1 WorldSize and TexRect move to core.</b> lod sits under maps and needs both. maps re-exports them, so no other crate's imports change. <i>Recommended.</i></li>
+<li><b>D2 No "stale" state.</b> Which levels hold data at a place follows from the settings and the viewport alone, because every map fills right after the camera moves and before any system reads (section 5). <i>Your model.</i></li>
+<li><b>D3 Windows stay inside the world.</b> A window is never bigger than the world and its origin is clamped, so no texel is spent off the map and windows near the edge stop moving. <i>Recommended.</i></li>
+<li><b>D4 Storage takes <code>&amp;LodState</code> per call</b> instead of holding a reference, and reallocates through <code>generation</code>. <i>Recommended</i> (the only way in Bevy without Arc locking).</li>
+<li><b>D5 Settings indexed by level [L1, L2, L3], defaults</b> bands [5, 3, 1.5], zoom_min [1, 2, 4], texel_px 1 (so zoom = the game's px per cell), screen 1920 × 1080. <i>Recommended</i>; tune in the LOD tab.</li>
+<li><b>D6 Two levels per place</b> (replaced by rev 4: all levels from the finest down to 0, local index 0..=3). Coarser = bigger texels: level 0 (8 × 8 cells) is the coarsest, level 3 (1 cell) the finest. Systems ask for <code>Detail::High</code> or <code>Detail::Low</code>, a local index into the 2 levels that hold data there (section 5), not for a level number. <i>Your model.</i></li>
+<li><b>D7 Loading is never visible.</b> Windows move and maps fill in the same tick, before the frame is drawn, and the visible area is always at least a band (≥ 1.5 viewports) inside the level-3 window. A level that switches on when you zoom in is filled in that same tick. No speed limit is needed. <i>Agreed.</i></li>
+<li><b>D8 The LOD tab is a hue testbed.</b> Dots of random hues fill one colour map, and the tab shows how their colours mix at each level and at High / Low. In step 2 it also lists the real maps. <i>Agreed.</i></li>
+</ol>
+
+<h2>13. Definition of done</h2>
+<ul>
+<li><code>cargo test -p ln_core -p lod</code> passes, C9–C10 and O1–O9 included; every other crate's tests still pass (<code>cargo test --workspace</code>) after the <code>rot: 0.0</code> edits and the WorldSize/TexRect move.</li>
+<li><code>cargo run -p lod --example run</code> prints valid JSON with the keys of section 10.</li>
+<li>The testbed builds with trunk and the LOD tab shows windows moving by chunks, levels switching on and off with zoom, colours mixing level by level in the hue view, and bytes per level that never change while the camera moves.</li>
+</ul>
+</body>
+</html>

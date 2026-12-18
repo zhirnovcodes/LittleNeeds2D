@@ -8,6 +8,7 @@ use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Added, Commands, Local, Query, Res, ResMut, Without};
 use bevy_platform::time::Instant;
 use ln_core::{in_slice, SimRng, SimTick, Transform2, Vec2, VisionResult, DT};
+use lod::LodState;
 use maps::{ComfortMap, WorldSize};
 
 use crate::components::{Bio, Dangers, Dead, Sex, StatKind, StatRates, Stats, StatsState};
@@ -60,6 +61,7 @@ pub fn comfort_system(
     tick: Res<SimTick>,
     ws: Res<WorldSize>,
     map: Res<ComfortMap>,
+    lod_state: Res<LodState>,
     mut m: ResMut<StatsMetrics>,
     mut q: Query<(Entity, &Transform2, &mut Stats), Without<Dead>>,
 ) {
@@ -75,7 +77,7 @@ pub fn comfort_system(
             return;
         }
         let cl = rules::comfort_layer(t.layer);
-        let mean = rules::comfort_mean(map, cl, rules::comfort_rect(t.pos, t.size, ring, ws));
+        let mean = rules::comfort_mean(map, &lod_state, cl, rules::comfort_rect(t.pos, t.size, ring, ws));
         s.set(StatKind::Comfort, rules::comfort_from_mean(mean));
         touched.fetch_add(1, Ordering::Relaxed);
     });

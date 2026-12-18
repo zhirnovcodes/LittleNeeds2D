@@ -260,7 +260,7 @@ fn poop_system(mut commands: Commands, tick: Res<SimTick>, mut q: Query<(&Transf
         if s.get(StatKind::Toilet) >= 100.0 {
             s.set(StatKind::Toilet, 0.0);
             commands.spawn((
-                Transform2 { pos: t.pos, size: 1.0, layer: t.layer },
+                Transform2 { pos: t.pos, size: 1.0, layer: t.layer, rot: 0.0 },
                 Render::new(BROWN),
                 ComfortSource::new(DOT_COMFORT),
                 Dot { until: now + DOT_TICKS },
@@ -378,7 +378,7 @@ impl StatsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(vision::VisionPlugin)
             .add_plugins(StatsPlugin)
@@ -590,7 +590,7 @@ impl StatsHost {
             for y in 0..ws.h {
                 for x in 0..ws.w {
                     let px = if overlay {
-                        let v = map.read(cl, x, y);
+                        let v = map.level3(cl, ln_core::IVec2::new(x as i32, y as i32)).clamp(-1.0, 1.0);
                         let grey = [50u8, 50, 56];
                         if v < 0.0 { lerp_px(grey, [200, 50, 50], -v) } else { lerp_px(grey, [50, 190, 80], v) }
                     } else {
@@ -634,7 +634,7 @@ fn spawn_statics(world: &mut World, seed: u64) {
         let layer = if i % 2 == 0 { Layer::Ground } else { Layer::Crowd };
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
         world.spawn((
-            Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer },
+            Transform2 { pos, size: rng.range_f32(8.0, 14.0), layer, rot: 0.0 },
             Render::new(LOG_BROWN),
             ComfortSource::new(0.8),
             MapStatic,
@@ -643,7 +643,7 @@ fn spawn_statics(world: &mut World, seed: u64) {
     for _ in 0..4 {
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
         world.spawn((
-            Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass },
+            Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass, rot: 0.0 },
             Render::new(WEED),
             ComfortSource::new(0.4),
             MapStatic,
@@ -653,7 +653,7 @@ fn spawn_statics(world: &mut World, seed: u64) {
         let layer = if i % 2 == 0 { Layer::Ground } else { Layer::Crowd };
         let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
         world.spawn((
-            Transform2 { pos, size: rng.range_f32(6.0, 10.0), layer },
+            Transform2 { pos, size: rng.range_f32(6.0, 10.0), layer, rot: 0.0 },
             Render::new(BAD),
             ComfortSource::new(-0.6),
             MapStatic,

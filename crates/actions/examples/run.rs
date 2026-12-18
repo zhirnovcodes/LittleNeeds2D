@@ -85,7 +85,7 @@ fn food_system(mut commands: Commands, mut clock: ResMut<FoodClock>, mut rng: Lo
     while clock.0 >= 1.0 {
         clock.0 -= 1.0;
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
-        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Edible { nutrition: FOOD_NUTRITION }));
+        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: FOOD_NUTRITION }));
     }
 }
 
@@ -146,7 +146,7 @@ fn orders_system(
 /// Stand-in sim: each death leaves a corpse (food) where it fell, and the creature is removed.
 fn corpse_system(mut commands: Commands, mut died: MessageReader<Died>) {
     for d in died.read() {
-        commands.spawn((Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground }, Edible { nutrition: CORPSE_NUTRITION }));
+        commands.spawn((Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: CORPSE_NUTRITION }));
         commands.entity(d.entity).despawn();
     }
 }
@@ -154,7 +154,7 @@ fn corpse_system(mut commands: Commands, mut died: MessageReader<Died>) {
 /// Stand-in sim: a poop is food where the SpawnRequest said.
 fn poop_system(mut commands: Commands, mut spawns: MessageReader<SpawnRequest>) {
     for s in spawns.read() {
-        commands.spawn((Transform2 { pos: s.pos, size: 1.0, layer: Layer::Ground }, Edible { nutrition: POOP_NUTRITION }));
+        commands.spawn((Transform2 { pos: s.pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: POOP_NUTRITION }));
     }
 }
 
@@ -227,11 +227,11 @@ fn spawn_world(world: &mut World, n: u32, seed: u64) {
     }
     for _ in 0..3 {
         let pos = Vec2::new(rng.range_f32(1.0, WORLD_W_M - 1.0), rng.range_f32(1.0, WORLD_H_M - 1.0));
-        world.spawn((Transform2 { pos, size: 12.0, layer: Layer::Ground }, Render::new(Rgba8::rgb(140, 90, 40)), MapStatic, Log));
+        world.spawn((Transform2 { pos, size: 12.0, layer: Layer::Ground, rot: 0.0 }, Render::new(Rgba8::rgb(140, 90, 40)), MapStatic, Log));
     }
     for _ in 0..(n / 2) {
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
-        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Edible { nutrition: FOOD_NUTRITION }));
+        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: FOOD_NUTRITION }));
     }
 }
 
@@ -239,7 +239,7 @@ fn run(creatures: u32, seconds: u64) {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(PhysicsPlugin::default())
         .add_plugins(PathfindingPlugin)
         .add_plugins(StatsPlugin)

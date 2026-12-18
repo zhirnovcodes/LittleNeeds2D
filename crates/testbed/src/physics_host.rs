@@ -38,7 +38,7 @@ impl PhysicsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default());
         let mut host = PhysicsHost {
             app,
@@ -202,13 +202,13 @@ impl PhysicsHost {
                 let i = (y * ws.w + x) as usize;
                 let px = match view {
                     "density" => {
-                        let k = (dens.layers[cl as usize].get(x, y) / dmax).clamp(0.0, 1.0);
+                        let k = (*dens.layers[cl as usize].texel_ref(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32)) / dmax).clamp(0.0, 1.0);
                         let g = (k * 255.0) as u8;
                         [g, g, g, 255]
                     }
                     "push" => {
                         // Black to red, yellow, white.
-                        let k = (push.layers[cl as usize].get(x, y)[2] / dmax).clamp(0.0, 1.0);
+                        let k = (push.layers[cl as usize].texel_ref(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32))[2] / dmax).clamp(0.0, 1.0);
                         [
                             ((3.0 * k).clamp(0.0, 1.0) * 255.0) as u8,
                             ((3.0 * k - 1.0).clamp(0.0, 1.0) * 255.0) as u8,
@@ -233,7 +233,7 @@ impl PhysicsHost {
         let mut out = Vec::new();
         for y in (ARROW_EVERY / 2..ws.h as usize).step_by(ARROW_EVERY) {
             for x in (ARROW_EVERY / 2..ws.w as usize).step_by(ARROW_EVERY) {
-                let p = g.get(x as u32, y as u32);
+                let p = *g.texel_ref(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32));
                 out.extend_from_slice(&[x as f32, y as f32, p[0], p[1], p[2]]);
             }
         }

@@ -62,7 +62,7 @@ fn build_app(seed: u64, n: u32) -> App {
         let pos = Vec2::new(rng.range_f32(0.0, 25.6), rng.range_f32(0.0, 16.0));
         let p = rng.range_f32(0.0, 0.5);
         app.world_mut().spawn((
-            Transform2 { pos, size, layer },
+            Transform2 { pos, size, layer, rot: 0.0 },
             Render::new(rgb),
             HostChance {
                 p,

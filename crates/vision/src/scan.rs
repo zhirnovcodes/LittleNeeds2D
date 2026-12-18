@@ -1,7 +1,7 @@
 //! The pure scan: no ECS, unit-tested. Works in texel units: a texel (x, y) has centre (x + 0.5, y + 0.5).
 
 use arrayvec::ArrayVec;
-use ln_core::{ColorMask, IVec2, LayerGroup, Vec2, VisionHit, VisionResult, MAX_VISION_TARGETS, TEXELS_PER_METRE};
+use ln_core::{ColorMask, IVec2, LayerGroup, Lod, Vec2, VisionHit, VisionResult, MAX_VISION_TARGETS, TEXELS_PER_METRE};
 use maps::{ColorMap, TexRect, WorldSize};
 
 use crate::components::{Groups, VisionTarget};
@@ -71,12 +71,11 @@ pub fn scan(
                 }
             }
         }
-        let grass = map.layer(g.grass()).mask.as_slice();
-        let base = map.layer(g.base()).mask.as_slice();
-        (idx, any, grass, base)
+        let cols = map.layers[if g == LayerGroup::Lower { 0 } else { 1 }].level(Lod::L3);
+        (idx, any, cols)
     });
 
-    let w = ws.w as usize;
+    let w = map.layers[0].side(Lod::L3).x as usize; // row stride of the level-3 texture
     let r = v.r2.sqrt();
     let ymin = ((v.centre.y - r).floor() as i32 - 1).max(0);
     let ymax = ((v.centre.y + r).ceil() as i32 + 1).min(ws.h as i32 - 1);
@@ -104,14 +103,13 @@ pub fn scan(
         scanned += (xmax - xmin + 1 - cut) as u32;
 
         let row = y as usize * w;
-        for (idx, any, grass, base) in &plan {
+        for (idx, any, cols) in &plan {
             if idx.is_empty() {
                 continue;
             }
-            let g = &grass[row + xmin as usize..=row + xmax as usize];
-            let b = &base[row + xmin as usize..=row + xmax as usize];
-            for (k, (gm, bm)) in g.iter().zip(b).enumerate() {
-                let m = if gm.is_empty() { *bm } else { *gm };
+            let g = &cols[row + xmin as usize..=row + xmax as usize];
+            for (k, p) in g.iter().enumerate() {
+                let m = p.mask();
                 if !m.contains_any(*any) {
                     continue;
                 }
@@ -136,7 +134,8 @@ pub fn scan(
     out.hits.clear();
     for i in 0..targets.len() {
         out.hits.push(VisionHit {
-            count: count[i],
+            count: count[i] as f32,
+            lod: ln_core::Lod::L3,
             nearest: nearest[i],
             dist: match nearest[i] {
                 Some(_) => best[i].sqrt() / TEXELS_PER_METRE,

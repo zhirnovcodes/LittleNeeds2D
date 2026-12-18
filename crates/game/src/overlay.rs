@@ -81,15 +81,15 @@ pub fn paint_overlay(
     let alpha = (cfg.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
     let value = |x: u32, y: u32| -> f32 {
         match kind {
-            Overlay::Density(c) => density.layers[c as usize].get(x, y),
-            Overlay::Comfort(c) => comfort.read(c, x, y),
-            Overlay::Nutrition(c) => nutrition.read(c, x, y),
+            Overlay::Density(c) => *density.layers[c as usize].texel_ref(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32)),
+            Overlay::Comfort(c) => comfort.level3(c, ln_core::IVec2::new(x as i32, y as i32)).clamp(-1.0, 1.0),
+            Overlay::Nutrition(c) => nutrition.level3(c, ln_core::IVec2::new(x as i32, y as i32)),
             _ => 0.0,
         }
     };
     let max = match kind {
-        Overlay::Density(c) => density.layers[c as usize].as_slice().iter().copied().fold(0.0f32, f32::max),
-        Overlay::Nutrition(c) => nutrition.layers[c as usize].as_slice().iter().copied().fold(0.0f32, f32::max),
+        Overlay::Density(c) => density.layers[c as usize].level(ln_core::Lod::L3).iter().copied().fold(0.0f32, f32::max),
+        Overlay::Nutrition(c) => nutrition.layers[c as usize].level(ln_core::Lod::L3).iter().copied().fold(0.0f32, f32::max),
         _ => 1.0,
     };
     if !kind.is_map() {

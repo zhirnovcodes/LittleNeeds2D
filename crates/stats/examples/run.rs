@@ -105,7 +105,7 @@ fn run(creatures: u32, seconds: u64) {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0 })
+        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
         .add_plugins(StatsPlugin)
         .add_systems(FixedUpdate, drift_system.in_set(TickSet::Physics))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));

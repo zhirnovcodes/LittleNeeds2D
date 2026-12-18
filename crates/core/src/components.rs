@@ -13,6 +13,27 @@ pub struct Transform2 {
     /// Texels. Footprint side = footprint_side(size).
     pub size: f32,
     pub layer: Layer,
+    /// Facing in radians, 0 = +x, toward +y positive, in (-pi, pi]. Cell space (y down), so canvas
+    /// draws ctx.rotate(rot) and Bevy draws Quat::from_rotation_z(-rot). Missing in old data -> 0.
+    #[serde(default)]
+    pub rot: f32,
+}
+
+impl Transform2 {
+    /// Facing 0.
+    pub const fn new(pos: Vec2, size: f32, layer: Layer) -> Self {
+        Self {
+            pos,
+            size,
+            layer,
+            rot: 0.0,
+        }
+    }
+
+    /// Unit vector of the facing: (cos rot, sin rot).
+    pub fn facing(&self) -> Vec2 {
+        Vec2::new(self.rot.cos(), self.rot.sin())
+    }
 }
 
 /// Draw order within one layer: higher draws on top. Renderers only; the simulation never reads it.

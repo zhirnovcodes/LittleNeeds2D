@@ -288,7 +288,7 @@ fn food_system(mut commands: Commands, cfg: Res<Cfg>, mut clock: ResMut<FoodCloc
     while clock.0 >= 1.0 {
         clock.0 -= 1.0;
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
-        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(WEED), Edible { nutrition: cfg.food_nutrition }));
+        commands.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(WEED), Edible { nutrition: cfg.food_nutrition }));
     }
 }
 
@@ -309,7 +309,7 @@ fn death_system(
             format!("tick {}: kill: creature {} by {kind} at ({:.1}, {:.1}) m", tick.0, d.entity.index_u32(), d.pos.x, d.pos.y),
         );
         commands.spawn((
-            Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: d.pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(CORPSE),
             Edible { nutrition: CORPSE_NUTRITION },
             Decay { until: tick.0 + CORPSE_TICKS },
@@ -326,7 +326,7 @@ fn poop_system(mut commands: Commands, tick: Res<SimTick>, mut spawns: MessageRe
     for s in spawns.read() {
         log::push("info", format!("tick {}: poop at ({:.1}, {:.1}) m", tick.0, s.pos.x, s.pos.y));
         commands.spawn((
-            Transform2 { pos: s.pos, size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: s.pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(POOP),
             Edible { nutrition: POOP_NUTRITION },
             Decay { until: tick.0 + POOP_TICKS },
@@ -411,7 +411,7 @@ impl ActionsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0 })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(pathfinding::PathfindingPlugin)
             .add_plugins(StatsPlugin)
@@ -528,7 +528,7 @@ impl ActionsHost {
         let w = self.app.world_mut();
         let cfg = *w.resource::<Cfg>();
         w.spawn((
-            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: Layer::Ground },
+            Transform2 { pos: Vec2::new(x, y), size: 1.0, layer: Layer::Ground, rot: 0.0 },
             Render::new(WEED),
             Edible { nutrition: cfg.food_nutrition },
         ));
@@ -670,7 +670,7 @@ impl ActionsHost {
                 for x in 0..ws.w {
                     let px = match overlay {
                         1 => {
-                            let v = (nut.read(CollisionLayer::Ground, x, y) / 20.0).clamp(0.0, 1.0);
+                            let v = (nut.level3(CollisionLayer::Ground, ln_core::IVec2::new(x as i32, y as i32)) / 20.0).clamp(0.0, 1.0);
                             [(16.0 + 40.0 * v) as u8, (24.0 + 180.0 * v) as u8, (24.0 + 60.0 * v) as u8, 255]
                         }
                         2 => {
@@ -712,11 +712,11 @@ fn spawn_scenery(world: &mut World, seed: u64) {
     let mut rng = SimRng::from_seed(seed ^ 0x5CE);
     for _ in 0..3 {
         let pos = Vec2::new(rng.range_f32(1.0, WORLD_W_M - 1.0), rng.range_f32(1.0, WORLD_H_M - 1.0));
-        world.spawn((Transform2 { pos, size: 12.0, layer: Layer::Ground }, Render::new(LOG_BROWN), MapStatic, Log));
+        world.spawn((Transform2 { pos, size: 12.0, layer: Layer::Ground, rot: 0.0 }, Render::new(LOG_BROWN), MapStatic, Log));
     }
     for _ in 0..4 {
         let pos = Vec2::new(rng.range_f32(1.0, WORLD_W_M - 1.0), rng.range_f32(1.0, WORLD_H_M - 1.0));
-        world.spawn((Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass }, Render::new(WEED), MapStatic));
+        world.spawn((Transform2 { pos, size: rng.range_f32(10.0, 20.0), layer: Layer::LowerGrass, rot: 0.0 }, Render::new(WEED), MapStatic));
     }
     for x in [6.0f32, 8.0, 10.0, 16.0, 18.0, 20.0] {
         spawn_rock(world, Vec2::new(x, 8.0), 12.0, CollisionMask::GROUND);
@@ -754,6 +754,6 @@ fn spawn_creatures(world: &mut World, n: u32, seed: u64, cfg: &Cfg) {
     }
     for _ in 0..(n / 2).max(10) {
         let pos = Vec2::new(rng.range_f32(0.0, WORLD_W_M), rng.range_f32(0.0, WORLD_H_M));
-        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground }, Render::new(WEED), Edible { nutrition: cfg.food_nutrition }));
+        world.spawn((Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 }, Render::new(WEED), Edible { nutrition: cfg.food_nutrition }));
     }
 }

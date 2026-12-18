@@ -110,7 +110,7 @@ pub fn corpse_system(
         let nutrition = t.size * t.size * objects.objects.corpse.nutrition_per_texel;
         let life_ticks = (objects.objects.corpse.life_s * TICK_HZ as f32).round().max(1.0) as u64;
         commands.spawn((
-            Transform2 { pos: t.pos, size: t.size, layer: Layer::Ground },
+            Transform2 { pos: t.pos, size: t.size, layer: Layer::Ground, rot: 0.0 },
             Render::new(darkened(render.color())).with_order(ln_core::draw_order::CORPSE),
             Edible { nutrition },
             Corpse,
