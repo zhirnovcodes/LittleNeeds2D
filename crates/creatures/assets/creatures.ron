@@ -1,0 +1,34 @@
+// The five creature types of the pond, in display order. name is also the sprite prefix (pike_0.png) and the
+// species file prefix (crates/sim/assets/species/pike_mother.ron). sprites: how many variants the sprite gene picks from.
+[
+    (
+        name: "minnow",
+        title: "Minnow",
+        description: "A small, quick fish that lives in schools. It grazes on green plants, runs from pikes, and is the only prey of the pike.",
+        sprites: 1,
+    ),
+    (
+        name: "carp",
+        title: "Carp",
+        description: "A slow, heavy fish that grazes like the minnow. A pike lowers its Safety, but it never runs: it has no Flee action.",
+        sprites: 1,
+    ),
+    (
+        name: "pike",
+        title: "Pike",
+        description: "The big predator, and the fastest animal in the pond. It sees the farthest, chases a minnow, bites until it dies, then eats the corpse.",
+        sprites: 1,
+    ),
+    (
+        name: "snail",
+        title: "Snail",
+        description: "Tiny and extremely slow, and it lives the longest. It cleans the pond by eating algae, corpses and poop. It is the prey of the crayfish.",
+        sprites: 1,
+    ),
+    (
+        name: "crayfish",
+        title: "Crayfish",
+        description: "A slow hunter and scavenger. It attacks snails, and eats algae, corpses and poop when it finds them.",
+        sprites: 1,
+    ),
+]

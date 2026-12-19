@@ -1,12 +1,13 @@
 //! What a sub-action sees and what it returns. Pure data: no ECS access.
 
-use stats::StatKind;
 use bevy_ecs::entity::Entity;
-use ln_core::{footprint_side, texel_centre, to_texel, IVec2, Layer, Vec2, TEXELS_PER_METRE};
-use maps::{ColorMap, NutritionMap, WorldSize};
+use ln_core::{footprint_side, texel_centre, to_texel, ColorMask, IVec2, Layer, LayerGroup, Lod, VisionResult, Vec2, TEXELS_PER_METRE};
+use lod::LodState;
+use maps::{ColorMap, NutritionMap, TexRect, WorldSize};
 use pathfinding::Path;
 use physics::MoveIntent;
-use stats::{Bio, Stats};
+use stats::{Bio, StatKind, Stats};
+use vision::{scan, seen_at, Groups, View, VisionTarget};
 
 use crate::bite::{Bite, SpawnRequest};
 use crate::chain::{Order, Target};
@@ -35,7 +36,13 @@ pub struct ActionInput<'a> {
     pub path: &'a Path,
     pub food: &'a NutritionMap,
     pub color: &'a ColorMap,
+    /// The level state: which level each cell has, and the textures' windows.
+    pub st: &'a LodState,
     pub world: WorldSize,
+    /// The creature's own footprint (cells): its own paint, which vision and tracking leave out (V-D2).
+    pub own: TexRect,
+    /// The creature's own group and colour bucket, from its Render. None when it has none.
+    pub own_colour: Option<(LayerGroup, u8)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,9 +178,54 @@ pub fn clamp_world(ws: WorldSize, p: Vec2) -> Vec2 {
     )
 }
 
-/// The target's position for this tick, after tracking. On a tracking tick the nearest texel of the
-/// target's colour within track_radius of its last position is looked for; a match moves the target
-/// there (written to out.track_to). Nothing found, or no colour: the last position stays.
+/// The View of this creature for a presence read or a scan: its own footprint and colour, centred on pos (metres).
+pub fn view_of(i: &ActionInput, pos: Vec2, range_cells: u16) -> View {
+    let v = View::new(pos, range_cells, i.own);
+    match i.own_colour {
+        Some((g, b)) => v.with_colour(g, b),
+        None => v,
+    }
+}
+
+/// The presence (0..=15) of the target's colour at its cell's finest level, with the creature's own paint taken out
+/// (vision's seen_at). Also the level it was read at. Zero for an empty mask.
+pub fn target_presence(i: &ActionInput, t: &Target) -> (u8, Lod) {
+    let view = view_of(i, i.pos, 0);
+    let track = VisionTarget { mask: t.mask, group: t.layer.group() };
+    seen_at(i.color, i.st, &view, &track, texel_of(i.world, t.pos))
+}
+
+/// The target's colour is gone from its cell. With a colour: its presence there is 0. Without one (an empty mask, v0):
+/// no colour at all in the cell at its finest level.
+pub fn colour_gone(i: &ActionInput, t: &Target) -> bool {
+    if t.mask.is_empty() {
+        i.color.at(i.st, t.layer.group(), texel_of(i.world, t.pos)).mask() == ColorMask::EMPTY
+    } else {
+        target_presence(i, t).0 == 0
+    }
+}
+
+/// Looks for the target's colour around its last position: vision's scan with a range of track_radius, this creature's own
+/// footprint and colour, and one target. The nearest match, as a point (metres). None when nothing matches or there is
+/// no colour. Used on tracking ticks and, at once, by an Attack whose prey lost its colour.
+pub fn search(i: &ActionInput, t: Target) -> Option<Vec2> {
+    if t.mask.is_empty() {
+        return None;
+    }
+    let cells = (i.cfg.track_radius * TEXELS_PER_METRE).ceil() as u16;
+    let view = view_of(i, t.pos, cells);
+    let group = t.layer.group();
+    let groups = if group == LayerGroup::Lower { Groups::Lower } else { Groups::Higher };
+    let targets = [VisionTarget { mask: t.mask, group }];
+    let mut out = VisionResult::default();
+    scan(i.color, i.st, i.world, &view, groups, &targets, &mut out);
+    let hit = out.hits.first()?;
+    hit.nearest.map(texel_centre)
+}
+
+/// The target's position for this tick, after tracking. On a tracking tick the target keeps its place while its colour
+/// is still there (presence above 0 at its cell); otherwise it moves to the nearest match (see search). Nothing found,
+/// or no colour: the last position stays.
 pub fn tracked(i: &ActionInput, out: &mut ActionOutput) -> Option<Vec2> {
     let t = i.target?;
     if i.track_due {
@@ -185,40 +237,10 @@ pub fn tracked(i: &ActionInput, out: &mut ActionOutput) -> Option<Vec2> {
     Some(t.pos)
 }
 
-/// The centre of the nearest texel of the target's colour on its layer, within track_radius of its
-/// last position. None when the mask is empty, when nothing matches, or when the nearest match is
-/// the texel the target already stands on (its exact position then stays).
+/// A tracking look: nothing when the colour is still in place, else the search.
 fn track(i: &ActionInput, t: Target) -> Option<Vec2> {
-    if t.mask.is_empty() {
+    if t.mask.is_empty() || target_presence(i, &t).0 > 0 {
         return None;
     }
-    let ws = i.world;
-    let group = t.layer.group();
-    let here = texel_of(ws, t.pos);
-    let r = i.cfg.track_radius * TEXELS_PER_METRE;
-    let rr = r.ceil() as i32;
-    let mut best: Option<(f32, IVec2)> = None;
-    for dy in -rr..=rr {
-        for dx in -rr..=rr {
-            let d2 = (dx * dx + dy * dy) as f32;
-            if d2 > r * r {
-                continue;
-            }
-            let (x, y) = (here.x + dx, here.y + dy);
-            if x < 0 || y < 0 || x >= ws.w as i32 || y >= ws.h as i32 {
-                continue;
-            }
-            if !i.color.level3_mask(group, IVec2::new(x, y)).contains_any(t.mask) {
-                continue;
-            }
-            if best.is_none_or(|(b, _)| d2 < b) {
-                best = Some((d2, IVec2::new(x, y)));
-            }
-        }
-    }
-    let (_, cell) = best?;
-    if cell == here {
-        return None;
-    }
-    Some(texel_centre(cell))
+    search(i, t)
 }

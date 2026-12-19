@@ -1,7 +1,9 @@
 //! Headless run of the DNA scenario: creatures of minnow, carp and pike (assets/*.ron) with random positions, sexes,
 //! ages and Social values. Idle creatures socialise toward a same-species creature or wander. JSON lines only, one
 //! per sim second of the metrics so far (cumulative counts).
-//! cargo run -p dna --release --example run -- --creatures 200 --seconds 120 --seed 9
+//! cargo run --release --example run -- --creatures 200 --seconds 120 --seed 9 [--lod] [--world 1024] [--zoom 6]
+//! --lod turns the LOD levels on (the camera at the centre of the world, at --zoom); --world N makes an N x N world
+//! (cells, 10 per metre), default 256 x 160.
 
 use std::time::Duration;
 
@@ -18,6 +20,7 @@ use dna::build::{build_creature, Species};
 use dna::chain::{signature, Dna};
 use dna::species::{load_species, SpeciesId, SpeciesRegistry};
 use dna::{DnaConfig, DnaMetrics, DnaPlugin};
+use lod::{LodSettings, Viewport};
 use ln_core::{ActionId, ColorMask, CorePlugin, Layer, SimRng, SimTick, TickSet, Transform2, DT, TICK_HZ};
 use maps::{MapsPlugin, WorldSize};
 use pathfinding::PathfindingPlugin;
@@ -25,9 +28,18 @@ use physics::PhysicsPlugin;
 use stats::{Dead, Sex, StatsPlugin};
 
 const TICK_NS: u64 = 33_333_334;
-const WORLD_W_M: f32 = 25.6;
-const WORLD_H_M: f32 = 16.0;
 const WANDER: ActionId = ActionId(0);
+
+/// The run's settings from the command line.
+struct Args {
+    creatures: u32,
+    seconds: u64,
+    seed: u64,
+    lod: bool,
+    /// Cells per side of the world.
+    world: WorldSize,
+    zoom: f32,
+}
 
 const SPECIES: [(&str, &str); 3] = [
     ("minnow", include_str!("../assets/minnow.ron")),
@@ -35,20 +47,31 @@ const SPECIES: [(&str, &str); 3] = [
     ("pike", include_str!("../assets/pike.ron")),
 ];
 
-fn parse_args() -> (u32, u64, u64) {
-    let (mut creatures, mut seconds, mut seed) = (200u32, 120u64, 9u64);
+fn parse_args() -> Args {
+    let mut a = Args { creatures: 200, seconds: 120, seed: 9, lod: false, world: WorldSize::V0, zoom: 8.0 };
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
-    while i + 1 < args.len() {
+    while i < args.len() {
+        let next = || args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
-            "--creatures" => creatures = args[i + 1].parse().expect("--creatures takes an integer"),
-            "--seconds" => seconds = args[i + 1].parse().expect("--seconds takes an integer"),
-            "--seed" => seed = args[i + 1].parse().expect("--seed takes an integer"),
+            "--creatures" => a.creatures = next().parse().expect("--creatures takes an integer"),
+            "--seconds" => a.seconds = next().parse().expect("--seconds takes an integer"),
+            "--seed" => a.seed = next().parse().expect("--seed takes an integer"),
+            "--world" => {
+                let n: u32 = next().parse().expect("--world takes an integer");
+                a.world = WorldSize { w: n, h: n };
+            }
+            "--zoom" => a.zoom = next().parse().expect("--zoom takes a number"),
+            "--lod" => {
+                a.lod = true;
+                i += 1;
+                continue;
+            }
             _ => {}
         }
         i += 2;
     }
-    (creatures, seconds, seed)
+    a
 }
 
 /// Loads the three species into the registry, returning their Dna (with ids).
@@ -64,13 +87,14 @@ fn species_dnas(world: &mut World) -> Vec<(Dna, &'static str)> {
 }
 
 /// Spawns the population: species by turns, random sexes, ages (up to half a lifespan) and Social.
-fn spawn_world(world: &mut World, n: u32, seed: u64) {
+fn spawn_world(world: &mut World, n: u32, seed: u64, size: WorldSize) {
     let species = species_dnas(world);
     let mut rng = SimRng::from_seed(seed);
+    let (w_m, h_m) = (size.w as f32 / 10.0, size.h as f32 / 10.0);
     for k in 0..n {
         let (dna, _) = &species[(k as usize) % species.len()];
         let sex = if rng.next_f32() < 0.5 { Sex::Male } else { Sex::Female };
-        let pos = Vec2::new(rng.range_f32(0.5, WORLD_W_M - 0.5), rng.range_f32(0.5, WORLD_H_M - 0.5));
+        let pos = Vec2::new(rng.range_f32(0.5, w_m - 0.5), rng.range_f32(0.5, h_m - 0.5));
         let lifespan = dna::build::decode(dna).aging.lifespan;
         let age = rng.range_f32(0.0, lifespan * 0.5);
         let mut queue = CommandQueue::default();
@@ -121,8 +145,9 @@ fn metrics_line(t: f64, m: &DnaMetrics, alive: usize, species: &[(SpeciesId, usi
         .map(|(id, n)| format!("\"{}\":{}", reg.get(*id).map(|i| i.name.as_str()).unwrap_or("?"), n))
         .collect();
     let mean_match = if m.takes > 0 { m.match_sum / m.takes as f32 } else { 0.0 };
+    let bytes: usize = m.bytes_per_level.iter().sum();
     format!(
-        "{{\"t\":{t:.0},\"creatures\":{alive},\"species\":{{{}}},\"species_count\":{},\"sprays\":{},\"samples\":{},\"takes\":{},\"rejected\":{},\"conceptions\":{},\"births\":{},\"new_species\":{},\"mean_match\":{mean_match:.3},\"ms\":{:.4}}}",
+        "{{\"t\":{t:.0},\"creatures\":{alive},\"species\":{{{}}},\"species_count\":{},\"sprays\":{},\"samples\":{},\"takes\":{},\"rejected\":{},\"conceptions\":{},\"births\":{},\"new_species\":{},\"mean_match\":{mean_match:.3},\"failed_sprays\":{},\"failed_takes\":{},\"missed_takes\":{},\"failed_births\":{},\"overflow\":{},\"dropped\":{},\"dna_bytes\":{bytes},\"ms\":{:.4}}}",
         per.join(","),
         reg.len(),
         m.sprays,
@@ -132,27 +157,42 @@ fn metrics_line(t: f64, m: &DnaMetrics, alive: usize, species: &[(SpeciesId, usi
         m.conceptions,
         m.births,
         m.new_species,
+        m.failed_sprays,
+        m.failed_takes,
+        m.missed_takes,
+        m.failed_births,
+        m.overflow,
+        m.dropped,
         m.ms,
     )
 }
 
 fn main() {
-    let (creatures, seconds, seed) = parse_args();
+    let a = parse_args();
+    let size = a.world;
+    let centre = Vec2::new(size.w as f32 / 20.0, size.h as f32 / 20.0);
     let mut app = App::new();
     app.add_plugins(TimePlugin)
-        .add_plugins(CorePlugin { seed })
-        .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
+        .add_plugins(CorePlugin { seed: a.seed })
+        .add_plugins(MapsPlugin {
+            size,
+            comfort_every: 15,
+            comfort_offset: 0,
+            lod: LodSettings { enabled: a.lod, ..LodSettings::default() },
+            ..MapsPlugin::default()
+        })
         .add_plugins(PhysicsPlugin::default())
         .add_plugins(PathfindingPlugin)
         .add_plugins(StatsPlugin)
         .add_plugins(ActionsPlugin)
         .add_plugins(DnaPlugin)
         .insert_resource(DnaConfig::default())
+        .insert_resource(Viewport { centre, size_m: Vec2::ZERO, zoom: a.zoom })
         .add_systems(FixedUpdate, orders_system.before(ActionSet::Attach).in_set(TickSet::Behaviour))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(TICK_NS)));
-    spawn_world(app.world_mut(), creatures, seed);
+    spawn_world(app.world_mut(), a.creatures, a.seed, size);
 
-    let total = seconds * TICK_HZ as u64;
+    let total = a.seconds * TICK_HZ as u64;
     let mut last = app.world().resource::<SimTick>().0;
     for k in 1..=total {
         let target = last + 1;

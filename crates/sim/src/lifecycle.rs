@@ -3,19 +3,18 @@
 
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::hierarchy::Children;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Added, Commands, Query, Res, ResMut, Without};
+use bevy_ecs::prelude::{Added, Commands, Query, Res, ResMut};
 use bevy_ecs::resource::Resource;
 use ln_core::{Layer, Render, Rgba8, SimTick, Transform2, TICK_HZ};
 use actions::{SpawnKind, SpawnRequest};
 use dna::build::{build_poop, Species};
 use dna::chain::{ChainKind, Dna, Gene};
 use dna::genes::PoopGene;
-use dna::repro::{dna_of, Born, Fetus, Pregnant};
+use dna::repro::{dna_of, Born, Pregnant};
 use dna::species::SpeciesRegistry;
 use maps::Edible;
-use stats::{DeathCause, Died};
+use stats::{DeathCause, Died, DnaRef};
 
 use crate::metrics::Recorder;
 use crate::tuning::Objects;
@@ -85,7 +84,7 @@ pub fn decay_system(
 }
 
 /// Died: records the lifespan and the cause, leaves a Corpse at the creature's place, then despawns the creature
-/// with its Dna child and any fetus (linked spawn).
+/// with its Dna entity and any fetus (both are linked to it).
 pub fn corpse_system(
     mut commands: Commands,
     tick: Res<SimTick>,
@@ -160,8 +159,8 @@ pub fn poop_system(
     tick: Res<SimTick>,
     settings: Res<SimSettings>,
     mut requests: MessageReader<SpawnRequest>,
-    children: Query<&Children>,
-    dnas: Query<&Dna, Without<Fetus>>,
+    refs: Query<&DnaRef>,
+    dnas: Query<&Dna>,
     mut rec: ResMut<Recorder>,
 ) {
     let now = tick.0;
@@ -169,7 +168,7 @@ pub fn poop_system(
         if req.kind != SpawnKind::Poop {
             continue;
         }
-        let Some(dna) = dna_of(req.parent, &children, &dnas) else {
+        let Some(dna) = dna_of(req.parent, &refs, &dnas) else {
             rec.poop_dropped += 1;
             continue;
         };

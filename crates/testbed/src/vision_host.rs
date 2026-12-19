@@ -310,7 +310,7 @@ fn group_of(opt: u32) -> LayerGroup {
 }
 
 /// The colours of a texel mixed by their presence, over the dark background by how much of the texel is filled.
-fn presence_colour(p: Presence32) -> [u8; 4] {
+pub(crate) fn presence_colour(p: Presence32) -> [u8; 4] {
     if p.bits() == 0 {
         return DARK;
     }

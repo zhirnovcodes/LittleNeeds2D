@@ -6,10 +6,12 @@ publish.workspace = true
 
 [dependencies]
 ln_core = { path = "../core" }
+lod = { path = "../lod" }
 maps = { path = "../maps" }
 physics = { path = "../physics" }
 pathfinding = { path = "../pathfinding" }
 stats = { path = "../stats" }
+vision = { path = "../vision" }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", features = ["serialize"] }
@@ -21,7 +23,6 @@ arrayvec = { version = "0.7", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-lod = { path = "../lod" }
 # The clock for tests and the example. Also turns on maps' testkit for the example.
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 maps = { path = "../maps", features = ["testkit"] }

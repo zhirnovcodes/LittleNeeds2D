@@ -14,7 +14,7 @@ use ln_core::{
 };
 use maps::{MapsPlugin, WorldSize};
 use needs::{
-    decide, find_hit, score, stat_weight, urgency, Advertiser, Advertisers, LookFor, NeedCurves,
+    decide, find_hit, score, stat_weight, urgency, Advertiser, Advertisers, LookFor, NeedCurves, Seen,
     NeedsConfig, NeedsMetrics, NeedsPlugin, NeedsState,
 };
 use stats::{StatKind, Stats};
@@ -97,6 +97,11 @@ fn hit(count: u32, dist: f32) -> VisionHit {
 
 fn seen(hits: &[VisionHit]) -> VisionResult {
     VisionResult { hits: hits.iter().copied().collect(), scanned: 0, tick: 0 }
+}
+
+/// The near result alone (no long-range vision).
+fn sn(v: &VisionResult) -> Seen<'_> {
+    Seen { near: v, long: None }
 }
 
 /// Targets as attach would build them, in the order given.
@@ -247,12 +252,12 @@ fn n3_content_wanders_at_own_position() {
     let t = targets(&[(green(), LayerGroup::Lower), (blue(), LayerGroup::Lower), (brown(), LayerGroup::Lower)]);
     let v = seen(&[hit(50, 1.0), hit(50, 1.0), hit(50, 1.0)]);
     for a in ads.0.iter() {
-        let h = a.look_for.as_ref().and_then(|lf| find_hit(lf.color.to_mask(), lf.group, &t, &v));
+        let h = a.look_for.as_ref().and_then(|lf| find_hit(lf.color.to_mask(), lf.group, &t, sn(&v)).map(|x| x.0));
         let w = score(a, h, &s, &c);
         assert!(w < cfg().idle_threshold, "{:?} scores {w}", a.action);
     }
     let pos = Vec2::new(3.2, 4.7);
-    let d = decide(&ads, &t, &v, &s, &c, ActionId::WANDER, pos, &cfg());
+    let d = decide(&ads, &t, sn(&v), &s, &c, ActionId::WANDER, pos, &cfg());
     assert_eq!(d.action, ActionId::WANDER, "decision: {d:?}");
     assert_eq!(d.target, pos);
 }
@@ -284,7 +289,7 @@ fn n5_near_and_urgent_beats_plenty_and_far() {
     let list = ads(vec![eat_a, soc]);
     let t = targets(&[(green(), LayerGroup::Lower), (blue(), LayerGroup::Lower)]);
     let v = seen(&[hit(3, 1.0), hit(200, 9.0)]);
-    let d = decide(&list, &t, &v, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
+    let d = decide(&list, &t, sn(&v), &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
     assert_eq!(d.action, EAT, "decision: {d:?}");
 }
 
@@ -384,7 +389,7 @@ fn n7_ties_go_to_the_lower_index_and_jitter_changes_at_most_once() {
     let v = seen(&[hit(500, 2.0), hit(500, 2.0)]);
     let same = make(1000, 1000);
     for _ in 0..100 {
-        let d = decide(&same, &t, &v, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
+        let d = decide(&same, &t, sn(&v), &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
         assert_eq!(d.action, EAT, "a tie picks the lower index");
     }
 
@@ -397,7 +402,7 @@ fn n7_ties_go_to_the_lower_index_and_jitter_changes_at_most_once() {
         let fb = rng.range_f32(0.95, 1.05);
         let full_a = (500.0 / (0.5 * fa)).round() as u16;
         let full_b = (500.0 / (0.5 * fb)).round() as u16;
-        let d = decide(&make(full_a, full_b), &t, &v, &s, &c, current, Vec2::ZERO, &cfg());
+        let d = decide(&make(full_a, full_b), &t, sn(&v), &s, &c, current, Vec2::ZERO, &cfg());
         if d.action != current {
             changes += 1;
         }
@@ -433,7 +438,7 @@ fn n8_energy_3_forces_sleep() {
     let eat_w = score(&ads.0[0], Some(&v.hits[0]), &s, &c);
     let sleep_w = score(&ads.0[1], None, &s, &c);
     assert!(eat_w > sleep_w, "precondition: eat {eat_w} should outscore sleep {sleep_w}");
-    let d = decide(&ads, &t, &v, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
+    let d = decide(&ads, &t, sn(&v), &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
     assert_eq!(d.action, SLEEP, "decision: {d:?}");
 }
 
@@ -444,6 +449,6 @@ fn n8_energy_40_food_wins() {
     let ads = sleep_and_eat();
     let s = Stats([0.0, 40.0, 100.0, 100.0, 100.0, 0.0, 0.0]);
     assert!(urgency(&c, StatKind::Energy, 40.0) < 0.9);
-    let d = decide(&ads, &t, &v, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
+    let d = decide(&ads, &t, sn(&v), &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg());
     assert_eq!(d.action, EAT, "decision: {d:?}");
 }

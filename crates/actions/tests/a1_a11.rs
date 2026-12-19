@@ -211,6 +211,7 @@ fn set_running(app: &mut App, e: Entity, o: Order, subs: &[Sub]) {
 struct Fx {
     food: NutritionMap,
     color: ColorMap,
+    st: lod::LodState,
     stats: Stats,
     bio: Bio,
     rates: ActionRates,
@@ -225,6 +226,7 @@ impl Fx {
         Self {
             food: NutritionMap::new(&st),
             color: ColorMap::new(&st),
+            st,
             stats: Stats(stats),
             bio: Bio { max_speed: 1.0, metabolism: 1.0, recovery: 1.0 },
             rates: ActionRates::default(),
@@ -250,7 +252,10 @@ impl Fx {
             path,
             food: &self.food,
             color: &self.color,
+            st: &self.st,
             world: self.ws,
+            own: maps::footprint(pos, 1.0, self.ws),
+            own_colour: None,
         }
     }
 }
@@ -578,7 +583,7 @@ fn bite_scene(app: &mut App) -> (Entity, Entity, Entity, Entity, Entity, Entity)
 fn a6_bite_hits_the_cell_and_food_pays_the_actor() {
     let mut app = app();
     let (pike, minnow, body3, outside, crowd, f) = bite_scene(&mut app);
-    let bite = Bite { cell: IVec2::new(10, 10), layer: CollisionLayer::Ground, power: 6.0, size: 3 };
+    let bite = Bite { cell: IVec2::new(10, 10), layer: CollisionLayer::Ground, power: 6.0, size: 3, hurt: 6.0 };
     app.world_mut().resource_mut::<Inject>().0.push((Some(pike), bite));
     app.update();
 
@@ -604,7 +609,7 @@ fn a6_two_snails_share_one_dot() {
     let s1 = creature(&mut app, (0.45, 0.45), 1.0, G, snail, 1.0, false);
     let s2 = creature(&mut app, (0.45, 0.45), 1.0, G, snail, 1.0, false);
     let f = food(&mut app, (0.45, 0.45), 10.0);
-    let b = Bite { cell: IVec2::new(4, 4), layer: CollisionLayer::Ground, power: 20.0, size: 1 };
+    let b = Bite { cell: IVec2::new(4, 4), layer: CollisionLayer::Ground, power: 20.0, size: 1, hurt: 0.0 };
     {
         let mut inj = app.world_mut().resource_mut::<Inject>();
         inj.0.push((Some(s1), b));
@@ -623,7 +628,7 @@ fn a7_two_biters_both_apply() {
     let minnow = creature(&mut app, (1.05, 1.05), 1.0, G, [50.0, 50.0, 50.0, 40.0, 50.0, 50.0, 0.0], 1.0, false);
     let p1 = creature(&mut app, (0.25, 1.05), 3.0, G, [50.0; 7], 1.0, false);
     let p2 = creature(&mut app, (1.65, 1.05), 3.0, G, [50.0; 7], 1.0, false);
-    let b = Bite { cell: IVec2::new(10, 10), layer: CollisionLayer::Ground, power: 30.0, size: 3 };
+    let b = Bite { cell: IVec2::new(10, 10), layer: CollisionLayer::Ground, power: 30.0, size: 3, hurt: 30.0 };
     {
         let mut inj = app.world_mut().resource_mut::<Inject>();
         inj.0.push((Some(p1), b));
@@ -641,38 +646,41 @@ fn a7_two_biters_both_apply() {
 
 #[test]
 fn a8_flee_point_prefers_weed() {
-    // Weed on one side of the cone: the chosen point is under weed in at least 80 of 100 fixed seeds.
-    let mut hits = 0;
-    for seed in 0..100u64 {
-        let mut rng = SimRng::from_seed(seed);
-        let mut fx = Fx::new([50.0; 7]);
-        let p = Vec2::new(rng.range_f32(8.0, 17.0), rng.range_f32(6.0, 10.0));
-        let ang = rng.range_f32(0.0, std::f32::consts::TAU);
-        let d0 = rng.range_f32(2.0, 5.0);
-        let tgt = p - Vec2::from_angle(ang) * d0;
-        let dir = (p - tgt).normalize();
-        let perp = Vec2::new(-dir.y, dir.x);
-        for y in 0..fx.ws.h {
-            for x in 0..fx.ws.w {
-                let rel = ln_core::texel_centre(IVec2::new(x as i32, y as i32)) - p;
-                let (fwd, side) = (rel.dot(dir), rel.dot(perp));
-                if (2.0..=10.0).contains(&fwd) && (1.5..=8.0).contains(&side) {
-                    { let mut p = maps::Presence32::default(); p.add(0, 15); *fx.color.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(x as i32, y as i32)) = p; }
-                }
-            }
-        }
-        let path = empty_path();
-        let mut s = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO };
-        s.enable(&fx.input(&path, p, Some(tgt), 0.0), &mut rng);
-        let Sub::MoveTo { point, .. } = s else { unreachable!() };
-        let t = ln_core::to_texel(point);
-        if !fx.color.level3_mask(ln_core::LayerGroup::Lower, t).is_empty() {
-            hits += 1;
+    // One fixed scene: the threat 2 m west of the creature; weed (presence 15 on the Lower group) on a band 16 to 20 m
+    // east. The flee point is the candidate with the best score: distance from the threat plus cover_bonus x total
+    // presence / 15 at its finest level. Ties go to the first candidate, as in the rule.
+    let mut fx = Fx::new([50.0; 7]);
+    let me = Vec2::new(12.0, 8.0);
+    let threat = Vec2::new(10.0, 8.0);
+    for x in 160..200 {
+        for y in 50..110 {
+            let mut p = maps::Presence32::default();
+            p.add(0, 15);
+            *fx.color.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(x, y)) = p;
         }
     }
-    assert!(hits >= 80, "under weed in {hits} of 100 seeds");
-}
+    let path = empty_path();
+    let mut rng = SimRng::from_seed(7);
+    let mut s = Sub::MoveTo { goal: Goal::Away { dist: 6.0 }, gait: Gait::Run, point: Vec2::ZERO };
+    s.enable(&fx.input(&path, me, Some(threat), 0.0), &mut rng);
+    let Sub::MoveTo { point, .. } = s else { unreachable!() };
 
+    // The 8 candidates: 6 m away, -60..+60 degrees around the away direction (+x).
+    let mut best: Option<(f32, Vec2)> = None;
+    for k in 0..8 {
+        let step = 120.0 / 7.0;
+        let off = (-60.0 + k as f32 * step).to_radians();
+        let p = me + Vec2::from_angle(off) * 6.0;
+        let cover = fx.color.at(&fx.st, ln_core::LayerGroup::Lower, ln_core::to_texel(p)).in_range(ColorMask::ALL) as f32 / 15.0;
+        let score = p.distance(threat) + fx.cfg.cover_bonus * cover;
+        if best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, p));
+        }
+    }
+    let (_, want) = best.expect("candidates");
+    assert!(point.distance(want) < 1e-3, "flee point {point:?}, best candidate {want:?}");
+    assert!(!fx.color.at(&fx.st, ln_core::LayerGroup::Lower, ln_core::to_texel(point)).mask().is_empty(), "the flee point is under weed");
+}
 
 #[test]
 fn a9_forced_toilet_drops_one_poop() {
@@ -714,7 +722,7 @@ fn a10_step_order_and_one_tick_trace() {
         seen_in_apply: Option<f32>,
     }
     fn probe(map: Res<BiteMap>, mut p: ResMut<Probe>) {
-        p.seen_in_apply = Some(map.hurt[0].get(10, 10));
+        p.seen_in_apply = Some(*map.want[0].texel_ref(ln_core::Lod::L3, IVec2::new(10, 10)));
     }
     let mut app = app();
     app.init_resource::<Probe>();
@@ -734,13 +742,14 @@ fn a10_step_order_and_one_tick_trace() {
     let nut_before = app.world().get::<Edible>(f).unwrap().nutrition;
     app.update();
     // The bite of this tick: the stat and food changes happen now, and the stamp came before the apply.
-    assert!(app.world().resource::<Probe>().seen_in_apply.unwrap() > 0.0, "stamp ran before apply");
+    assert!(app.world().resource::<Probe>().seen_in_apply.unwrap() > 0.0, "stamp ran before apply (want on the bite texel)");
     assert!(stat(&app, c, StatKind::Satiety) > sat_before, "stat change at the bite tick");
     assert!(app.world().get::<Edible>(f).unwrap().nutrition < nut_before, "food change at the bite tick");
     // Next tick: no new bite yet, so the bite map is clear.
     app.update();
     let map = app.world().resource::<BiteMap>();
-    assert_eq!(map.hurt[0].get(10, 10), 0.0, "bite map clear at t+1");
+    assert_eq!(*map.want[0].texel_ref(ln_core::Lod::L3, IVec2::new(10, 10)), 0.0, "bite map clear at t+1");
+    assert_eq!(*map.hurt[0].texel_ref(ln_core::Lod::L3, IVec2::new(10, 10)), 0.0, "bite map clear at t+1");
     assert!(map.dirty.is_empty());
 }
 

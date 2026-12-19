@@ -5,15 +5,15 @@
 use arrayvec::ArrayVec;
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::hierarchy::{ChildOf, Children};
+use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::system::Commands;
 use bevy_ecs::world::World;
 use ln_core::{ActionId, ColorRange, Curve, Layer, Render, Rgba8, Transform2, Vec2, MAX_VISION_TARGETS};
 use maps::{ComfortSource, Edible};
 use needs::{Advertiser, Advertisers, LookFor, NeedCurves, MAX_ADVERTISERS};
 use physics::{Dynamic, RigidBody};
-use stats::{Bio, DangerFlag, Dangers, Sex, Stats};
-use vision::{NearSightedVision, VisionTarget, VisionTargets};
+use stats::{Bio, DangerFlag, Dangers, DnaRef, Sex, Stats};
+use vision::{LongRangeVision, NearSightedVision, VisionTarget, VisionTargets};
 use actions::ActionRates;
 use need_based_ai::NeedAiParams;
 
@@ -193,24 +193,26 @@ pub fn build_parts(cmd: &mut Commands, creature: Entity, dna: &Dna, sex: Sex, po
     if sex == Sex::Female {
         cmd.entity(creature).insert(Fertile { ready_in: 0.0 });
     }
+    if d.vision.long_range > d.vision.range {
+        let groups = d.vision.sees.groups();
+        cmd.entity(creature).insert(LongRangeVision { range: d.vision.long_range, groups, refine_k: 4 });
+    }
 }
 
-/// A creature and its Dna child (ChildOf the creature). Sex picks the expressed parts; age sets the aged values.
+/// A creature and its Dna entity (ChildOf the creature, so despawning the creature removes it). The creature's
+/// DnaRef names the Dna entity. Sex picks the expressed parts; age sets the aged values.
 pub fn build_creature(cmd: &mut Commands, dna: Dna, sex: Sex, pos: Vec2, age: f32) -> Entity {
     let creature = cmd.spawn_empty().id();
     build_parts(cmd, creature, &dna, sex, pos, age);
-    cmd.spawn((dna, ChildOf(creature)));
+    let dna_entity = cmd.spawn((dna, ChildOf(creature))).id();
+    cmd.entity(creature).insert(DnaRef(dna_entity));
     creature
 }
 
-/// The Dna of a creature, as its Dna child holds it. Round trip: build_creature then read_back gives the same chains.
+/// The Dna of a creature, by its DnaRef. Round trip: build_creature then read_back gives the same chains.
 pub fn read_back(world: &World, creature: Entity) -> Dna {
-    let kids: &Children = world.get::<Children>(creature).expect("creature has no children");
-    kids.iter()
-        .filter(|c| world.get::<crate::repro::Fetus>(**c).is_none())
-        .find_map(|c| world.get::<Dna>(*c))
-        .cloned()
-        .expect("creature has no DNA child")
+    let id = world.get::<DnaRef>(creature).expect("creature has no DnaRef").0;
+    world.get::<Dna>(id).expect("DnaRef names no DNA").clone()
 }
 
 /// A poop: its size, colour, nutrition and comfort, from the Poop chain. On Ground.

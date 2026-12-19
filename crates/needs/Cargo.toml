@@ -20,3 +20,4 @@ serde = { version = "1", features = ["derive"] }
 # The clock for tests and the example. Also turns on maps' testkit for the example.
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 maps = { path = "../maps", features = ["testkit"] }
+lod = { path = "../lod" }

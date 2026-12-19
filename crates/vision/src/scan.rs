@@ -376,3 +376,19 @@ pub fn long_scan(map: &ColorMap, st: &LodState, ws: WorldSize, v: &View, groups:
     out.scanned = scanned;
     scanned
 }
+
+/// The presence (0..=15) of one target in the cell's finest texel (hi_at), with the viewer's own presence there taken out
+/// of its own bucket. Unlike scan, the own footprint is not skipped: a cell the viewer stands on still counts, minus
+/// what the viewer wrote. Returns the level it was read at. A target with an empty mask has presence 0 here.
+pub fn seen_at(map: &ColorMap, st: &LodState, v: &View, t: &VisionTarget, cell: IVec2) -> (u8, Lod) {
+    let h = st.hi_at(cell);
+    let hs = h.shift();
+    let cpt = h.cells_per_texel() as i32;
+    let texel = IVec2::new(cell.x >> hs, cell.y >> hs);
+    let corner = IVec2::new(texel.x * cpt, texel.y * cpt);
+    let tr = TexRect { x0: corner.x, y0: corner.y, x1: corner.x + cpt, y1: corner.y + cpt };
+    let gi = group_index(t.group);
+    let p = *map.layers[gi].texel_ref(h, texel);
+    let own = own_sub(v, t.group, own_cells(v.own, tr), (cpt * cpt) as u32);
+    (presence_in(p, t.mask, own), h)
+}

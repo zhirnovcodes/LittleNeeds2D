@@ -602,7 +602,7 @@ impl AiHost {
             .iter()
             .map(|a| {
                 let hit = match (a.look_for.as_ref(), targets) {
-                    (Some(lf), Some(tg)) => find_hit(lf.color.to_mask(), lf.group, tg, seen),
+                    (Some(lf), Some(tg)) => find_hit(lf.color.to_mask(), lf.group, tg, needs::Seen { near: seen, long: None }).map(|x| x.0),
                     _ => None,
                 };
                 let forced = match (a.force_at, a.deltas.first()) {

@@ -19,6 +19,6 @@ pub use chain::{signature, ChainKind, Dna, DnaChain, Elem, Gene, Key, REQUIRED};
 pub use founders::{spawn_grown, GodParents, FOUNDER_MAX_AGE, GOD_SPREAD};
 pub use mix::{anomaly_real, blend, match_score, mix, mix_founder, structural_anomaly, vary};
 pub use plugin::{DnaConfig, DnaMetrics, DnaPlugin, DnaSet};
-pub use repro::{Born, Fertile, Fetus, Pregnant};
+pub use repro::{Born, DnaMissing, DnaStep, Fertile, Fetus, Pregnant};
 pub use species::{load_species, parse_species, DnaError, SpeciesBorn, SpeciesId, SpeciesRegistry};
-pub use world::{DnaMap, Sample};
+pub use world::{share, DnaMap, Sample};

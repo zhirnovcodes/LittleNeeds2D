@@ -1,10 +1,10 @@
 // Snail father file for the sim pond: snail_mother.ron with a slightly smaller, greener shell.
 (
     name: "snail",
-    bio: (max_speed: 0.05, metabolism: 0.3, recovery: 1.0, size: 0.9, layer: Ground),
+    bio: (max_speed: 0.05, metabolism: 0.3, recovery: 1.0, size: 1.8, layer: Ground),
     body: (density: 1.0, cover: Ground, inertia: 1.0, friction: 2.0),
     vision: (range: 8, sees: Lower),
-    render: (color: (r: 145, g: 175, b: 105, a: 255)),
+    render: (color: (r: 194, g: 224, b: 52, a: 255)),
     stat_rates: (
         safety_recover: 2.0,
         social_decay: 0.2,
@@ -28,10 +28,10 @@
     ],
     action_rates: (walk_frac: 0.2, satiety_move: 0.05, energy_move: 0.02, idle_satiety: 0.02, idle_energy: 0.005, sleep_satiety: 0.02, sleep_gain: 10.0, social_gain: 2.0, bite_power: 8.0, bite_size: 1, bite_interval: 1.0, bite_energy: 0.1, bite_toilet: 1.0, poop_energy: 0.5),
     advertisers: [
-        // Eat: algae, corpses and poop. Everything dark or green on the lower layer; no creature is this dark.
-        (action: 2, gene: (hue: Some((min: 0, max: 1535)), val_min: 0, val_max: 130, grey: false, group: Some(Lower), deltas: [(Satiety, 30.0)], atten: 6.0, full_count: 12, force_at: Some(0.9))),
-        // Socialize: its own kind (pale olive), on the lower layer.
-        (action: 6, gene: (hue: Some((min: 300, max: 380)), val_min: 120, val_max: 255, grey: false, group: Some(Lower), deltas: [(Social, 20.0)], atten: 8.0, full_count: 6, force_at: None)),
+        // Eat: algae, corpses and poop. Everything dark on the lower layer; living animals are bright.
+        (action: 2, gene: (hue: Some((min: 0, max: 1535)), val_min: 75, val_max: 108, grey: false, group: Some(Lower), deltas: [(Satiety, 30.0)], atten: 6.0, full_count: 12, force_at: Some(0.9))),
+        // Socialize: its own kind (yellow-lime), on the lower layer.
+        (action: 6, gene: (hue: Some((min: 299, max: 359)), val_min: 160, val_max: 255, grey: false, group: Some(Lower), deltas: [(Social, 20.0)], atten: 8.0, full_count: 6, force_at: None)),
         // Sleep: self-advertised.
         (action: 8, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Energy, 40.0)], atten: 1.0, full_count: 1, force_at: None)),
         // Toilet: self-advertised, resets Toilet.
@@ -39,12 +39,12 @@
     ],
     dangers: [
         // A crayfish (red-orange) on the lower layer.
-        (tag: 0, gene: (hue: Some((min: 0, max: 80)), val_min: 120, val_max: 255, grey: false, group: Lower, value: 30.0, atten: 6.0)),
+        (tag: 0, gene: (hue: Some((min: 80, max: 140)), val_min: 160, val_max: 255, grey: false, group: Lower, value: 30.0, atten: 6.0)),
     ],
     poop: (size: 2.0, color: (r: 90, g: 60, b: 30, a: 255), nutrition: 20.0, comfort: 0.2),
     genetics: (match_min: 0.6, anomaly_chance: 0.05, anomaly_scale: 0.2, new_species_chance: 0.01, species_jump: 3.0, male_ratio: 0.5),
-    male: (spray_social: 60.0, spray_every: 2.0, spray_size: 3, sample_life: 60.0, size_mul: 1.0, tint: (r: 200, g: 200, b: 255, a: 255), tint_w: 0.2),
-    female: (cooldown: 30.0, size_mul: 1.0, tint: (r: 255, g: 180, b: 180, a: 255), tint_w: 0.2),
+    male: (spray_social: 60.0, spray_every: 2.0, spray_size: 3, sample_life: 60.0, size_mul: 1.0, tint: (r: 230, g: 255, b: 170, a: 255), tint_w: 0.2),
+    female: (cooldown: 30.0, size_mul: 1.0, tint: (r: 240, g: 255, b: 150, a: 255), tint_w: 0.2),
     aging: (gestation: 40.0, lifespan: 600.0),
     need_ai: (cancel_margin: 0.2),
     age_curves: [

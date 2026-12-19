@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 </head>
 <body>
 <div class="bar">
-  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button><button data-tab="grass">Grass</button><button data-tab="lod">LOD</button></div>
+  <div class="tabs"><button data-tab="core" class="on">Core</button><button data-tab="maps">Maps</button><button data-tab="physics">Physics</button><button data-tab="paths">Paths</button><button data-tab="vision">Vision</button><button data-tab="stats">Stats</button><button data-tab="needs">Needs</button><button data-tab="actions">Actions</button><button data-tab="dna">DNA</button><button data-tab="ai">AI</button><button data-tab="grass">Grass</button><button data-tab="lod">LOD</button><button data-tab="creatures">Creatures</button></div>
   <label>N <input id="n" type="range" min="10" max="20000" step="10" value="2000"><input id="nNum" type="number" min="10" max="20000" value="2000"></label>
   <label>seed <input id="seed" type="number" value="1"></label>
   <button id="respawn">Respawn</button>
@@ -284,6 +284,17 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
         N <input id="nd_n" type="number" min="20" max="2000" value="150"> seed <input id="nd_seed" type="number" value="1">
         <button id="nd_respawn">Respawn</button>
       </div>
+      <div class="range">
+        Level <select id="nd_level"><option value="0">0 (coarsest)</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (finest)</option></select>
+        Map <select id="nd_group"><option value="0">colour, Lower</option><option value="1">colour, Higher</option></select>
+        Map visibility <input id="nd_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="nd_visVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+      </div>
+      <div class="mono">The simulation runs at the chosen level everywhere on the map; the map shows that level.</div>
+      <div class="range">
+        Selected creature: <label><input type="checkbox" id="nd_long"> long-range vision</label>
+        range <input id="nd_longcells" type="range" min="20" max="300" step="5" value="100"> <span class="mono" id="nd_longcellsVal">100</span> cells (also how far it will go for food, company and rest)
+      </div>
       <canvas id="ndc" width="1024" height="640"></canvas>
       <div class="range mono">Left click: select the nearest creature. Right click: clear the selection. The red predator hunts the yellow and blue prey; prey eat green algae, flee the predator, gather with their own colour and rest on brown logs. Legend: wander grey, eat orange, socialize violet, rest brown, flee red, sleep blue, toilet yellow. The stand-ins (eat, flee, socialise, rest, sleep, toilet, wander) are the page's own, until the actions crate exists.</div>
     </div>
@@ -314,14 +325,23 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-actions" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Creatures: species colour or the running action; nutrition or bite map under the bodies</h3>
+      <h3>Creatures: species colour or the running action; bite, food and colour maps</h3>
       <div class="range">
         Colour <select id="ac_view"><option value="species">species</option><option value="action">running action</option></select>
-        Overlay <select id="ac_overlay"><option value="0">none</option><option value="1">nutrition map</option><option value="2">bite map</option></select>
+        Map <select id="ac_map"><option value="2">bite hurt</option><option value="3">bite want</option><option value="1">food</option><option value="4">colour</option></select>
+        Layer <select id="ac_layer"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        <label><input type="checkbox" id="ac_trail" checked> trail (0.5 s fade)</label>
         N <input id="ac_n" type="number" min="20" max="2000" value="150"> seed <input id="ac_seed" type="number" value="1">
         <button id="ac_respawn">Respawn</button>
       </div>
+      <div class="range">
+        Level <select id="ac_level"><option value="0">0 (coarsest)</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (finest)</option></select>
+        Map visibility <input id="ac_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="ac_visVal">0.50</span>
+        <span class="mono">0 = entities only, 1 = map only</span>
+      </div>
+      <div class="mono">The simulation runs at the chosen level everywhere on the map; the map shows that level.</div>
       <canvas id="acc" width="1024" height="640"></canvas>
+      <div class="mono" id="ac_hover">hover a cell: level, bite hurt and want, food, colours</div>
       <div class="range mono">Left click: select the nearest creature. Alt click: set the target for a manual order. Shift click: drop food. Right click: clear the selection and release a manual order. Legend: wander grey, idle white, eat orange, attack pink, flee red, rest brown, socialize violet, toilet yellow, sleep blue. Corpses are grey and poop is brown.</div>
     </div>
     <div class="panel">
@@ -467,15 +487,31 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
 <div id="page-dna" class="page">
   <div class="grid">
     <div class="panel wide">
-      <h3>Creatures: own colour; pregnant females ringed pink; other females ringed purple; sample map under the bodies</h3>
+      <h3>DNA map, with the creatures on top; the map shows the samples at the chosen level</h3>
       <div class="range">
-        Overlay <select id="dn_view"><option value="0">none</option><option value="1">sample count</option></select>
+        Map <select id="dn_view"><option value="0">father</option><option value="1">value</option><option value="2">none</option></select>
+        Layer <select id="dn_layer"><option value="0">Ground</option><option value="1">Crowd</option></select>
+        Level <select id="dn_level"><option value="0">0 (coarsest)</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (finest)</option></select>
+        Map visibility <input id="dn_vis" type="range" min="0" max="1" step="0.05" value="0.5"> <span class="mono" id="dn_visVal">0.50</span>
+        <span class="mono">0 = creatures only, 1 = map only</span>
+      </div>
+      <div class="range">
         N <input id="dn_n" type="number" min="10" max="1000" value="150"> seed <input id="dn_seed" type="number" value="1">
         <button id="dn_respawn">Respawn</button>
         <button id="dn_social">Force socialize</button>
+        <button id="dn_remove">Remove DNA</button>
+        <button id="dn_kill">Kill</button>
       </div>
       <canvas id="dnc" width="1024" height="640"></canvas>
-      <div class="range mono">Left click: select the nearest creature. Shift click: drop a sample (the selected male's DNA, or the nearest male's) on the 3 x 3 texels under the pointer. Right click: clear the selection. Orders are the page's own stand-ins: idle creatures socialise towards a creature of their species, else wander.</div>
+      <div class="mono" id="dn_hover">hover a cell: its level and the samples under it</div>
+      <div class="range mono">Left click: select the nearest creature. Shift click: drop a sample (the selected male's DNA, or the nearest male's) on the 3 x 3 cells under the pointer. Right click: clear the selection. Red on the map: a sample whose DNA is gone. White outline: the selected creature's samples. Red ring: a creature whose DNA is gone; it dies at its next DNA check. Orders are the page's own stand-ins: idle creatures socialise towards a creature of their species, else wander.</div>
+    </div>
+    <div class="panel">
+      <h3>DNA check and delete timer</h3>
+      <div class="range"><span style="min-width:200px">DNA check every (ticks)</span><input id="dn_check" type="range" min="30" max="600" step="1" value="300"><span class="mono" id="dn_checkVal">300</span></div>
+      <div class="range"><label><input type="checkbox" id="dn_timer_on" checked> random DNA delete timer</label></div>
+      <div class="range"><span style="min-width:200px">timer interval (sim s)</span><input id="dn_timer_s" type="range" min="1" max="60" step="1" value="10"><span class="mono" id="dn_timer_sVal">10</span></div>
+      <div class="mono">The timer deletes the DNA of one random living creature each interval; the creature dies at the next DNA check.</div>
     </div>
     <div class="panel">
       <h3>Overrides (live; own = the DNA's value)</h3>
@@ -497,6 +533,40 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
   </div>
 </div>
 <!-- LOD tab -->
+<div id="page-creatures" class="page">
+  <div class="grid">
+    <div class="panel wide">
+      <h3>Creatures: one creature, one target, one action</h3>
+      <div class="range">
+        Creature <select id="cr_creature"></select>
+        Sex <select id="cr_sex"><option value="female">female</option><option value="male">male</option></select>
+        Action <select id="cr_action"></select>
+        Target <select id="cr_target"></select>
+        <button id="cr_run">Run action</button>
+      </div>
+      <div class="range">
+        Distance <input id="cr_dist" type="range" min="0.05" max="6" step="0.05" value="2"> <span class="mono" id="cr_distVal">2.00 m</span>
+        LOD <button id="cr_lod3">3 (32 x 32)</button> <button id="cr_lod2">2 (32 x 32)</button> <button id="cr_lod1">1 (16 x 16)</button> <button id="cr_lod0">0 (4 x 4)</button>
+        Zoom <input id="cr_zoom" type="range" min="2" max="32" step="1" value="8"> <span class="mono" id="cr_zoomVal">8 px per cell</span>
+      </div>
+      <canvas id="cr_canvas" width="720" height="440"></canvas>
+      <div class="mono" id="cr_result">not run yet</div>
+    </div>
+    <div class="panel">
+      <h3>Description</h3>
+      <canvas id="cr_big" width="128" height="128" style="width:128px;height:128px;background:#3c5a5f;border-radius:4px"></canvas>
+      <div class="mono" id="cr_desc"></div>
+      <div class="mono" id="cr_uses"></div>
+    </div>
+    <div class="panel">
+      <h3>Stats</h3>
+      <div id="cr_bars" style="display:grid;gap:4px"></div>
+    </div>
+    <div class="panel wide">
+      <div class="mono">Run action: clears the scene and puts the creature back at the centre, facing right, and the target at a new random angle around it, facing a random way, edge to edge at the distance. Health is full and the other stats are 50. Then the action is ordered towards the target. Changing the creature, sex, action, target or distance also resets the scene, without ordering. The LOD buttons change the drawing only: 3 and 2 are the 32 px sprite, 1 the 16 px sprite, 0 the 4 px sprite at half the size. Sprites are tinted by the creature's colour. Greyed out: the target of an action that uses none. Food targets (algae, corpse, poop) are coloured squares.</div>
+    </div>
+  </div>
+</div>
 <div id="page-lod" class="page">
   <div class="grid">
     <div class="panel wide">
@@ -890,6 +960,9 @@ function frameLoop(ts) {
     if (tab === 'actions') {
       drawActions();
     }
+    if (tab === 'creatures') {
+      drawCreatures();
+    }
     if (tab === 'ai') {
       drawAi();
     }
@@ -928,6 +1001,7 @@ function frameLoop(ts) {
         drawAiMetrics(JSON.parse(W.status()));
         aiSel = JSON.parse(W.ai_selected());
         drawAiSelected(aiSel);
+      } else if (tab === 'creatures') {
       } else if (tab === 'lod') {
         drawLodMetrics();
       } else if (tab === 'dna') {
@@ -977,7 +1051,7 @@ function blend(ctx, vis, entities, map) {
   if (vis > 0) layer(map(), vis);
   ctx.globalAlpha = 1;
 }
-['pvis', 'pa_vis', 'vi_vis', 'st_vis'].forEach((id) => $(id).addEventListener('input', () => { $(id + 'Val').textContent = (+$(id).value).toFixed(2); }));
+['pvis', 'pa_vis', 'vi_vis', 'st_vis', 'nd_vis', 'ac_vis'].forEach((id) => $(id).addEventListener('input', () => { $(id + 'Val').textContent = (+$(id).value).toFixed(2); }));
 
 // ---- physics ----
 const PHYS_W = 256, PHYS_H = 160;
@@ -1443,9 +1517,6 @@ function drawStatsSelected() {
 // ---- needs (stand-ins play the actions' part; see crates/testbed/src/needs_host.rs) ----
 const ND_KEYS = ['every', 'idle', 'stick', 'drop', 'food'];
 const ND_PX = ['#5a5a64', '#ff8a3d', '#c77dff', '#8c5a28', '#ff4040', '#3d8cff', '#dcc83c'];
-const ndOff = document.createElement('canvas');
-ndOff.width = MAP_W; ndOff.height = MAP_H;
-const ndOffCtx = ndOff.getContext('2d');
 const ndCtx = $('ndc').getContext('2d');
 ndCtx.imageSmoothingEnabled = false;
 let ndSel = null;
@@ -1464,14 +1535,19 @@ $('ndc').addEventListener('click', (ev) => {
   W.needs_select((ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10);
 });
 $('ndc').addEventListener('contextmenu', (ev) => { ev.preventDefault(); W.needs_deselect(); });
+$('nd_level').addEventListener('change', () => W.needs_set_level(+$('nd_level').value));
+function sendNeedsLong() {
+  $('nd_longcellsVal').textContent = $('nd_longcells').value;
+  W.needs_set_long($('nd_long').checked, +$('nd_longcells').value);
+}
+$('nd_long').addEventListener('change', sendNeedsLong);
+$('nd_longcells').addEventListener('input', sendNeedsLong);
 function drawNeeds() {
-  const pic = new Uint8ClampedArray(W.needs_view($('nd_view').value));
-  ndOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
-  ndCtx.drawImage(ndOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  blend(ndCtx, +$('nd_vis').value, () => W.needs_view($('nd_view').value), () => W.needs_map(+$('nd_group').value));
   if (!ndSel || ndSel.dead) return;
   const toPx = (m) => m * 10 * SCALE;
   const x0 = toPx(ndSel.pos[0]), y0 = toPx(ndSel.pos[1]);
-  ndCtx.setLineDash([5, 4]);
+  ndCtx.setLineDash(ndSel.target_long ? [5, 4] : []); // dashed: seen by long range only
   ndCtx.strokeStyle = '#ffffff';
   ndCtx.lineWidth = 1.5;
   ndCtx.beginPath();
@@ -1490,7 +1566,7 @@ function drawNeedsMetrics(s) {
   $('nd_metrics').textContent =
     `alive ${s.alive}   ${counts}\n` +
     `flips ${f(s.flips_per_s)} per s   interrupts ${f(s.interrupts_per_s)} per s   forced ${f(s.forced_per_s)} per s\n` +
-    `this tick: scored ${s.scored_tick}  wander ${s.wander_tick}\n` +
+    `this tick: scored ${s.scored_tick}  wander ${s.wander_tick}  long-range ${s.long_tick}\n` +
     `needs ${f(s.needs_ms)} ms per tick   ${f(s.us_per_creature)} us per creature`;
 }
 function drawNeedsSelected() {
@@ -1500,16 +1576,17 @@ function drawNeedsSelected() {
     $('nd_bars').innerHTML = '';
     $('nd_table').textContent = '';
   } else {
+    if (document.activeElement !== $('nd_long')) $('nd_long').checked = s.long_range !== null;
     $('nd_sel').textContent =
       `creature ${s.index}  species ${s.species}  at (${s.pos[0].toFixed(1)}, ${s.pos[1].toFixed(1)}) m  ` +
       `action ${s.action}  score ${s.score.toFixed(3)}${s.dead ? '  DEAD' : ''}`;
     $('nd_bars').innerHTML = s.stats.map((v, i) =>
       `<div class="sbar"><span>${ST_NAMES[i]}</span><div><i style="width:${v.toFixed(1)}%;background:${ST_COLS[i]}"></i></div><span>${v.toFixed(1)}</span></div>`
     ).join('');
-    const head = 'advertiser        colorW  statW  distW      W  winner  forced\n';
+    const head = 'advertiser        colorW  statW  distW      W  winner  forced  source\n';
     $('nd_table').textContent = head + s.table.map((r) =>
       `${(r.action + (r.self ? ' (self)' : '')).padEnd(16)} ${r.colorW.toFixed(2).padStart(6)} ${r.statW.toFixed(2).padStart(6)} ` +
-      `${r.distW.toFixed(2).padStart(6)} ${r.W.toFixed(3).padStart(6)}  ${(r.winner ? 'yes' : '-').padEnd(6)}  ${r.forced ? 'yes' : '-'}`
+      `${r.distW.toFixed(2).padStart(6)} ${r.W.toFixed(3).padStart(6)}  ${(r.winner ? 'yes' : '-').padEnd(6)}  ${(r.forced ? 'yes' : '-').padEnd(6)}  ${r.source ?? '-'}`
     ).join('\n');
   }
   const c = $('nd_strip'), g = c.getContext('2d');
@@ -1526,9 +1603,6 @@ function drawNeedsSelected() {
 const AC_KEYS = ['queue', 'interrupt', 'power', 'bite', 'food', 'nutr'];
 const AC_NAMES = ['wander', 'idle', 'eat', 'attack', 'flee', 'rest', 'socialize', 'toilet', 'sleep'];
 const AC_PX = ['#787878', '#f0f0f0', '#ff8a3d', '#ff60b4', '#ff4040', '#8c5a28', '#c77dff', '#dcc83c', '#3d8cff'];
-const acOff = document.createElement('canvas');
-acOff.width = MAP_W; acOff.height = MAP_H;
-const acOffCtx = acOff.getContext('2d');
 const acCtx = $('acc').getContext('2d');
 acCtx.imageSmoothingEnabled = false;
 let acSel = null;
@@ -1572,10 +1646,21 @@ $('ac_order').addEventListener('click', () => {
   const t = acTarget || acSel.pos;
   W.actions_manual(+$('ac_action').value, t[0], t[1], $('ac_mode').value);
 });
+$('ac_level').addEventListener('change', () => W.actions_set_level(+$('ac_level').value));
+$('ac_trail').addEventListener('change', () => W.actions_set_trail($('ac_trail').checked));
+$('acc').addEventListener('mousemove', (ev) => {
+  const r = $('acc').getBoundingClientRect();
+  const x = Math.floor((ev.clientX - r.left) / r.width * MAP_W);
+  const y = Math.floor((ev.clientY - r.top) / r.height * MAP_H);
+  if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) return;
+  const h = JSON.parse(W.actions_inspect(x, y, +$('ac_layer').value));
+  if (!h) return;
+  const cols = h.colours.length ? h.colours.map((c) => `${c.bucket}:${c.presence}`).join(' ') : 'none';
+  $('ac_hover').textContent =
+    `cell (${h.x}, ${h.y}) level ${h.level}   bite hurt ${h.hurt.toFixed(2)}  want ${h.want.toFixed(2)}   food ${h.food.toFixed(1)}   colour buckets ${cols}`;
+});
 function drawActions() {
-  const pic = new Uint8ClampedArray(W.actions_view($('ac_view').value, +$('ac_overlay').value));
-  acOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
-  acCtx.drawImage(acOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  blend(acCtx, +$('ac_vis').value, () => W.actions_entities($('ac_view').value), () => W.actions_map(+$('ac_map').value, +$('ac_layer').value));
   if (!acSel) return;
   const toPx = (m) => m * 10 * SCALE;
   const x0 = toPx(acSel.pos[0]), y0 = toPx(acSel.pos[1]);
@@ -1587,6 +1672,16 @@ function drawActions() {
     acCtx.moveTo(x0, y0);
     acSel.path.forEach((p) => acCtx.lineTo(toPx(p[0]), toPx(p[1])));
     acCtx.stroke();
+  }
+  if (acSel.bite) {
+    // the last bite: the texels it stamped (yellow) and its square in cells (red)
+    acCtx.setLineDash([]);
+    acCtx.lineWidth = 1;
+    acCtx.strokeStyle = '#ffd23d';
+    acSel.bite.texels.forEach(([x, y, n]) => acCtx.strokeRect(x * SCALE, y * SCALE, n * SCALE, n * SCALE));
+    acCtx.strokeStyle = '#ff4040';
+    const [bx, by, bn] = acSel.bite.square;
+    acCtx.strokeRect(bx * SCALE, by * SCALE, bn * SCALE, bn * SCALE);
   }
   if (acSel.target) {
     acCtx.setLineDash([5, 4]);
@@ -1613,6 +1708,7 @@ function drawActionsMetrics(s) {
     `per sim s: started ${f(s.started_s)}  forced ${f(s.forced_s)}  canceled ${f(s.canceled_s)}  success ${f(s.success_s)}\n` +
     `fail per sim s: gone ${f(s.fail_s.gone)}  nopath ${f(s.fail_s.nopath)}  timeout ${f(s.fail_s.timeout)}  unreachable ${f(s.fail_s.unreachable)}\n` +
     `bites ${f(s.bites_s)} per sim s   kills ${f(s.kills_s)} per sim s\n` +
+    `bites per level 0..3, last 30 sim s: ${s.bites_per_level.join(' ')}   bite map bytes per level: ${s.bytes_bite.join(' ')}\n` +
     `ms per tick: run ${f(s.ms_run)}  bite ${f(s.ms_bite)}   ${f(s.us_per_creature)} us per creature`;
 }
 function drawActionsSelected() {
@@ -1634,8 +1730,14 @@ function drawActionsSelected() {
   const steps = s.steps.map((n, i) => (i === s.cursor ? `[${n}]` : n)).join(' then ');
   const last = s.last ? `${s.last.action} ${s.last.outcome}` : 'none yet';
   const target = s.target ? `  target (${s.target[0].toFixed(1)}, ${s.target[1].toFixed(1)}) m` : '';
+  const b = s.bite;
+  const bite = b
+    ? `last bite: tick ${b.tick}  level ${b.level}  ${b.square[2]} x ${b.square[2]} cells at (${b.square[0]}, ${b.square[1]})  texels stamped ${b.texels.length}  ` +
+      `target presence ${b.presence ?? 'no colour'}  hit factor ${b.factor.toFixed(2)}  hurt ${b.hurt.toFixed(2)}  food asked ${b.power.toFixed(1)}`
+    : 'last bite: none yet';
   $('ac_chain').textContent =
     `action ${s.action ?? 'none'}${target}\n` +
+    `${bite}\n` +
     `steps ${steps || 'none'}   in step ${s.in_step ?? '-'}\n` +
     `queue ${s.queue.length ? s.queue.join(', ') : 'empty'}\n` +
     `last outcome ${last}`;
@@ -1811,6 +1913,20 @@ function sendDnaCfg() {
   }
 }
 DN_KEYS.forEach((k) => $('dn_' + k).addEventListener('input', sendDnaCfg));
+function sendDnaCheck() {
+  $('dn_checkVal').textContent = $('dn_check').value;
+  if (W) W.dna_set_check(+$('dn_check').value);
+}
+$('dn_check').addEventListener('input', sendDnaCheck);
+function sendDnaTimer() {
+  $('dn_timer_sVal').textContent = $('dn_timer_s').value;
+  if (W) W.dna_set_timer($('dn_timer_on').checked, +$('dn_timer_s').value);
+}
+['dn_timer_on', 'dn_timer_s'].forEach((id) => $(id).addEventListener('input', sendDnaTimer));
+$('dn_level').addEventListener('change', () => { if (W) W.dna_set_level(+$('dn_level').value); });
+$('dn_vis').addEventListener('input', () => { $('dn_visVal').textContent = (+$('dn_vis').value).toFixed(2); });
+$('dn_remove').addEventListener('click', () => W.dna_remove_dna());
+$('dn_kill').addEventListener('click', () => W.dna_kill());
 $('dn_respawn').addEventListener('click', () => {
   W.dna_respawn(+$('dn_n').value, BigInt(Math.trunc(+$('dn_seed').value) || 0));
 });
@@ -1818,6 +1934,10 @@ $('dn_social').addEventListener('click', () => W.dna_force_socialize());
 function dnPoint(ev) {
   const r = $('dnc').getBoundingClientRect();
   return [(ev.clientX - r.left) / r.width * MAP_W / 10, (ev.clientY - r.top) / r.height * MAP_H / 10];
+}
+function dnCell(ev) {
+  const r = $('dnc').getBoundingClientRect();
+  return [Math.floor((ev.clientX - r.left) / r.width * MAP_W), Math.floor((ev.clientY - r.top) / r.height * MAP_H)];
 }
 $('dnc').addEventListener('click', (ev) => {
   const [mx, my] = dnPoint(ev);
@@ -1831,17 +1951,48 @@ $('dnc').addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
   W.dna_deselect();
 });
+$('dnc').addEventListener('mousemove', (ev) => {
+  if (!W) return;
+  const [x, y] = dnCell(ev);
+  const s = JSON.parse(W.dna_inspect(x, y, +$('dn_layer').value));
+  if (!s) { $('dn_hover').textContent = ''; return; }
+  const rows = s.samples.map((r) =>
+    `${r.dna}  ${r.species}  ${r.share.toFixed(0)}%  ${r.seconds_left.toFixed(1)} s  ${r.state}`);
+  $('dn_hover').textContent = `cell ${x}, ${y}, level ${s.level}: ${s.samples.length} sample(s)` + (rows.length ? '\n' + rows.join('\n') : '');
+});
 function drawDna() {
-  const pic = new Uint8ClampedArray(W.dna_view(+$('dn_view').value));
+  const vis = +$('dn_vis').value;
+  const pic = new Uint8ClampedArray(W.dna_view(+$('dn_view').value, +$('dn_layer').value));
   dnOffCtx.putImageData(new ImageData(pic, MAP_W, MAP_H), 0, 0);
+  dnCtx.fillStyle = '#0c1818';
+  dnCtx.fillRect(0, 0, MAP_W * SCALE, MAP_H * SCALE);
+  dnCtx.globalAlpha = vis;
   dnCtx.drawImage(dnOff, 0, 0, MAP_W * SCALE, MAP_H * SCALE);
-  if (!dnSel) return;
-  const x0 = dnSel.pos[0] * 10 * SCALE, y0 = dnSel.pos[1] * 10 * SCALE;
-  dnCtx.strokeStyle = '#ffffff';
-  dnCtx.lineWidth = 2;
-  dnCtx.beginPath();
-  dnCtx.arc(x0, y0, 8, 0, 2 * Math.PI);
-  dnCtx.stroke();
+  dnCtx.globalAlpha = 1 - vis;
+  for (const c of JSON.parse(W.dna_creatures())) {
+    const side = Math.max(2, c.size * SCALE); // size is in cells, the position in metres
+    const x0 = c.x * 10 * SCALE - side / 2, y0 = c.y * 10 * SCALE - side / 2;
+    dnCtx.fillStyle = c.c;
+    dnCtx.fillRect(x0, y0, side, side);
+    if (c.preg || c.sex === 'f') {
+      dnCtx.strokeStyle = c.preg ? '#ff7fbf' : '#c040c0';
+      dnCtx.lineWidth = 2;
+      dnCtx.strokeRect(x0, y0, side, side);
+    }
+    if (c.ring) {
+      dnCtx.strokeStyle = '#ff2020';
+      dnCtx.lineWidth = 3;
+      dnCtx.strokeRect(x0 - 3, y0 - 3, side + 6, side + 6);
+    }
+    if (c.sel) {
+      dnCtx.strokeStyle = '#ffffff';
+      dnCtx.lineWidth = 2;
+      dnCtx.beginPath();
+      dnCtx.arc(c.x * 10 * SCALE, c.y * 10 * SCALE, side / 2 + 5, 0, 2 * Math.PI);
+      dnCtx.stroke();
+    }
+  }
+  dnCtx.globalAlpha = 1;
 }
 function drawDnaMetrics(s) {
   const f = (x) => (x === null || x === undefined ? '-' : x.toFixed(2));
@@ -1849,9 +2000,11 @@ function drawDnaMetrics(s) {
   $('dn_metrics').textContent =
     `alive ${s.alive}   males ${s.males}   females ${s.females}   pregnant ${s.pregnant}   mean age ${f(s.mean_age_s)} s\n` +
     `alive by species: ${sp || 'none'}   (${s.species_count} in the registry)\n` +
-    `sprays ${s.sprays}   samples on the map ${s.samples}   takes ${s.takes}   rejected ${s.rejected}\n` +
-    `conceptions ${s.conceptions}   births ${s.births}   old-age deaths ${s.old_age_deaths}   new species ${s.new_species}   mean match ${f(s.mean_match)}\n` +
-    `ms per tick ${f(s.ms)}`;
+    `sprays ${s.sprays}   samples ${s.samples} (gone ${s.samples_gone})   takes ${s.takes}   rejected ${s.rejected}   missed takes ${s.missed_takes}\n` +
+    `conceptions ${s.conceptions}   births ${s.births}   new species ${s.new_species}   mean match ${f(s.mean_match)}\n` +
+    `failed: sprays ${s.failed_sprays}   takes ${s.failed_takes}   births ${s.failed_births}   deaths from missing DNA ${s.no_dna_deaths}\n` +
+    `timer ${s.timer_on ? 'on' : 'off'}: deleted ${s.timer_deletes}   old-age deaths ${s.old_age_deaths}\n` +
+    `map: overflow ${s.overflow}   dropped ${s.dropped}   ${f(s.dna_kib)} KiB   ms per tick ${f(s.ms)}`;
 }
 function drawDnaSelected() {
   const c = dnSel;
@@ -1861,10 +2014,11 @@ function drawDnaSelected() {
     return;
   }
   const fert = c.fertile_in === null || c.fertile_in === undefined ? '' : `   fertile in ${c.fertile_in} ticks`;
+  const dna = c.dna_missing ? 'DNA missing' : `DNA ${c.dna_id}`;
   $('dn_sel').textContent =
-    `${c.species} ${c.sex}${c.pregnant ? ', pregnant' : ''}   age ${c.age_s.toFixed(1)} s of ${c.lifespan_s.toFixed(1)} s${fert}`;
+    `${c.species} ${c.sex}${c.pregnant ? ', pregnant' : ''}   ${dna}   age ${c.age_s.toFixed(1)} s of ${c.lifespan_s.toFixed(1)} s${fert}`;
   const rows = ['size', 'max_speed', 'metabolism', 'recovery', 'health_regen'].map((k) =>
-    `${k.padEnd(13)} base ${c.base[k].toFixed(2)}   aged ${c.aged[k].toFixed(2)}`);
+    `${k.padEnd(13)} base ${(c.base[k] ?? 0).toFixed(2)}   aged ${(c.aged[k] ?? 0).toFixed(2)}`);
   const chains = c.chains.map((x) =>
     `${x.kind}${x.tag ? ' #' + x.tag : ''}  ` + x.v.slice(0, 4).map((v) => v.toFixed(2)).join(' '));
   $('dn_info').textContent = rows.join('\n') + `\n\nchains ${c.chains.length} (first four values each)\n` + chains.join('\n');
@@ -1891,6 +2045,183 @@ buildBuckets();
 buildCfg();
 $('curveText').dispatchEvent(new Event('input'));
 
+// ---- creatures (the creatures crate and crates/testbed/src/creatures_host.rs) ----
+const CR_ACTIONS = ['wander', 'idle', 'eat', 'attack', 'flee', 'rest', 'socialize', 'toilet', 'sleep'];
+const CR_ACTS_WITH_TARGET = [2, 3, 4, 5, 6];
+const CR_TARGETS = ['minnow', 'carp', 'pike', 'snail', 'crayfish', 'algae', 'corpse', 'poop', 'point'];
+const CR_CREATURES = ['minnow', 'carp', 'pike', 'snail', 'crayfish'];
+const CR_STATS = ['satiety', 'energy', 'safety', 'health', 'comfort', 'social', 'toilet'];
+const CR_CANVAS_W = 720, CR_CANVAS_H = 440;
+const CR_MAP_W_M = 19.2, CR_MAP_H_M = 19.2;
+const crCtx = $('cr_canvas').getContext('2d');
+crCtx.imageSmoothingEnabled = false;
+const crBigCtx = $('cr_big').getContext('2d');
+crBigCtx.imageSmoothingEnabled = false;
+let crTypes = null;
+let crLod = 3;
+const crSpriteCache = new Map();
+
+// The tinted sprite of a creature at a LOD level, cached as an offscreen canvas.
+function crSprite(name, lod, colour) {
+  const key = `${name}|${lod}|${colour}`;
+  let c = crSpriteCache.get(key);
+  if (!c) {
+    const r = parseInt(colour.slice(1, 3), 16), g = parseInt(colour.slice(3, 5), 16), b = parseInt(colour.slice(5, 7), 16);
+    const bytes = W.creatures_sprite(name, lod, r, g, b);
+    const side = Math.round(Math.sqrt(bytes.length / 4));
+    c = document.createElement('canvas');
+    c.width = side; c.height = side;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes), side, side), 0, 0);
+    crSpriteCache.set(key, c);
+  }
+  return c;
+}
+
+function crType(name) { return crTypes.find((t) => t.name === name); }
+
+// Action options: the creature's own actions first, the rest under "not used by this creature".
+function crFillActions() {
+  const t = crType($('cr_creature').value);
+  const used = new Set(t ? t.actions : []);
+  const cur = $('cr_action').value;
+  const opt = (i) => `<option value="${i}">${CR_ACTIONS[i]}</option>`;
+  const ids = CR_ACTIONS.map((_, i) => i);
+  $('cr_action').innerHTML =
+    `<optgroup label="this creature's actions">${ids.filter((i) => used.has(i)).map(opt).join('')}</optgroup>` +
+    `<optgroup label="not used by this creature">${ids.filter((i) => !used.has(i)).map(opt).join('')}</optgroup>`;
+  if (cur !== '') $('cr_action').value = cur;
+  const names = (ids2) => ids2.map((i) => CR_ACTIONS[i]).join(', ') || 'none';
+  $('cr_desc').textContent = t ? `${t.title}: ${t.description}` : '';
+  $('cr_uses').textContent = t ? `uses: ${names(t.actions)}` : '';
+}
+
+function crShowDist(m) { $('cr_distVal').textContent = `${(+m).toFixed(2)} m`; }
+
+// The target and distance the host now uses, after a change of creature or action.
+function crShowDefaults(json) {
+  const r = JSON.parse(json);
+  $('cr_target').value = r.target;
+  $('cr_dist').value = r.distance;
+  crShowDist(r.distance);
+}
+
+function crMarkLod() {
+  [3, 2, 1, 0].forEach((n) => { $('cr_lod' + n).style.borderColor = n === crLod ? 'var(--koi)' : ''; });
+}
+
+function crInit() {
+  crTypes = JSON.parse(W.creatures_types());
+  $('cr_creature').innerHTML = crTypes.map((t) => `<option value="${t.name}">${t.title}</option>`).join('');
+  $('cr_target').innerHTML = CR_TARGETS.map((t) => `<option value="${t}">${t}</option>`).join('');
+  const s = JSON.parse(W.creatures_scene());
+  $('cr_creature').value = s.kind;
+  $('cr_sex').value = s.sex;
+  $('cr_target').value = s.target;
+  crFillActions();
+  $('cr_action').value = s.action_id;
+  $('cr_dist').value = s.distance;
+  crShowDist(s.distance);
+  crMarkLod();
+  $('cr_run').addEventListener('click', () => W.creatures_run());
+  $('cr_creature').addEventListener('change', () => {
+    crShowDefaults(W.creatures_set_creature($('cr_creature').value, $('cr_sex').value));
+    crFillActions();
+  });
+  $('cr_sex').addEventListener('change', () => W.creatures_set_creature($('cr_creature').value, $('cr_sex').value));
+  $('cr_action').addEventListener('change', () => crShowDefaults(W.creatures_set_action(+$('cr_action').value)));
+  $('cr_target').addEventListener('change', () => W.creatures_set_target($('cr_target').value));
+  $('cr_dist').addEventListener('input', () => { crShowDist($('cr_dist').value); W.creatures_set_distance(+$('cr_dist').value); });
+  $('cr_zoom').addEventListener('input', () => { $('cr_zoomVal').textContent = `${$('cr_zoom').value} px per cell`; });
+  [3, 2, 1, 0].forEach((n) => $('cr_lod' + n).addEventListener('click', () => {
+    crLod = n;
+    W.creatures_set_lod(n);
+    crMarkLod();
+  }));
+}
+
+// Draws the scene (every frame): the map frame, the two bodies centred between them, the rings, the result and the stats.
+function drawCreatures() {
+  if (!crTypes) return;
+  const s = JSON.parse(W.creatures_scene());
+  const c = crCtx, z = +$('cr_zoom').value;
+  let pts = [];
+  if (s.creature) pts.push([s.creature.x, s.creature.y]);
+  if (s.target_body) pts.push([s.target_body.x, s.target_body.y]);
+  else pts.push(s.target_at);  // a point, or where the target was before it died
+  const mx = pts.length ? pts.reduce((a, p) => a + p[0], 0) / pts.length : CR_MAP_W_M / 2;
+  const my = pts.length ? pts.reduce((a, p) => a + p[1], 0) / pts.length : CR_MAP_H_M / 2;
+  const X = (m) => (m * 10 - mx * 10) * z + CR_CANVAS_W / 2;
+  const Y = (m) => (m * 10 - my * 10) * z + CR_CANVAS_H / 2;
+  c.fillStyle = '#3c5a5f';
+  c.fillRect(0, 0, CR_CANVAS_W, CR_CANVAS_H);
+  // A line every metre, so movement shows while the view follows.
+  c.strokeStyle = '#48696e';
+  c.lineWidth = 1;
+  c.beginPath();
+  for (let m = 0; m <= CR_MAP_W_M; m++) { c.moveTo(X(m), Y(0)); c.lineTo(X(m), Y(CR_MAP_H_M)); }
+  for (let m = 0; m <= CR_MAP_H_M; m++) { c.moveTo(X(0), Y(m)); c.lineTo(X(CR_MAP_W_M), Y(m)); }
+  c.stroke();
+  c.strokeStyle = '#9db3b0';
+  c.strokeRect(X(0), Y(0), (CR_MAP_W_M) * 10 * z, (CR_MAP_H_M) * 10 * z);
+
+  // Rings: a male's DNA spray, fading over 1 s.
+  c.lineWidth = 2;
+  for (const [x, y, age] of s.rings) {
+    c.globalAlpha = 1 - age;
+    c.strokeStyle = '#ffd23d';
+    c.beginPath();
+    c.arc(X(x), Y(y), (0.3 + 1.2 * age) * 10 * z, 0, 2 * Math.PI);
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+
+  // The dashed line between the two.
+  if (s.creature && (s.target_body || s.point)) {
+    const tx = s.target_body ? s.target_body.x : s.point[0];
+    const ty = s.target_body ? s.target_body.y : s.point[1];
+    c.setLineDash([5, 4]);
+    c.strokeStyle = '#ffffff';
+    c.beginPath();
+    c.moveTo(X(s.creature.x), Y(s.creature.y));
+    c.lineTo(X(tx), Y(ty));
+    c.stroke();
+    c.setLineDash([]);
+  }
+
+  const body = (b, name, alpha) => {
+    const w = b.size * z;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(X(b.x), Y(b.y));
+    if (CR_CREATURES.includes(name)) {
+      c.rotate(b.rot + Math.PI / 2);
+      c.drawImage(crSprite(name, crLod, b.colour), -w / 2, -w / 2, w, w);
+    } else {
+      c.fillStyle = b.colour;
+      c.fillRect(-w / 2, -w / 2, w, w);
+    }
+    c.restore();
+  };
+  s.extras.forEach((b) => body(b, b.looks, 1));  // a corpse has the sprite of the creature it was
+  if (s.creature) body(s.creature, s.kind, 1);
+  if (s.target_body) body(s.target_body, s.target_body.looks, CR_ACTS_WITH_TARGET.includes(s.action_id) ? 1 : 0.35);
+  if (s.point) {
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 1.5;
+    const px = X(s.point[0]), py = Y(s.point[1]);
+    c.beginPath(); c.moveTo(px - 6, py); c.lineTo(px + 6, py); c.moveTo(px, py - 6); c.lineTo(px, py + 6); c.stroke();
+  }
+
+  $('cr_result').textContent = `Result: ${s.result}`;
+  if (s.creature) {
+    crBigCtx.clearRect(0, 0, 128, 128);
+    crBigCtx.drawImage(crSprite(s.kind, crLod, s.creature.colour), 0, 0, 128, 128);
+    $('cr_bars').innerHTML = CR_STATS.map((k, i) => {
+      const v = s.creature.stats[i];
+      return `<div class="mono">${k} ${v.toFixed(0)}</div><div style="height:6px;background:var(--rule)"><div style="height:6px;width:${Math.max(0, Math.min(100, v))}%;background:#ff8a3d"></div></div>`;
+    }).join('');
+  }
+}
 addEventListener('TrunkApplicationStarted', () => {
   W = window.wasmBindings;
   W.start();
@@ -1904,8 +2235,12 @@ addEventListener('TrunkApplicationStarted', () => {
   sendPaSize();
   sendNeedsCfg();
   sendActionsCfg();
+  crInit();
   sendAiCfg();
   sendDnaCfg();
+  sendDnaCheck();
+  sendDnaTimer();
+  W.dna_set_level(+$('dn_level').value);
   readRange(document.querySelector('[data-range="core"]'), 'core');
   requestAnimationFrame(frameLoop);
 });

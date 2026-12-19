@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/maps", "crates/physics", "crates/pathfinding", "crates/vision", "crates/stats", "crates/needs", "crates/actions", "crates/dna", "crates/need_based_ai", "crates/sim", "crates/testbed", "crates/game", "crates/lod"]
+members = ["crates/core", "crates/maps", "crates/physics", "crates/pathfinding", "crates/vision", "crates/stats", "crates/needs", "crates/actions", "crates/dna", "crates/need_based_ai", "crates/sim", "crates/testbed", "crates/game", "crates/lod", "crates/creatures"]
 
 [workspace.package]
 edition = "2024"

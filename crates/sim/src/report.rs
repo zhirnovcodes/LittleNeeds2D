@@ -69,6 +69,14 @@ pub struct Pregnancies {
     pub females_at_start: u32,
     pub conceptions: u64,
     pub rejected: u64,
+    /// Sprays by a male without DNA.
+    pub failed_sprays: u64,
+    /// Takes that failed on DNA (the female's, or the sample's father).
+    pub failed_takes: u64,
+    /// Female-tries where no sample passed its roll.
+    pub missed_takes: u64,
+    /// Births that failed on DNA (the mother's, or the fetus's).
+    pub failed_births: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -131,6 +139,8 @@ pub struct Deaths {
     pub by_cause: BTreeMap<String, u64>,
     pub by_species: BTreeMap<String, u64>,
     pub poop_dropped: u64,
+    /// Deaths from the DNA check (their cause is also in by_cause as health). Should be 0 in a normal run.
+    pub no_dna: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -397,7 +407,16 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
             per_species: rec.life_species.clone(),
             alive_at_end,
         },
-        pregnancies: Pregnancies { mothers: rec.mothers.len() as u32, females_at_start: rec.females_at_start, conceptions: dna.conceptions, rejected: dna.rejected },
+        pregnancies: Pregnancies {
+            mothers: rec.mothers.len() as u32,
+            females_at_start: rec.females_at_start,
+            conceptions: dna.conceptions,
+            rejected: dna.rejected,
+            failed_sprays: dna.failed_sprays,
+            failed_takes: dna.failed_takes,
+            missed_takes: dna.missed_takes,
+            failed_births: dna.failed_births,
+        },
         kids: Kids {
             births: rec.births,
             per_species: rec.births_species.clone(),
@@ -422,6 +441,7 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
             by_cause: rec.deaths_cause.clone(),
             by_species: rec.deaths_species.clone(),
             poop_dropped: rec.poop_dropped,
+            no_dna: rec.no_dna,
         },
         food: Food {
             initial: finite(rec.food.initial),

@@ -1,7 +1,7 @@
-//! O1–O11: zones of cells, finest level per zone and shift plus the local-index table, fixed texture
+//! O1–O12: zones of cells, finest level per zone and shift plus the local-index table, fixed texture
 //! sizes, camera moves, wrapped addressing, clamped reads, reductions and full-chain downsampling,
 //! slots, LOD off, shift from zoom, and nesting (viewport ⊆ A ⊆ B ⊆ C, each zone inside the textures of
-//! all its levels) at every zoom.
+//! all its levels) at every zoom, and O12: min_shift sets the finest level.
 //! Pure calls or at most 3 app frames, fixed set-ups, exact values.
 
 use std::time::Duration;
@@ -399,5 +399,24 @@ fn o11_zones_nest_at_every_zoom() {
                 }
             }
         }
+    }
+}
+
+/// O12: min_shift sets the finest level everywhere. On a 256 x 160 map (the window of level 3 covers all of it),
+/// min_shift 0..=3 gives hi 3, 2, 1, 0 at the centre and at the four corners, and has_rect of that level is the whole map.
+#[test]
+fn o12_min_shift_sets_the_finest_level_everywhere() {
+    let world = WorldSize { w: 256, h: 160 };
+    let whole = TexRect { x0: 0, y0: 0, x1: 256, y1: 160 };
+    let vp = viewport(12.8, 8.0, 8.0);
+    let cells = [IVec2::new(128, 80), IVec2::new(0, 0), IVec2::new(255, 0), IVec2::new(0, 159), IVec2::new(255, 159)];
+    for min_shift in 0..=3u8 {
+        let s = LodSettings { enabled: true, min_shift, zoom_min: 8.0, zoom_max: 8.0, screen_px: UVec2::new(1024, 256), ..LodSettings::default() };
+        let st = LodState::build(&s, world, &vp);
+        let want = Lod(3 - min_shift);
+        for cell in cells {
+            assert_eq!(st.hi_at(cell), want, "min_shift {min_shift} cell {cell}");
+        }
+        assert_eq!(st.has_rect(want), whole, "min_shift {min_shift}");
     }
 }

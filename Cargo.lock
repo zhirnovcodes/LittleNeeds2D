@@ -112,6 +112,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stats",
+ "vision",
 ]
 
 [[package]]
@@ -2453,6 +2454,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "creatures"
+version = "0.1.0"
+dependencies = [
+ "actions",
+ "bevy_ecs",
+ "dna",
+ "ln_core",
+ "png",
+ "ron 0.8.1",
+ "serde",
+ "serde_json",
+ "stats",
+]
+
+[[package]]
 name = "critical-section"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2591,6 +2607,7 @@ dependencies = [
  "bevy_time",
  "bevy_utils",
  "ln_core",
+ "lod",
  "maps",
  "need_based_ai",
  "needs",
@@ -4016,6 +4033,7 @@ dependencies = [
  "bevy_platform",
  "bevy_time",
  "ln_core",
+ "lod",
  "maps",
  "serde",
  "stats",
@@ -5582,6 +5600,7 @@ dependencies = [
  "bevy_platform",
  "bevy_time",
  "console_error_panic_hook",
+ "creatures",
  "dna",
  "ln_core",
  "lod",

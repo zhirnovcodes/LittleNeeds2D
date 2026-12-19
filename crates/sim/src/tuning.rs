@@ -31,6 +31,7 @@ pub struct UpdateTimes {
     pub stats_health: u32,
     pub stats_nutrition: u32,
     pub stats_communication: u32,
+    pub stats_dna_check: u32,
     pub dna_take: u32,
     pub dna_expire: u32,
     pub dna_age: u32,
@@ -55,6 +56,7 @@ impl Default for UpdateTimes {
             stats_health: 15,
             stats_nutrition: 30,
             stats_communication: 30,
+            stats_dna_check: 300,
             dna_take: 5,
             dna_expire: 30,
             dna_age: 15,
@@ -82,6 +84,7 @@ impl UpdateTimes {
             ("stats_health", self.stats_health),
             ("stats_nutrition", self.stats_nutrition),
             ("stats_communication", self.stats_communication),
+            ("stats_dna_check", self.stats_dna_check),
             ("dna_take", self.dna_take),
             ("dna_expire", self.dna_expire),
             ("dna_age", self.dna_age),
@@ -218,8 +221,8 @@ impl GrassObj {
     /// Algae: lower-layer food.
     pub fn algae() -> Self {
         Self {
-            colour_young: Rgba8::new(60, 190, 60, 255),
-            colour_old: Rgba8::new(120, 130, 40, 255),
+            colour_young: Rgba8::new(40, 125, 45, 255),
+            colour_old: Rgba8::new(55, 105, 45, 255),
             size: (1.0, 6.0),
             size_per_s: 0.02,
             height: (0.0, 0.4),
@@ -239,8 +242,8 @@ impl GrassObj {
     /// Weed: higher-layer cover that gives comfort and is not eaten.
     pub fn weed() -> Self {
         Self {
-            colour_young: Rgba8::new(40, 140, 50, 255),
-            colour_old: Rgba8::new(70, 80, 30, 255),
+            colour_young: Rgba8::new(40, 160, 140, 255),
+            colour_old: Rgba8::new(30, 90, 80, 255),
             size: (1.0, 12.0),
             size_per_s: 0.03,
             height: (0.0, 2.0),
@@ -358,6 +361,7 @@ pub fn apply_tuning(app: &mut bevy_app::App, p: &Params, ut: &UpdateTimes) {
         nutrition: ut.stats_nutrition,
         communication: ut.stats_communication,
         health: ut.stats_health,
+        dna_check: ut.stats_dna_check,
         comfort_ring: s.comfort_ring,
     });
 

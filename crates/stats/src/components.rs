@@ -1,4 +1,5 @@
 use arrayvec::ArrayVec;
+use bevy_ecs::entity::Entity;
 use bevy_ecs::component::Component;
 use ln_core::Curve;
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,10 @@ pub fn on_bite(s: &mut Stats, r: &StatRates, b: &Bio, food: f32) {
     s.add(StatKind::Satiety, food);
     s.add(StatKind::Toilet, r.toilet_per_bite * b.metabolism);
 }
+
+/// The entity that holds this creature's DNA. Set when the creature is built, never changed.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnaRef(pub Entity);
 
 /// Per species (from DNA). Rates and chances per sim second.
 #[derive(Component, Clone, Debug, Serialize, Deserialize)]

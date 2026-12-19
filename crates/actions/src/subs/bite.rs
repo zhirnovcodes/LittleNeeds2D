@@ -1,19 +1,34 @@
 //! Bite: one bite every bite_interval on the target cell, until the chain's rule ends it. The target is
-//! tracked on a tracking tick (a moving victim keeps its colour).
+//! tracked on a tracking tick (a moving victim keeps its colour). An Attack's bite hurts by hit_factor (A-D1);
+//! an Eat bite takes food and hurts nobody (A-D2).
 
-use ln_core::DT;
+use ln_core::{ColorMask, Layer, DT};
 use maps::{collision_of, CollisionLayer};
-use ln_core::ColorMask;
 
-use crate::bite::Bite;
+use crate::bite::{hit_factor, Bite};
 use crate::chain::{Order, Target};
-use crate::io::{edge_m, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
 use crate::ids::EAT;
+use crate::io::{colour_gone, edge_m, search, target_presence, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
 use stats::StatKind;
 
 /// Holds still. Nothing is decided here: the bite is emitted on the cell and applied later.
 pub fn enable(i: &ActionInput) -> ActionOutput {
     ActionOutput::stop(i)
+}
+
+/// The Health a bite of this creature does to the target: power x hit_factor for an Attack.
+fn hurt_of(i: &ActionInput, t: &Target, attack: bool) -> f32 {
+    if !attack {
+        return 0.0;
+    }
+    let n = i.st.hi_at(texel_of(i.world, t.pos)).cells_per_texel();
+    let n2 = n * n;
+    let hit = if t.mask.is_empty() {
+        hit_factor(15, n2, i.rates.bite_size)
+    } else {
+        hit_factor(target_presence(i, t).0, n2, i.rates.bite_size)
+    };
+    i.rates.bite_power * hit
 }
 
 /// The bite rules (4.2). `attack` picks the Attack variant; its success hands Eat on the same cell to the front.
@@ -36,21 +51,30 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
         return ActionOutput { state: StepState::Success, ..stop };
     }
     let cell = texel_of(i.world, t.pos);
-    let (x, y) = (cell.x as u32, cell.y as u32);
     let cl: CollisionLayer = collision_of(t.layer.group());
-    let food = i.food.level3(cl, ln_core::IVec2::new(x as i32, y as i32));
-    let colour_gone = i.color.level3_mask(t.layer.group(), ln_core::IVec2::new(x as i32, y as i32)).is_empty();
+    let food = i.food.read(i.st, cl, cell);
+    let gone = colour_gone(i, &t);
+    // A corpse sinks: the meal is on the lower layer, whatever layer the prey swam on.
+    let eat_next = |t: Target| Order { action: EAT, target: Some(Target { layer: Layer::Ground, mask: ColorMask::EMPTY, ..t }) };
 
     if *done == 0 {
-        let empty = if attack { colour_gone } else { food <= 0.0 };
+        let empty = if attack { gone } else { food <= 0.0 };
         if empty {
             return ActionOutput { state: StepState::Fail(FailCode::Gone), ..stop };
         }
     } else if attack {
-        if colour_gone || food > 0.0 {
-            // The food on that cell is Eat's target now: it has no colour to track.
-            let next = Order { action: EAT, target: Some(Target { mask: ColorMask::EMPTY, ..t }) };
-            return ActionOutput { state: StepState::Success, next: Some(next), ..stop };
+        if t.mask.is_empty() {
+            // A target without a colour ends at the first sign of none, or of food (v0).
+            if gone || food > 0.0 {
+                return ActionOutput { state: StepState::Success, next: Some(eat_next(t)), ..stop };
+            }
+        } else if gone {
+            // The prey's colour left the cell: look once more, now. Found: follow it, still Running (the reach check
+            // applies on later ticks). Not found: the attack is over, and Eat comes next on the same cell.
+            return match search(i, t) {
+                Some(p) => ActionOutput { track_to: Some(p), ..ActionOutput::stop(i) },
+                None => ActionOutput { state: StepState::Success, next: Some(eat_next(t)), ..stop },
+            };
         }
     } else if food <= 0.0 {
         return ActionOutput { state: StepState::Success, ..stop };
@@ -66,7 +90,8 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
         *next_in = i.rates.bite_interval;
         *done = done.saturating_add(1);
         *bites_left -= 1;
-        out.bite = Some(Bite { cell, layer: cl, power: i.rates.bite_power, size: i.rates.bite_size });
+        let hurt = hurt_of(i, &t, attack);
+        out.bite = Some(Bite { cell, layer: cl, size: i.rates.bite_size, power: i.rates.bite_power, hurt });
         out.stat_once[StatKind::Energy.index()] -= i.rates.bite_energy;
         out.stat_once[StatKind::Toilet.index()] += i.rates.bite_toilet;
     }

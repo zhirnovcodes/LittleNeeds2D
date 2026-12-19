@@ -189,18 +189,21 @@ impl Sees {
 pub struct VisionGene {
     pub range: u16,
     pub sees: Sees,
+    /// Cells of the LongRangeVision, 0 to 400. Built only when it is larger than range.
+    #[serde(default)]
+    pub long_range: u16,
 }
 
 impl Gene for VisionGene {
     const KIND: ChainKind = ChainKind::Vision;
-    const LAYOUT: [Elem; 16] = pad([r(5.0, 60.0), p(3)]);
+    const LAYOUT: [Elem; 16] = pad([r(5.0, 60.0), p(3), r(0.0, 400.0)]);
     fn to_mat(&self) -> Mat4 {
         let s = match self.sees {
             Sees::Lower => 0.0,
             Sees::Higher => 1.0,
             Sees::Both => 2.0,
         };
-        pack(&[self.range as f32, s])
+        pack(&[self.range as f32, s, self.long_range as f32])
     }
     fn from_mat(m: &Mat4) -> Self {
         let f = m.to_cols_array();
@@ -209,24 +212,30 @@ impl Gene for VisionGene {
             1 => Sees::Higher,
             _ => Sees::Both,
         };
-        Self { range: f[0].round().max(0.0) as u16, sees }
+        let long_range = f[2].round().clamp(0.0, 400.0) as u16;
+        Self { range: f[0].round().max(0.0) as u16, sees, long_range }
     }
 }
 
-/// Render: the display colour.
+/// Render: the display colour, and the look variant (sprite) the game draws later.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderGene {
     pub color: Rgba8,
+    /// Chosen fresh for every child: never mixed.
+    #[serde(default)]
+    pub sprite: u16,
 }
 
 impl Gene for RenderGene {
     const KIND: ChainKind = ChainKind::Render;
-    const LAYOUT: [Elem; 16] = pad([r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0)]);
+    const LAYOUT: [Elem; 16] = pad([r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), Elem::Choice]);
     fn to_mat(&self) -> Mat4 {
-        pack(&rgba_f(self.color))
+        let c = rgba_f(self.color);
+        pack(&[c[0], c[1], c[2], c[3], self.sprite as f32])
     }
     fn from_mat(m: &Mat4) -> Self {
-        Self { color: rgba_from(&m.to_cols_array()) }
+        let f = m.to_cols_array();
+        Self { color: rgba_from(&f), sprite: f[4].round().clamp(0.0, 65535.0) as u16 }
     }
 }
 

@@ -1,20 +1,22 @@
-//! Reproduction. A fertile female takes the newest sample under her footprint (blind to species and to who else is
-//! there), a single claim step gives each sample to one female, then the match decides: pass = mix into a fetus
-//! (ChildOf the mother, Age -gestation); fail = the sample is dropped and the female waits a quarter cooldown.
-//! The birth step builds the child as an adult at age 0 and the fetus's Dna moves to the child.
+//! Reproduction. A ready female looks at the samples under her footprint (blind to species and to who else is there).
+//! Her own DNA is checked first. Then, in a shuffled order, she tries her candidates newest first, each with a chance
+//! equal to its share; the first success is claimed and removed. A claimed sample whose DNA is gone fails the take. A
+//! matched sample makes a fetus (ChildOf the mother, Age -gestation); a mismatch drops it and the female waits a quarter
+//! cooldown. The birth step builds each due child as an adult at age 0; the fetus entity becomes the child's DNA.
 
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::hierarchy::{ChildOf, Children};
+use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::message::{Message, MessageWriter};
 use bevy_ecs::prelude::{Commands, Local, Query, Res, ResMut, With, Without};
 use bevy_math::Vec2;
 use bevy_platform::time::Instant;
 use bevy_utils::Parallel;
 use ln_core::{in_slice, SimRng, SimTick, Transform2};
-use maps::grid::{footprint, WorldSize};
+use lod::LodState;
+use maps::grid::footprint;
 use maps::collision_of;
-use stats::{Dead, Sex};
+use stats::{Dead, DnaRef, Sex};
 
 use crate::aging::Age;
 use crate::build::build_parts;
@@ -52,45 +54,73 @@ pub struct Born {
     pub pos: Vec2,
 }
 
-/// The Dna child of a creature (a fetus's Dna is not its mother's: it is skipped).
-pub fn dna_of(parent: Entity, children: &Query<&Children>, dnas: &Query<&Dna, Without<Fetus>>) -> Option<Dna> {
-    let kids = children.get(parent).ok()?;
-    kids.iter().find_map(|c| dnas.get(*c).ok()).cloned()
+/// The step that needed a DNA that does not exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnaStep {
+    Spray,
+    Take,
+    Birth,
 }
 
-/// The female's reproduction system. Candidates are found in parallel (her footprint, the newest sample under it);
-/// one thread shuffles them, claims each sample for one female, matches and conceives.
+/// Sent for every failed spray, take or birth: the creature it failed for, and the ID that names no DNA (None: the
+/// creature has no DnaRef). For logs; nothing in the simulation reads it.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnaMissing {
+    pub step: DnaStep,
+    pub creature: Entity,
+    pub dna: Option<Entity>,
+}
+
+/// The DNA of a creature, by its DnaRef. None: the creature has no DnaRef, or no DNA with that ID exists.
+pub fn dna_of<'a>(creature: Entity, refs: &Query<&DnaRef>, dnas: &'a Query<&Dna>) -> Option<&'a Dna> {
+    let id = refs.get(creature).ok()?.0;
+    dnas.get(id).ok()
+}
+
+/// The chance roll of a take: true with probability share (1 always, 0 never).
+pub fn roll(rng: &mut SimRng, share: f32) -> bool {
+    rng.next_f32() < share
+}
+
+/// The female's reproduction system. Candidates are found in parallel (her footprint, newest first); one thread
+/// shuffles the females, checks each one's DNA, then claims a sample for one female and matches and conceives.
 pub fn take_system(
     mut commands: Commands,
     tick: Res<SimTick>,
-    ws: Res<WorldSize>,
+    st: Res<LodState>,
     cfg: Res<DnaConfig>,
     mut map: ResMut<DnaMap>,
     mut reg: ResMut<SpeciesRegistry>,
     mut metrics: ResMut<DnaMetrics>,
     mut born: MessageWriter<SpeciesBorn>,
+    mut missing: MessageWriter<DnaMissing>,
     mut rng_state: Local<Option<SimRng>>,
-    mut cands: Local<Parallel<Vec<(Entity, u32)>>>,
-    children: Query<&Children>,
-    dnas: Query<&Dna, Without<Fetus>>,
+    mut cands: Local<Parallel<Vec<(Entity, Vec<(u32, f32)>)>>>,
+    refs: Query<&DnaRef>,
+    dnas: Query<&Dna>,
     females: Query<(Entity, &Transform2, &Fertile), (Without<Pregnant>, Without<Dead>)>,
 ) {
     let t0 = Instant::now();
-    let (ws, k, now) = (*ws, cfg.take_every_ticks.max(1), tick.0);
+    let (k, now) = (cfg.take_every_ticks.max(1), tick.0);
     {
         let map_ref: &DnaMap = &map;
+        let st_ref: &LodState = &st;
         let cands_ref = &*cands;
         females.par_iter().for_each(|(e, t, f)| {
             if f.ready_in > 0.0 || !in_slice(e.index_u32(), k, now) {
                 return;
             }
-            let fp = footprint(t.pos, t.size, ws);
-            if let Some(idx) = map_ref.newest_under(collision_of(t.layer.group()), fp) {
-                cands_ref.scope(|v| v.push((e, idx)));
+            let fp = footprint(t.pos, t.size, st_ref.world);
+            let mut out = Vec::new();
+            map_ref.candidates(st_ref, collision_of(t.layer.group()), fp, &mut out);
+            if out.is_empty() {
+                return;
             }
+            out.sort_by_key(|&(i, _)| std::cmp::Reverse(map_ref.sample(i).map_or(0, |s| s.stamp)));
+            cands_ref.scope(|v| v.push((e, out)));
         });
     }
-    let mut list: Vec<(Entity, u32)> = Vec::new();
+    let mut list: Vec<(Entity, Vec<(u32, f32)>)> = Vec::new();
     for buf in cands.iter_mut() {
         list.extend(buf.drain(..));
     }
@@ -99,31 +129,49 @@ pub fn take_system(
         return;
     }
 
-    // Single thread: shuffle, then claim. A sample goes to one female; a female takes one sample.
+    // Single thread: shuffle, then each female in turn. Her DNA first; then her candidates, each a roll with its share.
     let rng = rng_state.get_or_insert_with(|| SimRng::from_seed(0xD9A_5EED ^ now));
     for i in (1..list.len()).rev() {
         let j = rng.range_u32(0, i as u32 + 1) as usize;
         list.swap(i, j);
     }
-    let mut claimed: Vec<Entity> = Vec::new();
-    for (female, idx) in list {
-        if claimed.contains(&female) {
+    for (female, cand) in list {
+        let Some(mother) = dna_of(female, &refs, &dnas) else {
+            metrics.failed_takes += 1;
+            missing.write(DnaMissing { step: DnaStep::Take, creature: female, dna: refs.get(female).ok().map(|r| r.0) });
             continue;
+        };
+        let (mut got, mut rolled) = (None, false);
+        for &(idx, share) in &cand {
+            if map.sample(idx).is_none() {
+                continue; // claimed earlier this tick
+            }
+            rolled = true;
+            if roll(rng, share) {
+                got = map.remove(&st, idx);
+                break;
+            }
         }
-        let Some(sample) = map.remove(idx) else { continue };
-        claimed.push(female);
+        let Some(sample) = got else {
+            metrics.missed_takes += rolled as u64; // not a miss when others claimed every sample first
+            continue;
+        };
+        let Ok(father) = dnas.get(sample.dna) else {
+            metrics.failed_takes += 1;
+            missing.write(DnaMissing { step: DnaStep::Take, creature: female, dna: Some(sample.dna) });
+            continue;
+        };
         metrics.takes += 1;
-        let Some(mother) = dna_of(female, &children, &dnas) else { continue };
-        let score = match_score(&mother, &sample.dna);
+        let score = match_score(mother, father);
         metrics.match_sum += score;
-        let genetics = crate::mix::genetics_of(&mother);
+        let genetics = crate::mix::genetics_of(mother);
         let cooldown = FemaleGene::from_mat(&mother.mat(ChainKind::Female, 0)).cooldown;
         if score < genetics.match_min {
             metrics.rejected += 1;
             commands.entity(female).insert(Fertile { ready_in: cooldown / 4.0 });
             continue;
         }
-        let (child, sex, created) = mix(&mother, &sample.dna, rng, &mut reg);
+        let (child, sex, created) = mix(mother, father, rng, &mut reg);
         let gestation = AgingGene::from_mat(&mother.mat(ChainKind::Aging, 0)).gestation;
         let fetus = commands.spawn((Fetus, Age(-gestation), ChildOf(female), child.clone(), sex)).id();
         commands.entity(female).insert(Pregnant { fetus });
@@ -132,7 +180,7 @@ pub fn take_system(
             metrics.new_species += 1;
             born.write(SpeciesBorn {
                 species: child.species,
-                parents: (mother.species, sample.dna.species),
+                parents: (mother.species, father.species),
                 signature: signature(&child),
                 mother: female,
             });
@@ -141,28 +189,43 @@ pub fn take_system(
     metrics.ms += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Single thread: a fetus at age 0 or more becomes a child at the mother's position. The child gets the DNA's
-/// components; the fetus entity becomes the child's Dna (ChildOf the child, Fetus, Age and Sex removed). The
-/// mother loses Pregnant and gets her cooldown.
+/// Single thread: each pregnant mother whose fetus is at age 0 or more becomes a mother of a child at her position.
+/// A fetus with no Dna (or no entity) ends the pregnancy at once. A mother without DNA when the birth is due fails it:
+/// the fetus is despawned. Both failures count in failed_births. The child gets the DNA's components, and the fetus
+/// entity becomes the child's Dna (its DnaRef). The mother loses Pregnant and gets her cooldown.
 pub fn birth_system(
     mut commands: Commands,
     mut metrics: ResMut<DnaMetrics>,
     mut born: MessageWriter<Born>,
-    fetuses: Query<(Entity, &Age, &Dna, &Sex, &ChildOf), With<Fetus>>,
-    bodies: Query<&Transform2>,
-    children: Query<&Children>,
-    dnas: Query<&Dna, Without<Fetus>>,
+    mut missing: MessageWriter<DnaMissing>,
+    mothers: Query<(Entity, &Pregnant, &Transform2)>,
+    fetuses: Query<(&Age, &Dna, &Sex, &ChildOf), With<Fetus>>,
+    refs: Query<&DnaRef>,
+    dnas: Query<&Dna>,
 ) {
     let t0 = Instant::now();
-    for (fetus, age, dna, sex, child_of) in &fetuses {
+    for (mother, pregnant, t) in &mothers {
+        let fetus = pregnant.fetus;
+        let Ok((age, dna, sex, _)) = fetuses.get(fetus) else {
+            missing.write(DnaMissing { step: DnaStep::Birth, creature: mother, dna: Some(fetus) });
+            commands.entity(fetus).try_despawn();
+            commands.entity(mother).remove::<Pregnant>();
+            metrics.failed_births += 1;
+            continue;
+        };
         if age.0 < 0.0 {
             continue;
         }
-        let mother = child_of.0;
-        let Ok(t) = bodies.get(mother) else { continue };
-        let Some(mother_dna) = dna_of(mother, &children, &dnas) else { continue };
+        let Some(mother_dna) = dna_of(mother, &refs, &dnas) else {
+            missing.write(DnaMissing { step: DnaStep::Birth, creature: mother, dna: refs.get(mother).ok().map(|r| r.0) });
+            commands.entity(fetus).try_despawn();
+            commands.entity(mother).remove::<Pregnant>();
+            metrics.failed_births += 1;
+            continue;
+        };
         let child = commands.spawn_empty().id();
         build_parts(&mut commands, child, dna, *sex, t.pos, 0.0);
+        commands.entity(child).insert(DnaRef(fetus));
         commands.entity(fetus).remove::<(Fetus, Age, Sex)>().insert(ChildOf(child));
         let cooldown = FemaleGene::from_mat(&mother_dna.mat(ChainKind::Female, 0)).cooldown;
         commands.entity(mother).remove::<Pregnant>().insert(Fertile { ready_in: cooldown });

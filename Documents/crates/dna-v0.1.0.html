@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dna v0.1.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#b84a06,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-18 · rev 3 · approved · v0.1.0 build step 5, dna part</span>
+<h1>dna v0.1.0: DNA found by entity ID, and a DNA map at every level</h1>
+<p class="lead">Every DNA is an entity, and everything that needs one now looks it up by that entity's ID. The DNA map stores the father's DNA ID instead of a copy of his DNA. If no DNA with that ID exists, the insemination or birth fails. The health system checks each creature's DNA at a long interval and sets Health to 0 if it is gone. The testbed shows the DNA map.</p>
+
+<div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0"><b>Rev 2 (2026-12-18).</b> A sample's value now spreads over larger texels, as colour does, so on coarse levels a take can miss (section 4.2, DN-D3). Coarse levels get more slots: 16, 8, 4, 3 (DN-D1). The other decisions are agreed. <b>Rev 3:</b> the DNA tab gets a timer that deletes a random creature's DNA (section 6).</div>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> <code>DnaRef</code> and lookup by ID, the failure rules, the health check in stats, <code>DnaMap</code> on <code>LodSlots</code>, two gene additions from the v0.1.0 plan (sprite, long-range vision), the DNA tab, the call sites in sim, <code>examples/run.rs</code>, tests and READMEs.</li>
+<li><b>Out:</b> the creatures crate and its tab, the species field <code>type</code>, new values in species files, and drawing sprites. They get their own documents.</li>
+<li><b>Dependencies:</b> dna gains <code>lod</code>. stats gains nothing and still knows nothing about dna.</li>
+<li><b>Bevy first:</b> a Bevy <code>Entity</code> is an index plus a generation. When an entity is despawned and its index is reused, the old ID does not match the new entity. We need no ID type or registry of our own.</li>
+</ul>
+
+<h2>2. DNA by entity ID</h2>
+<h3>2.1 Today</h3>
+<p>The DNA is already an entity, a child of its creature. But it is found by walking the creature's children and skipping the fetus, and then it is cloned. A spray stores another full clone, so a father's sample still works after he is dead and his DNA is gone.</p>
+<h3>2.2 New</h3>
+<pre>// stats/src/components.rs (stats needs it for the health check, and dna already depends on stats)
+/// The entity that holds this creature's DNA. Set when the creature is built, never changed.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnaRef(pub Entity);
+
+// dna/src/repro.rs: replaces the search through Children
+/// The creature's DNA, by ID. None: the creature has no DnaRef, or no DNA with that ID exists.
+pub fn dna_of&lt;'a&gt;(creature: Entity, refs: &amp;Query&lt;&amp;DnaRef&gt;, dnas: &amp;'a Query&lt;&amp;Dna&gt;) -&gt; Option&lt;&amp;'a Dna&gt;;</pre>
+<ul>
+<li><code>build_creature</code> spawns the DNA entity, then gives the creature <code>DnaRef(dna)</code>. The DNA stays a child of the creature, so despawning the creature still removes it.</li>
+<li>At birth the fetus entity becomes the child's DNA, as in v0. The child gets <code>DnaRef(fetus)</code>, so the ID stays the same from conception to death.</li>
+<li><code>read_back</code>, <code>spray_system</code>, <code>take_system</code>, <code>birth_system</code>, sim's <code>poop_system</code> and the testbed all use <code>DnaRef</code>. A DNA is cloned only when a fetus is created.</li>
+</ul>
+
+<h3>2.3 When the ID finds no DNA</h3>
+<table><tr><th>Step</th><th>Missing DNA</th><th>Result</th><th>Counter</th></tr>
+<tr><td>Spray</td><td>The male's</td><td>Nothing is sprayed.</td><td><code>failed_sprays</code></td></tr>
+<tr><td rowspan="2">Insemination (take)</td><td>The father's: the ID in the sample</td><td><b>Fails.</b> The sample is removed. The female stays ready and can take another sample on her next turn (DN-D2).</td><td><code>failed_takes</code></td></tr>
+<tr><td>The female's</td><td><b>Fails.</b> This is checked first, so the sample stays on the map for others.</td><td><code>failed_takes</code></td></tr>
+<tr><td>Birth</td><td>The mother's, or the fetus's</td><td><b>Fails.</b> No child and no <code>Born</code> message. The fetus is despawned and <code>Pregnant</code> is removed.</td><td><code>failed_births</code></td></tr>
+<tr><td>Poop (sim)</td><td>The creature's</td><td>Dropped, as in v0.</td><td><code>poop_dropped</code></td></tr></table>
+<p><b>What this changes in the pond:</b> a male's samples stop working when he dies, because his DNA is despawned with him. Expect slightly fewer conceptions than in v0. <code>failed_takes</code> in the report shows how many were lost this way.</p>
+<p>The birth rule also fixes a v0 gap. Today a mother without DNA never gives birth and stays pregnant for ever. <code>birth_system</code> now goes through the <code>Pregnant</code> mothers and looks up the fetus by ID. A fetus without DNA is cleared at once, and the mother's own DNA is checked when the birth is due.</p>
+
+<h2>3. stats: the DNA check in the health system</h2>
+<pre>StatsConfig   + dna_check: u32      // ticks between two checks of one creature. Default 300 = 10 sim seconds
+StatsMetrics  + no_dna: u32         // creatures whose Health was set to 0 by the check this tick
+
+health_system, per living creature:
+    1. regen, on its own slice                               (as v0)
+    2. if it has DnaRef(id), and in_slice(index, dna_check, tick), and entity id does not exist:
+           Health = 0                                        (new)
+    3. if Health &lt;= 0: kill, cause Health                    (as v0, same tick)</pre>
+<ul>
+<li>The check is sliced like every other stat, so about 1 creature in 300 is checked per tick. A creature without DNA dies within 10 sim seconds.</li>
+<li>Existence is tested with <code>Query&lt;()&gt;::contains(id)</code>, which needs no knowledge of the <code>Dna</code> type. It relies on one rule, written in the dna README: <code>Dna</code> is never removed from a living entity; the entity is despawned.</li>
+<li>Creatures without <code>DnaRef</code> are not checked. These are the hand-made creatures in tests and in the other testbed tabs.</li>
+<li>sim gains <code>update_times.stats_dna_check</code>, default 300. Existing input files load unchanged.</li>
+<li>In a normal run the count should be 0, because a DNA only disappears together with its creature. The check is a safety net, so a number above 0 in the report points to a bug.</li>
+</ul>
+
+<h2>4. The DNA map</h2>
+<h3>4.1 Data</h3>
+<pre>pub struct Sample {
+    pub dna: Entity,            // was: Dna, a full copy
+    pub rect: TexRect,          // the sprayed square, in cells
+    pub layer: CollisionLayer,
+    pub expires: u64,           // SimTick
+    pub stamp: u64,             // spray order: larger is newer
+}
+
+#[derive(Resource)]
+pub struct DnaMap {
+    slots: [LodSlots&lt;u32&gt;; 2],  // per collision layer: sample indices in each texel, at every level
+    samples: Vec&lt;Option&lt;Sample&gt;&gt;, free: Vec&lt;u32&gt;, next_stamp: u64,
+}
+impl DnaMap {
+    pub fn stamp(&amp;mut self, st: &amp;LodState, dna: Entity, rect: TexRect, layer: CollisionLayer, expires: u64) -&gt; Option&lt;u32&gt;;
+    pub fn remove(&amp;mut self, st: &amp;LodState, idx: u32) -&gt; Option&lt;Sample&gt;;
+    /// Adds the samples in the footprint's texels at its cells' finest level: (sample index, share), one per texel and sample.
+    pub fn candidates(&amp;self, st: &amp;LodState, layer: CollisionLayer, footprint: TexRect, out: &amp;mut Vec&lt;(u32, f32)&gt;);
+    pub fn samples_in(&amp;self, layer: CollisionLayer, lod: Lod, texel: IVec2) -&gt; impl Iterator&lt;Item = &amp;Sample&gt;;  // testbed
+    pub fn expire(&amp;mut self, st: &amp;LodState, tick: u64) -&gt; u32;
+    pub fn rebuild(&amp;mut self, st: &amp;LodState);
+}
+
+/// The sample's value in one texel: cells of its square inside the texel / cells in the texel. 0..=1.
+pub fn share(rect: TexRect, lod: Lod, texel: IVec2) -&gt; f32;</pre>
+<p>A texel holds sample indices, and each sample holds one DNA ID. One spray covers many texels on several levels, so the index lets a claim or an expiry clear all of them, and it takes 4 bytes per slot where an <code>Entity</code> takes 8.</p>
+
+<h3>4.2 How it works</h3>
+<ul>
+<li><b>Stamp:</b> writes the index to every texel the square touches, at every level its cells have (their finest level down to 0). With LOD off that is level 3 only.</li>
+<li><b>Value:</b> a sample is worth 1 in each cell it was sprayed on. In a coarser texel that value is spread evenly over the texel, so it equals the mean of the finer texels below it. This is colour's rule without the rounding. It is computed from <code>rect</code> when needed, so nothing more is stored.</li>
+<li><b>Take:</b> a ready female reads the texels under her footprint at her cells' finest level. Each sample there is tried, newest first, with a chance equal to its share. The first one that succeeds is hers. If all miss, nothing happens: the samples stay, she stays ready, and she tries again on her next turn (every 5 ticks). Misses are counted in <code>missed_takes</code>.</li>
+<li><b>Camera moves:</b> other maps are refilled every tick, but samples live for seconds. When lod sends <code>ChunksExposed</code>, <code>rebuild</code> reallocates if needed, clears every level and stamps the live samples again. A sample is never lost or left behind by a moving camera.</li>
+<li><b>Full texels:</b> v0 replaced the oldest of 3 slots. Now extra samples go to the overflow list (1024 entries), and only past that are they dropped and counted.</li>
+<li><b>Threads:</b> as in v0. Females search in parallel and only read. One thread rolls the chances, claims samples, conceives and writes the map. A sample already claimed by another female this tick is skipped.</li>
+</ul>
+<table><tr><th>Level</th><th>Texel</th><th>3 × 3 spray inside one texel: share = chance per try</th><th>5 × 5 spray (pike)</th></tr>
+<tr><td>3</td><td>1 × 1 cell</td><td>1: never misses, as v0</td><td>1</td></tr>
+<tr><td>2</td><td>2 × 2</td><td>up to 1, less in the texels at its edge</td><td>up to 1</td></tr>
+<tr><td>1</td><td>4 × 4</td><td>9 / 16 = 0.56</td><td>up to 1</td></tr>
+<tr><td>0</td><td>8 × 8</td><td>9 / 64 = 0.14</td><td>25 / 64 = 0.39</td></tr></table>
+<p><b>Why a miss leaves the sample on the map.</b> A female swimming 1 m/s crosses a level-0 texel in 0.8 s, which is about 5 tries: 1 − 0.86<sup>5</sup> = 0.53. On fine levels, a 2-cell-wide female crossing 8 cells meets a 3-cell-wide spray about (2 + 3) / 8 = 0.6 of the time. So breeding far from the camera stays close to breeding near it. If a miss used the sample up, about 6 of 7 samples there would be lost. The limit: a female resting in a level-0 texel will take the sample in the end, even if she never touched the square.</p>
+<h3>4.3 Slots and memory</h3>
+<p>Slots per texel for levels 0, 1, 2, 3: <b>16, 8, 4, 3</b>. Coarse texels hold longer lists because one of them collects the sprays of up to 64 cells. Level 0 always covers the whole world, so it decides the memory: 34 MB over both layers at 4096 × 4096 cells, against 51 MB for the 24 slots on the crates page. Anything past the slots goes to the overflow list. At 256 × 160 cells with LOD off the map takes 1.1 MB.</p>
+
+<h3>4.4 Schedule (TickSet::Behaviour, after actions)</h3>
+<table><tr><th>Set</th><th>Systems</th></tr>
+<tr><td>DnaSet::Spray</td><td><b>map_ensure_system</b> (new: <code>rebuild</code> on <code>ChunksExposed</code>), spray_system, expire_system</td></tr>
+<tr><td>DnaSet::Take</td><td>take_system</td></tr>
+<tr><td>DnaSet::Age</td><td>age_fetus_system, birth_system, age_creature_system</td></tr></table>
+<p>A <code>DnaMissing</code> message (step, creature, DNA ID) is sent for every failed spray, take and birth. Only logs read it.</p>
+<p><code>DnaMetrics</code> gains <code>failed_sprays</code>, <code>failed_takes</code>, <code>failed_births</code>, <code>missed_takes</code>, <code>overflow</code>, <code>dropped</code> and <code>bytes_per_level</code>. <code>takes</code> still counts only matched samples, so the mean match stays correct.</p>
+
+<h2>5. Genes</h2>
+<table><tr><th>Gene</th><th>New field</th><th>Meaning</th></tr>
+<tr><td>RenderGene</td><td><code>sprite: u16</code>, default 0</td><td>The look variant, for the game to draw later. New element kind <code>Elem::Choice</code>: never mixed, every child gets a fresh random <code>u16</code>.</td></tr>
+<tr><td>VisionGene</td><td><code>long_range: u16</code> (cells), default 0</td><td>Mixed like any number, 0 to 400. If it is larger than <code>range</code>, the creature is built with <code>LongRangeVision</code> (same groups, <code>refine_k</code> 4). Otherwise it has none.</td></tr></table>
+<p>Both fields are optional in species files, so the current files load and their creatures stay the same.</p>
+
+<h2>6. Testbed: the DNA tab</h2>
+<p>The tab can already colour texels by sample count, but the option is off by default and shows neither whose DNA it is nor whether it still exists. The DNA map is now on when the tab opens. The whole 256 × 160 map is on screen, with no zoom or camera. N and seed stay adjustable.</p>
+<ul>
+<li><b>Map views:</b>
+  <b>father</b> (default): each texel in the body colour of the newest sample's father, as bright as its share, so on coarse levels one spray is a larger, dimmer block. A sample whose DNA no longer exists is <b>red</b>.
+  <b>value</b>: the sum of the shares in the texel, from dark to bright green.
+  <b>none</b>.</li>
+<li><b>Ground / Crowd switch</b> for the layer, and a slider that fades between creatures and map.</li>
+<li><b>Level picker 3, 2, 1, 0:</b> sets the level the simulation works at, as planned for the Actions tab. Texels are drawn at their real size.</li>
+<li><b>Hover</b> a texel: its level, and for each sample the DNA ID (such as <code>412v3</code>), the species, its share in percent, the seconds left, and <i>exists</i> or <i>gone</i>.</li>
+<li><b>Selected creature:</b> its DNA ID, and <i>DNA missing</i> when there is none. Its own samples are outlined on the map.</li>
+<li><b>Buttons to try the rules:</b>
+  <i>Remove DNA</i> despawns only the selected creature's DNA. It dies at its next check.
+  <i>Kill</i> despawns the creature with its DNA. Its samples turn red, and any female that takes one fails.
+  Force socialize, drop sample and the overrides stay.</li>
+<li><b>Random DNA delete timer:</b> an on/off switch and an interval slider, 1 to 60 sim seconds. On by default, every 10. Each time it fires, it picks one random living creature that still has its DNA and despawns only that DNA. The health check then sets the creature's Health to 0, so it dies within the check interval. Until then it is ringed red, and if it is a male, his samples are red too. The timer is for the testbed only: its code lives in <code>dna_host.rs</code>, never in dna, stats, sim or game. It follows the speed control, stops on pause and restarts on respawn.</li>
+<li><b>DNA check slider:</b> 30 to 600 ticks.</li>
+<li><b>Metrics:</b> the failed sprays, takes and births, missed takes, DNAs deleted by the timer, deaths from missing DNA, samples alive and gone, overflow and bytes. <b>Log:</b> one line per failure and per timer delete, with the creature and the DNA ID.</li>
+<li>The tab gets a small system that despawns creatures on <code>Died</code>. Today nothing in this tab does that.</li>
+</ul>
+<p><b>Order of work:</b> the level picker uses <code>LodSettings.min_shift</code> from the needs and actions step, which is being built now. The dna code starts after that step is finished.</p>
+
+<h2>7. Files</h2>
+<pre>crates/stats/src/{components,plugin,systems}.rs    DnaRef, dna_check, no_dna       tests/s10_s11.rs  new
+crates/dna/src/world.rs      Sample, DnaMap on LodSlots, map_ensure, spray, expire
+crates/dna/src/repro.rs      dna_of, take, birth
+crates/dna/src/{build,chain,genes,mix,plugin}.rs, Cargo.toml   tests/d17_d26.rs  new
+crates/sim/src/{lifecycle,tuning,metrics,report}.rs            dna_of, stats_dna_check, the new counters
+crates/testbed/src/{dna_host,main}.rs, index.html              README.md of dna and stats</pre>
+<p><code>examples/run.rs</code> of dna prints the new counters and accepts <code>--lod --world 1024 --zoom 6</code>. Output is JSON lines only.</p>
+
+<h2>8. Tests</h2>
+<p>These follow the tests skill: guarantees only, at most 3 frames, fixed set-ups, exact values. LOD-on tests use a 2048² map, zoom 8, camera at cell (1024, 1024). The crates page's D6 to D8 become D22, D25 and D26, because v0 already uses D1 to D16.</p>
+<table><tr><th>Id</th><th>Passes when</th><th>How</th></tr>
+<tr><td>D17</td><td>Insemination fails when the father's DNA is gone</td><td>1 tick. Stamp a male's DNA ID under a ready female, despawn him, spawn another male elsewhere. No <code>Pregnant</code>, sample gone, <code>failed_takes</code> 1, <code>takes</code> 0, the female still ready.</td></tr>
+<tr><td>D18</td><td>A male without DNA sprays nothing</td><td>1 tick. Despawn his DNA, send one spray request: no sample, <code>failed_sprays</code> 1.</td></tr>
+<tr><td>D19</td><td>A female without DNA can't conceive, and the sample stays</td><td>1 tick. <code>failed_takes</code> 1, the sample is still on the map.</td></tr>
+<tr><td>D20</td><td>Birth fails without the mother's DNA or the fetus's</td><td>1 tick per case, fetus just below age 0. No <code>Born</code>, no <code>Pregnant</code>, no fetus entity, <code>failed_births</code> 1.</td></tr>
+<tr><td>D21</td><td><code>DnaRef</code> names the creature's own DNA</td><td>After <code>build_creature</code> the ID holds the DNA given. For a pregnant female, <code>dna_of</code> returns hers and not the fetus's. After a birth the child's ID is the fetus entity.</td></tr>
+<tr><td>D22</td><td>A spray is at every level of its cells, and removal clears them all</td><td>Pure, zone A: the index is in the right texels at levels 3, 2, 1 and 0, and in none after <code>remove</code>.</td></tr>
+<tr><td>D23</td><td>The share, and so the chance, follows the formula</td><td>Pure. A 3 × 3 square inside one texel: 1 per covered cell at level 3, 9/16 at level 1, 9/64 at level 0. On levels 2 to 0 each share is the mean of the 4 finer ones. <code>candidates</code> returns the same values in zones A and D. The roll at share 1 always succeeds and at share 0 never does.</td></tr>
+<tr><td>D24</td><td>Samples survive a camera move</td><td>2 ticks. One sample, camera moved 2 chunks: found at every level its cells now have, and one <code>remove</code> leaves every texel empty.</td></tr>
+<tr><td>D25</td><td>The new genes round-trip and default to 0</td><td>Pure. A file without the fields loads 0 for both. Set values survive DNA → creature → <code>read_back</code>. <code>LongRangeVision</code> exists only when <code>long_range</code> &gt; <code>range</code>.</td></tr>
+<tr><td>D26</td><td>The sprite is not mixed</td><td>Pure. With a fixed seed, <code>Elem::Choice</code> gives the generator's next <code>u16</code>, whatever the parents' values.</td></tr>
+<tr><td>D27</td><td>The map can be used before its first rebuild</td><td>Pure. A map made before the LOD state is built reads as empty. A sample stamped then is found at every level after <code>rebuild</code>.</td></tr>
+<tr><td>S10</td><td>Missing DNA sets Health to 0</td><td>1 tick, <code>dna_check</code> 1, three creatures at Health 80 with regen 0. <code>DnaRef</code> to a despawned entity: Health 0, one <code>Died</code> with cause Health, <code>no_dna</code> 1. <code>DnaRef</code> to a living entity, and no <code>DnaRef</code>: still 80.</td></tr>
+<tr><td>S11</td><td>The check follows its interval</td><td>3 ticks, <code>dna_check</code> 3: a creature without DNA dies on exactly the tick of its slice.</td></tr></table>
+<p><b>v0 tests.</b> D6, D7, D8 and D13 stamp a DNA entity instead of a copy; their asserted values stay. D14 is rewritten: a fourth spray in a cell goes to overflow and is still found, and expiry clears every cell.</p>
+
+<h2>9. Decisions</h2>
+<p><b>DN-D1 Slots 16, 8, 4, 3.</b> You agreed to 8, 6, 4, 3, then asked for longer lists on the lower levels. This doubles level 0, at 34 MB on a 4096² world instead of 17 MB. Changed in rev 2.</p>
+<p><b>DN-D2 After a failed insemination the female stays ready.</b> Agreed.</p>
+<p><b>DN-D3 The value spreads over larger texels, and the chance to take equals the share.</b> As you asked. My addition: a miss leaves the sample on the map, for the reason in section 4.2. To confirm.</p>
+<p><b>DN-D4 The DNA check runs every 300 ticks.</b> Agreed.</p>
+<p><b>DN-D5 Death from missing DNA keeps the cause Health,</b> counted separately as <code>no_dna</code>. Agreed.</p>
+
+<h2>10. Definition of done</h2>
+<ul>
+<li><code>cargo test --workspace --release</code> passes, with D17–D27, S10, S11 and the rewritten D14.</li>
+<li>No <code>Dna</code> is stored in a <code>Sample</code>, and no code searches <code>Children</code> for a DNA.</li>
+<li>A sim run with an existing input file finishes with <code>no_dna</code> 0, and its report shows the failed counters.</li>
+<li>The testbed builds with trunk and runs in the browser on localhost. The DNA tab opens with the DNA map visible and shows samples at each of the 4 levels. <i>Kill</i> on a male turns his samples red, and <i>Remove DNA</i> kills the creature within the interval. With the timer on, one creature loses its DNA at each interval and then dies at its check.</li>
+</ul>
+</body>
+</html>

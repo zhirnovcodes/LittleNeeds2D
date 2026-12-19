@@ -8,12 +8,12 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use serde::{Deserialize, Serialize};
 use bevy_platform::time::Instant;
-use ln_core::{in_slice, ActionId, Decision, SimTick, TickSet, Transform2, VisionResult};
+use ln_core::{in_slice, ActionId, Decision, LongVisionResult, SimTick, TickSet, Transform2, VisionResult};
 use stats::{Dead, StatKind, Stats};
 use vision::{VisionSet, VisionTarget, VisionTargets};
 
 use crate::components::{Advertisers, NeedCurves, NeedsState};
-use crate::score::choose;
+use crate::score::{choose, Seen};
 use crate::NeedsSet;
 
 /// Cadence and thresholds. Defaults: re-score every 15 ticks (0.5 sim s), like vision.
@@ -44,6 +44,8 @@ pub struct NeedsMetrics {
     pub interrupts: u32,
     pub forced: u32,
     pub wander: u32,
+    /// Decisions this tick whose target came from the long-range result.
+    pub long: u32,
     pub ms: f64,
 }
 
@@ -120,6 +122,7 @@ pub fn score_system(
             &Advertisers,
             &VisionTargets,
             Option<&VisionResult>,
+            Option<&LongVisionResult>,
             &mut Decision,
             &mut NeedsState,
         ),
@@ -132,15 +135,20 @@ pub fn score_system(
     let scored = AtomicU32::new(0);
     let forced = AtomicU32::new(0);
     let wander = AtomicU32::new(0);
+    let long = AtomicU32::new(0);
     let empty = VisionResult::default();
-    q.par_iter_mut().for_each(|(e, t, s, c, ads, targets, seen, mut dec, mut st)| {
+    q.par_iter_mut().for_each(|(e, t, s, c, ads, targets, seen, long_seen, mut dec, mut st)| {
         if !st.rescore && !in_slice(e.index_u32(), every, now) {
             return;
         }
-        let seen = seen.unwrap_or(&empty);
-        let (d, was_forced) = choose(ads, targets, seen, s, c, dec.action, t.pos, &cfg);
-        if was_forced {
+        let near = seen.unwrap_or(&empty);
+        let ch = choose(ads, targets, Seen { near, long: long_seen }, s, c, dec.action, t.pos, &cfg);
+        let d = ch.decision;
+        if ch.forced {
             forced.fetch_add(1, Ordering::Relaxed);
+        }
+        if ch.long {
+            long.fetch_add(1, Ordering::Relaxed);
         }
         if d.action == ActionId::WANDER {
             wander.fetch_add(1, Ordering::Relaxed);
@@ -154,6 +162,7 @@ pub fn score_system(
     m.scored = scored.into_inner();
     m.forced = forced.into_inner();
     m.wander = wander.into_inner();
+    m.long = long.into_inner();
     m.ms = t0.elapsed().as_secs_f64() * 1000.0;
 }
 

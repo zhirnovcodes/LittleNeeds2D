@@ -3,7 +3,7 @@
 release = true
 
 [watch]
-watch = ["../core/src", "../maps/src", "../actions/src", "../physics/src", "../pathfinding/src", "../vision/src", "src", "index.html"]
+watch = ["../core/src", "../maps/src", "../actions/src", "../physics/src", "../pathfinding/src", "../vision/src", "../dna/src", "../stats/src", "../creatures/src", "../creatures/assets", "src", "index.html"]
 
 # Runs the workspace tests before every build, with the same command as a full test run, so both share one build
 # (--exclude or -p would change Bevy's features and compile a second copy). A failing test fails the build, by design.

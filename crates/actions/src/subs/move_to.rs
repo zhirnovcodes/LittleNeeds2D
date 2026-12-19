@@ -50,7 +50,7 @@ pub fn enable(goal: Goal, gait: Gait, i: &ActionInput, rng: &mut SimRng) -> (Vec
 }
 
 /// The best of 8 candidates at `dist` in a cone away from `from`. Score: distance from `from`, plus
-/// cover_bonus when grass covers the candidate's texel on this layer's group.
+/// cover_bonus × total presence / 15 at the candidate's finest level on this layer's group.
 fn away_point(i: &ActionInput, from: Vec2, dist: f32) -> Vec2 {
     let mut dir = (i.pos - from).normalize_or_zero();
     if dir == Vec2::ZERO {
@@ -64,8 +64,9 @@ fn away_point(i: &ActionInput, from: Vec2, dist: f32) -> Vec2 {
         let off = (-AWAY_CONE_DEG + k as f32 * step) * PI / 180.0;
         let p = clamp_world(i.world, i.pos + Vec2::from_angle(base + off) * dist);
         let t = texel_of(i.world, p);
-        let covered = !i.color.level3_mask(group, t).is_empty();
-        let score = p.distance(from) + if covered { i.cfg.cover_bonus } else { 0.0 };
+        // Cover is the presence of any colour at the cell's finest level: thin cover counts less.
+        let cover = i.color.at(i.st, group, t).in_range(ln_core::ColorMask::ALL) as f32 / 15.0;
+        let score = p.distance(from) + i.cfg.cover_bonus * cover;
         if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, p));
         }

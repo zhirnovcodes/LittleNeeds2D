@@ -4,8 +4,9 @@
 use arrayvec::ArrayVec;
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use ln_core::{ActionId, ColorMask, Layer, SimRng, Transform2, Vec2, DT};
-use maps::{ColorMap, NutritionMap, WorldSize};
+use ln_core::{ActionId, ColorMask, Layer, LayerGroup, SimRng, Transform2, Vec2, DT};
+use lod::LodState;
+use maps::{ColorMap, NutritionMap, TexRect, WorldSize};
 use pathfinding::Path;
 use physics::MoveIntent;
 use stats::{Bio, Stats};
@@ -174,8 +175,12 @@ pub struct Ctx<'a> {
     pub path: &'a Path,
     pub food: &'a NutritionMap,
     pub color: &'a ColorMap,
+    pub st: &'a LodState,
     pub cfg: &'a ActionsConfig,
     pub world: WorldSize,
+    /// The creature's own footprint and colour (from its Render), for vision's own-paint rule.
+    pub own: TexRect,
+    pub own_colour: Option<(LayerGroup, u8)>,
 }
 
 impl<'a> Ctx<'a> {
@@ -196,7 +201,10 @@ impl<'a> Ctx<'a> {
             path: self.path,
             food: self.food,
             color: self.color,
+            st: self.st,
             world: self.world,
+            own: self.own,
+            own_colour: self.own_colour,
         }
     }
 }

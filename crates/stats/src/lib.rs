@@ -11,7 +11,7 @@ pub mod systems;
 
 use bevy_ecs::schedule::SystemSet;
 
-pub use components::{on_bite, Bio, DangerFlag, Dangers, Dead, Sex, StatKind, StatRates, StatsState, Stats};
+pub use components::{on_bite, Bio, DangerFlag, Dangers, Dead, DnaRef, Sex, StatKind, StatRates, StatsState, Stats};
 pub use messages::{DeathCause, Died};
 pub use plugin::{StatsConfig, StatsMetrics, StatsPlugin};
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod actions_host;
+mod creatures_host;
 mod ai_host;
 mod core_host;
 mod dna_host;
@@ -20,6 +21,7 @@ mod vision_host;
 use std::cell::RefCell;
 
 use actions_host::ActionsHost;
+use creatures_host::CreaturesHost;
 use ai_host::AiHost;
 use dna_host::DnaHost;
 use grass_host::GrassHost;
@@ -56,6 +58,7 @@ enum Tab {
     Ai,
     Grass,
     Lod,
+    Creatures,
 }
 
 struct Host {
@@ -74,6 +77,7 @@ struct Host {
     ai: AiHost,
     grass: GrassHost,
     lod: LodHost,
+    creatures: CreaturesHost,
 }
 
 thread_local! {
@@ -164,6 +168,7 @@ pub fn start() {
         ai: AiHost::new(150, DEFAULT_SEED),
         grass: GrassHost::new(DEFAULT_SEED),
         lod: LodHost::new(2000, DEFAULT_SEED),
+        creatures: CreaturesHost::new(DEFAULT_SEED),
     };
     HOST.with(|h| *h.borrow_mut() = Some(host));
     log::push("info", "testbed started");
@@ -185,6 +190,7 @@ pub fn set_tab(tab: &str) {
             "ai" => Tab::Ai,
             "grass" => Tab::Grass,
             "lod" => Tab::Lod,
+            "creatures" => Tab::Creatures,
             _ => return,
         };
         if t != h.tab {
@@ -202,6 +208,7 @@ pub fn set_tab(tab: &str) {
             h.ai.resumed = true;
             h.grass.resumed = true;
             h.lod.resumed = true;
+            h.creatures.resumed = true;
             log::push("info", format!("tab: {tab}"));
         }
     });
@@ -255,6 +262,10 @@ pub fn frame(lag_ms: f64) {
             h.grass.update();
             true
         }
+        Tab::Creatures => {
+            h.creatures.update();
+            true
+        }
         Tab::Lod => {
             h.lod.update();
             true
@@ -270,7 +281,7 @@ pub fn frame(lag_ms: f64) {
 pub fn set_speed(x: f64) {
     with(|h| {
         let s = speed_of(x);
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app, &mut h.creatures.app] {
             *app.world_mut().resource_mut::<SimSpeed>() = s;
         }
         log::push("info", format!("speed {}", s.label()));
@@ -280,7 +291,7 @@ pub fn set_speed(x: f64) {
 #[wasm_bindgen]
 pub fn set_paused(p: bool) {
     with(|h| {
-        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app] {
+        for app in [&mut h.core.app, &mut h.maps.app, &mut h.physics.app, &mut h.paths.app, &mut h.vision.app, &mut h.stats.app, &mut h.needs.app, &mut h.actions.app, &mut h.dna.app, &mut h.ai.app, &mut h.grass.app, &mut h.lod.app, &mut h.creatures.app] {
             app.world_mut().resource_mut::<SimControl>().paused = p;
         }
         log::push("info", if p { "paused" } else { "running" });
@@ -304,6 +315,7 @@ pub fn step() {
             Tab::Ai => &mut h.ai.app,
             Tab::Grass => &mut h.grass.app,
             Tab::Lod => &mut h.lod.app,
+            Tab::Creatures => &mut h.creatures.app,
         };
         app.world_mut().resource_mut::<SimControl>().step();
     });
@@ -343,6 +355,7 @@ pub fn status() -> String {
             Tab::Ai => (h.ai.entities(), "ai"),
             Tab::Grass => (h.grass.entities(), "grass"),
             Tab::Lod => (h.lod.entities(), "lod"),
+            Tab::Creatures => (h.creatures.entities(), "creatures"),
         };
         let app = match h.tab {
             Tab::Core => &h.core.app,
@@ -357,6 +370,7 @@ pub fn status() -> String {
             Tab::Ai => &h.ai.app,
             Tab::Grass => &h.grass.app,
             Tab::Lod => &h.lod.app,
+            Tab::Creatures => &h.creatures.app,
         };
         let w = app.world();
         let tick = w.resource::<SimTick>().0;
@@ -794,10 +808,28 @@ pub fn needs_set_config(every: u32, idle: f32, stickiness: f32, safety_drop: f32
     with(|h| h.needs.set_config(every, idle, stickiness, safety_drop, food));
 }
 
+/// Level picker: that LOD level (0 coarsest ..= 3 finest) is the finest everywhere on the map.
+#[wasm_bindgen]
+pub fn needs_set_level(level: u32) {
+    with(|h| h.needs.set_level(level));
+}
+
+/// Long-range vision on or off; cells is its range in cells.
+#[wasm_bindgen]
+pub fn needs_set_long(on: bool, cells: u32) {
+    with(|h| h.needs.set_long(on, cells));
+}
+
 /// RGBA bytes, 256 x 160. mode: "species" or "action".
 #[wasm_bindgen]
 pub fn needs_view(mode: &str) -> Vec<u8> {
     with(|h| h.needs.view(mode))
+}
+
+/// RGBA bytes, 256 x 160: the colour map of one group (0 Lower, 1 Higher).
+#[wasm_bindgen]
+pub fn needs_map(group: u32) -> Vec<u8> {
+    with(|h| h.needs.map_view(group))
 }
 
 /// JSON array of every creature: {x, y, size, c (hex), a (action id), dead, sel}. Metres.
@@ -850,10 +882,34 @@ pub fn actions_set_config(queue_below: u32, interrupt: f32, power: f32, bite_int
     with(|h| h.actions.set_config(queue_below, interrupt, power, bite_interval, food_rate, food_nutrition));
 }
 
-/// RGBA bytes, 256 x 160. mode: "species" or "action"; overlay: 0 none, 1 nutrition map, 2 bite map.
+/// Level picker: that LOD level (0 coarsest ..= 3 finest) is the finest everywhere on the map.
 #[wasm_bindgen]
-pub fn actions_view(mode: &str, overlay: u32) -> Vec<u8> {
-    with(|h| h.actions.view(mode, overlay))
+pub fn actions_set_level(level: u32) {
+    with(|h| h.actions.set_level(level));
+}
+
+/// Fading trail of the bite map on or off.
+#[wasm_bindgen]
+pub fn actions_set_trail(on: bool) {
+    with(|h| h.actions.set_trail(on));
+}
+
+/// JSON of one cell (hover): level, bite hurt and want, food, colour buckets. layer: 0 Ground, 1 Crowd. Null outside the map.
+#[wasm_bindgen]
+pub fn actions_inspect(x: u32, y: u32, layer: u32) -> String {
+    with(|h| h.actions.inspect(x, y, layer).to_string())
+}
+
+/// RGBA bytes, 256 x 160: the entities. mode: "species" or "action".
+#[wasm_bindgen]
+pub fn actions_entities(mode: &str) -> Vec<u8> {
+    with(|h| h.actions.entities_view(mode))
+}
+
+/// RGBA bytes, 256 x 160: one map. view: 1 food, 2 bite hurt, 3 bite want, 4 colour; layer: 0 Ground, 1 Crowd.
+#[wasm_bindgen]
+pub fn actions_map(view: u32, layer: u32) -> Vec<u8> {
+    with(|h| h.actions.map_view(view, layer))
 }
 
 /// JSON array of every creature: {x, y, size, c (hex), a (action id or -1), dead, sel}. Metres.
@@ -905,22 +961,58 @@ pub fn dna_set_overrides(match_min: f32, anomaly_chance: f32, anomaly_scale: f32
     with(|h| h.dna.set_overrides(match_min, anomaly_chance, anomaly_scale, new_species_chance, age_speed));
 }
 
-/// RGBA bytes, 256 x 160. overlay: 0 none, 1 sample count per texel.
+/// RGBA bytes of the DNA map, 256 x 160. mode: 0 father, 1 value, 2 none. layer: 0 Ground, 1 Crowd.
 #[wasm_bindgen]
-pub fn dna_view(overlay: u32) -> Vec<u8> {
-    with(|h| h.dna.view(overlay))
+pub fn dna_view(mode: u32, layer: u32) -> Vec<u8> {
+    with(|h| h.dna.view(mode, layer))
 }
 
-/// JSON array of every creature: {x, y, size, c (hex), sex, preg, sel}. Metres.
+/// JSON array of every creature: {x, y, size, c (hex), sex, preg, sel, ring}. Metres.
 #[wasm_bindgen]
 pub fn dna_creatures() -> String {
     with(|h| h.dna.creatures().to_string())
 }
 
-/// JSON of the selected creature (species, sex, age, aged values against the base, chains), or null.
+/// JSON of the selected creature (species, sex, age, aged values against the base, DNA id, chains), or null.
 #[wasm_bindgen]
 pub fn dna_selected() -> String {
     with(|h| h.dna.selected().to_string())
+}
+
+/// Hover: JSON of the cell's level and the samples in its texel (DNA id, species, share, seconds left, state).
+#[wasm_bindgen]
+pub fn dna_inspect(x: u32, y: u32, layer: u32) -> String {
+    with(|h| h.dna.inspect(x, y, layer).to_string())
+}
+
+/// The level picker: 0 (coarsest) to 3 (finest).
+#[wasm_bindgen]
+pub fn dna_set_level(level: u32) {
+    with(|h| h.dna.set_level(level));
+}
+
+/// Remove DNA: despawns only the selected creature's DNA.
+#[wasm_bindgen]
+pub fn dna_remove_dna() {
+    with(|h| h.dna.remove_dna());
+}
+
+/// Kill: despawns the selected creature with its DNA.
+#[wasm_bindgen]
+pub fn dna_kill() {
+    with(|h| h.dna.kill());
+}
+
+/// The random DNA delete timer: on or off, and its interval in sim seconds (1 to 60).
+#[wasm_bindgen]
+pub fn dna_set_timer(on: bool, seconds: f32) {
+    with(|h| h.dna.set_timer(on, seconds));
+}
+
+/// The DNA check's interval in ticks (30 to 600).
+#[wasm_bindgen]
+pub fn dna_set_check(ticks: u32) {
+    with(|h| h.dna.set_check(ticks));
 }
 
 fn main() {}
@@ -1074,4 +1166,59 @@ pub fn vision_long() -> String {
 #[wasm_bindgen]
 pub fn stats_comfort() -> String {
     with(|h| h.stats.comfort().to_string())
+}
+
+/// Creatures tab: orders the action towards the target after rebuilding the scene (Run action).
+#[wasm_bindgen]
+pub fn creatures_run() {
+    with(|h| h.creatures.run());
+}
+
+/// Creature (one of the five names) and sex ("female" or "male"). Resets the scene; another creature gets the action's
+/// default target and distance. Returns JSON {target, distance}.
+#[wasm_bindgen]
+pub fn creatures_set_creature(name: &str, sex: &str) -> String {
+    with(|h| h.creatures.set_creature(name, sex).to_string())
+}
+
+/// Action id (0 to 8). Sets its default target and distance and resets the scene. Returns JSON {target, distance}.
+#[wasm_bindgen]
+pub fn creatures_set_action(action: u32) -> String {
+    with(|h| h.creatures.set_action(action).to_string())
+}
+
+/// Target by name (minnow, carp, pike, snail, crayfish, algae, corpse, poop or point). Resets the scene.
+#[wasm_bindgen]
+pub fn creatures_set_target(name: &str) {
+    with(|h| h.creatures.set_target(name));
+}
+
+/// Edge-to-edge distance in metres (0.2 to 6). Resets the scene.
+#[wasm_bindgen]
+pub fn creatures_set_distance(metres: f32) {
+    with(|h| h.creatures.set_distance(metres));
+}
+
+/// LOD of the page's sprites: 3 finest (32 px) .. 0 coarsest (4 px). Drawing only.
+#[wasm_bindgen]
+pub fn creatures_set_lod(level: u32) {
+    with(|h| h.creatures.set_lod(level));
+}
+
+/// The five types as JSON: name, title, description, sprite variants, and the action ids each uses.
+#[wasm_bindgen]
+pub fn creatures_types() -> String {
+    with(|h| h.creatures.types_json().to_string())
+}
+
+/// The scene as JSON: creature, target body or point, rings, result line, distance, sim time.
+#[wasm_bindgen]
+pub fn creatures_scene() -> String {
+    with(|h| h.creatures.scene().to_string())
+}
+
+/// RGBA bytes of a creature's sprite at a LOD level (3 to 0), multiplied by the colour (r, g, b). Side = sqrt(len / 4).
+#[wasm_bindgen]
+pub fn creatures_sprite(name: &str, lod: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
+    CreaturesHost::sprite_pixels(name, lod, (r, g, b))
 }

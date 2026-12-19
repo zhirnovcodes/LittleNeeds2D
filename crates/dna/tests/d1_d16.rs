@@ -6,18 +6,18 @@ use std::time::Duration;
 use actions::{SpawnKind, SpawnRequest};
 use bevy_app::{App, Last};
 use bevy_ecs::entity::Entity;
-use bevy_ecs::hierarchy::{ChildOf, Children};
+use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Commands, Resource, ResMut, World};
 use bevy_ecs::world::CommandQueue;
 use bevy_math::{Mat4, Vec2, Vec4};
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{Curve, CorePlugin, Layer, Render, SimRng, SimTick, Transform2};
+use ln_core::{Curve, CorePlugin, IVec2, Layer, Lod, Render, SimRng, SimTick, Transform2};
 use maps::grid::{TexRect, WorldSize};
 use maps::{CollisionLayer, ComfortSource, Edible, MapsPlugin};
 use needs::{Advertisers, NeedCurves};
 use physics::{Dynamic, RigidBody};
-use stats::{Bio as StatsBio, Dangers, Dead, Sex, StatRates, Stats};
+use stats::{Bio as StatsBio, Dangers, Dead, DnaRef, Sex, StatRates, Stats};
 use vision::{NearSightedVision, VisionTargets};
 
 use actions::ActionRates;
@@ -32,6 +32,7 @@ use dna::mix::{match_score, mix};
 use dna::repro::{Born, Fertile, Fetus, Pregnant};
 use dna::species::{load_species, parse_species, SpeciesBorn, SpeciesId, SpeciesRegistry};
 use dna::world::DnaMap;
+use lod::{LodSettings, LodState, Viewport};
 use dna::{DnaConfig, DnaMetrics, DnaPlugin};
 
 const TICK_NS: u64 = 33_333_334;
@@ -139,14 +140,27 @@ fn with_genetics(mut d: Dna, f: impl FnOnce(&mut GeneticsGene)) -> Dna {
     d
 }
 
-/// Puts a spray sample of `dna` on the 3x3 texels around `pos` (Ground layer).
-fn put_sample(app: &mut App, dna: Dna, pos: Vec2, expires: u64) -> u32 {
+/// The DNA entity of a creature (its DnaRef).
+fn dna_id(app: &App, creature: Entity) -> Entity {
+    app.world().get::<DnaRef>(creature).expect("creature has a DnaRef").0
+}
+
+/// Puts a spray sample of the DNA entity `dna` on the 3x3 texels around `pos` (Ground layer). LOD off. One tick runs
+/// first, so the LOD state is built (Startup) and the map sized.
+fn put_sample(app: &mut App, dna: Entity, pos: Vec2, expires: u64) -> u32 {
+    run_ticks(app, 1);
     let c = ln_core::to_texel(pos);
     let rect = TexRect { x0: c.x - 1, y0: c.y - 1, x1: c.x + 2, y1: c.y + 2 };
+    let st = app.world().resource::<LodState>().clone();
     app.world_mut()
         .resource_mut::<DnaMap>()
-        .stamp(dna, rect, CollisionLayer::Ground, expires)
+        .stamp(&st, dna, rect, CollisionLayer::Ground, expires)
         .expect("sample on the map")
+}
+
+/// LOD off: one level-3 texture over the world.
+fn lod_off() -> LodState {
+    LodState::build(&LodSettings::default(), WorldSize::V0, &Viewport::default())
 }
 
 // ---- D1 -----------------------------------------------------------------------------------------
@@ -251,7 +265,7 @@ fn d3_despawn_takes_dna_and_fetus() {
 
     let mut gone: Vec<Entity> = Vec::new();
     for owner in [solo, mother] {
-        gone.extend(world.get::<Children>(owner).unwrap().iter().copied());
+        gone.push(world.get::<DnaRef>(owner).unwrap().0);
         gone.push(owner);
     }
     gone.push(fetus);
@@ -323,11 +337,12 @@ fn d6_dna_half_sprays_become_samples() {
 fn d7_blind_take_one_sample_one_female() {
     let mut app = app(1);
     let pos = Vec2::new(10.0, 10.0);
-    let _male = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
+    let male = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
     let _other = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
     let a = spawn(app.world_mut(), minnow(), Sex::Female, pos, 0.0);
     let b = spawn(app.world_mut(), minnow(), Sex::Female, pos, 0.0);
-    put_sample(&mut app, minnow(), pos, 100_000);
+    let id = dna_id(&app, male);
+    put_sample(&mut app, id, pos, 100_000);
     run_ticks(&mut app, 1);
     let pregnant = [a, b].iter().filter(|&&e| app.world().get::<Pregnant>(e).is_some()).count();
     assert_eq!(pregnant, 1, "exactly one female is pregnant");
@@ -343,7 +358,9 @@ fn d8_wrong_female_rejects_the_sample() {
     let mut app = app(1);
     let pos = Vec2::new(10.0, 10.0);
     let pike_f = spawn(app.world_mut(), pike(), Sex::Female, pos, 0.0);
-    put_sample(&mut app, minnow(), pos, 100_000);
+    let donor = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
+    let id = dna_id(&app, donor);
+    put_sample(&mut app, id, pos, 100_000);
     run_ticks(&mut app, 1);
     assert!(app.world().get::<Pregnant>(pike_f).is_none());
     assert_eq!(app.world().resource::<DnaMap>().alive(), 0, "the sample is gone");
@@ -526,7 +543,9 @@ fn d12_new_species() {
     let mut app = app(1);
     let pos = Vec2::new(10.0, 10.0);
     let female = spawn(app.world_mut(), mother.clone(), Sex::Female, pos, 0.0);
-    put_sample(&mut app, minnow(), pos, 100_000);
+    let donor = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
+    let id = dna_id(&app, donor);
+    put_sample(&mut app, id, pos, 100_000);
     run_ticks(&mut app, 1);
     let m = metrics(&app);
     assert_eq!(m.new_species, 1, "{m:?}");
@@ -546,7 +565,9 @@ fn d13_pregnancy_and_birth() {
     let mut app = app(1);
     let pos = Vec2::new(12.0, 8.0);
     let mother = spawn(app.world_mut(), minnow(), Sex::Female, pos, 0.0);
-    put_sample(&mut app, minnow(), pos, 1_000_000);
+    let donor = spawn(app.world_mut(), minnow(), Sex::Male, pos, 0.0);
+    let id = dna_id(&app, donor);
+    put_sample(&mut app, id, pos, 1_000_000);
     run_ticks(&mut app, 1);
     let fetus = app.world().get::<Pregnant>(mother).expect("pregnant").fetus;
     let gestation = AgingGene::from_mat(&mat_of(&minnow(), ChainKind::Aging, 0)).gestation;
@@ -575,30 +596,34 @@ fn d13_pregnancy_and_birth() {
 
 // ---- D14 ----------------------------------------------------------------------------------------
 
-/// D14: a fourth spray in a cell replaces the oldest slot; an expired sample is cleared from every cell it covered.
+/// D14: a fourth sample in one cell goes to the overflow list and is still found there; expiry clears every cell it
+/// covered, at every level it had.
 #[test]
-fn d14_three_slots_and_expiry() {
-    let ws = WorldSize::V0;
-    let d = minnow();
-    let mut map = DnaMap::new(ws);
+fn d14_overflow_is_found_and_expiry_clears() {
+    let st = lod_off();
+    let mut world = World::new();
+    let donor = world.spawn_empty().id();
+    let mut map = DnaMap::new(&st);
     let single = TexRect { x0: 20, y0: 20, x1: 21, y1: 21 };
-    let ids: Vec<u32> = (0..4).map(|_| map.stamp(d.clone(), single, CollisionLayer::Ground, 1_000).unwrap()).collect();
-    let codes: Vec<u32> = map.layers[0].get(20, 20).iter().map(|c| c - 1).collect();
-    assert_eq!(codes.len(), 3);
-    assert!(!codes.contains(&ids[0]), "the oldest slot was replaced");
-    assert!(codes.contains(&ids[1]) && codes.contains(&ids[2]) && codes.contains(&ids[3]));
+    for _ in 0..4 {
+        map.stamp(&st, donor, single, CollisionLayer::Ground, 1_000).unwrap();
+    }
+    let stamps: Vec<u64> = map.samples_in(CollisionLayer::Ground, Lod::L3, IVec2::new(20, 20)).map(|s| s.stamp).collect();
+    assert_eq!(stamps.len(), 4, "all four samples are found in the cell");
+    assert_eq!(map.overflow(), 1, "the fourth sample is in the overflow list");
 
-    let mut map = DnaMap::new(ws);
+    let mut map = DnaMap::new(&st);
     let wide = TexRect { x0: 30, y0: 30, x1: 33, y1: 33 };
-    let id = map.stamp(d.clone(), wide, CollisionLayer::Ground, 10).unwrap();
-    assert_eq!(map.expire(9), 0);
-    assert_eq!(map.expire(10), 1);
+    map.stamp(&st, donor, wide, CollisionLayer::Ground, 10).unwrap();
+    assert_eq!(map.expire(&st, 9), 0);
+    assert_eq!(map.expire(&st, 10), 1);
     for x in 30..33 {
         for y in 30..33 {
-            assert!(map.layers[0].get(x, y).iter().all(|&c| c != id + 1), "cell ({x},{y}) cleared");
+            assert_eq!(map.samples_in(CollisionLayer::Ground, Lod::L3, IVec2::new(x, y)).count(), 0, "cell ({x},{y}) cleared");
         }
     }
     assert_eq!(map.alive(), 0);
+    assert_eq!(map.overflow(), 0);
 }
 
 // ---- D15 ----------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 //! route), and the run system (one chain per creature, in parallel).
 
 use arrayvec::ArrayVec;
-use bevy_app::{App, FixedUpdate, Plugin};
+use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Added, Commands, Local, Query, Res, ResMut, Without};
 use bevy_ecs::resource::Resource;
@@ -10,13 +10,14 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_platform::time::Instant;
 use serde::{Deserialize, Serialize};
 use bevy_utils::Parallel;
-use ln_core::{Decision, RngSeeder, SimRng, SimTick, Transform2, TickSet, DT};
-use maps::{collision_of, ColorMap, MapsSet, NutritionMap, WorldSize};
+use ln_core::{Decision, Render, RngSeeder, SimRng, SimTick, Transform2, TickSet, DT};
+use lod::{lod_init_system, LodState};
+use maps::{collision_of, footprint, ColorMap, MapsSet, NutritionMap, WorldSize};
 use pathfinding::{NavConfig, Path, PathRequest, PathSet, PathStatus};
 use physics::{MoveIntent, PhysicsConfig};
 use stats::{Bio, Dead, StatKind, Stats};
 
-use crate::bite::{apply_creatures_system, apply_food_system, despawn_eaten_system, emit_spawns_system, stamp_system, BiteMap, Gathered, SpawnRequest};
+use crate::bite::{apply_creatures_system, apply_food_system, bite_ensure_system, despawn_eaten_system, emit_spawns_system, stamp_system, BiteMap, Gathered, SpawnRequest};
 use crate::chain::{advance, ActionChain, Counts, Ctx, Emit};
 use crate::ids::COUNT;
 use crate::rates::ActionRates;
@@ -119,6 +120,10 @@ pub struct ActionsMetrics {
     /// Actions stopped by the cancel timeout.
     pub cancel_timeouts: u32,
     pub bites: u32,
+    /// Bites this tick by the level of their cell (hi level), 0..=3.
+    pub bites_per_level: [u32; 4],
+    /// Bytes of the bite map per level (hurt and want, both collision layers).
+    pub bytes_bite: [usize; 4],
     pub kills: u32,
     pub ms_run: f64,
     pub ms_bite: f64,
@@ -149,12 +154,14 @@ impl Plugin for ActionsPlugin {
         assert!(app.world().contains_resource::<PhysicsConfig>(), "ActionsPlugin needs PhysicsPlugin");
         assert!(app.world().contains_resource::<NavConfig>(), "ActionsPlugin needs PathfindingPlugin");
         assert!(app.world().contains_resource::<RngSeeder>(), "ActionsPlugin needs CorePlugin (RngSeeder)");
-        let ws = *app.world().resource::<WorldSize>();
+        // The textures start empty; bite_ensure_system sizes them from the LOD state at Startup (as maps does) and after
+        // every reallocation.
+        let bites = BiteMap::new(&LodState::default());
         let seed = app.world_mut().resource_mut::<RngSeeder>().make().next_u64();
         app.insert_resource(ActionsConfig::default())
             .init_resource::<ActionsMetrics>()
             .insert_resource(ActionsSeed(seed))
-            .insert_resource(BiteMap::new(ws))
+            .insert_resource(bites)
             .init_resource::<Gathered>()
             .add_message::<SpawnRequest>()
             .configure_sets(
@@ -164,7 +171,8 @@ impl Plugin for ActionsPlugin {
                     .in_set(TickSet::Behaviour),
             )
             .configure_sets(FixedUpdate, ActionSet::Attach.after(PathSet::Follow).after(MapsSet::Nutrition))
-            .add_systems(FixedUpdate, attach_system.in_set(ActionSet::Attach))
+            .add_systems(Startup, bite_ensure_system.after(lod_init_system))
+            .add_systems(FixedUpdate, (bite_ensure_system, attach_system).chain().in_set(ActionSet::Attach))
             .add_systems(FixedUpdate, run_system.in_set(ActionSet::Run))
             .add_systems(FixedUpdate, stamp_system.in_set(ActionSet::Stamp))
             .add_systems(
@@ -215,20 +223,21 @@ pub fn run_system(
     nut: Res<NutritionMap>,
     color: Res<ColorMap>,
     gathered: Res<Gathered>,
+    st: Res<LodState>,
     mut metrics: ResMut<ActionsMetrics>,
     mut tally: Local<Parallel<Tally>>,
     mut q: Query<
-        (Entity, &Transform2, &mut Stats, &Bio, &ActionRates, &Path, &mut ActionChain, &mut MoveIntent, &mut PathRequest, Option<&mut Decision>),
+        (Entity, &Transform2, &mut Stats, &Bio, &ActionRates, &Path, &mut ActionChain, &mut MoveIntent, &mut PathRequest, Option<&mut Decision>, Option<&Render>),
         Without<Dead>,
     >,
 ) {
     let t0 = Instant::now();
     let (ws, cfg) = (*ws, *cfg);
-    let (nut, color) = (&*nut, &*color);
+    let (nut, color, st) = (&*nut, &*color, &*st);
     let base = seed.0 ^ tick.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let g = &*gathered;
     let tl = &*tally;
-    q.par_iter_mut().for_each(|(e, t, mut s, bio, rates, path, mut chain, mut mi, mut pr, dec)| {
+    q.par_iter_mut().for_each(|(e, t, mut s, bio, rates, path, mut chain, mut mi, mut pr, dec, render)| {
         let mut rng = SimRng::derive(base, e.index_u32());
         let mut out = Emit::default();
         {
@@ -241,8 +250,11 @@ pub fn run_system(
                 path,
                 food: nut,
                 color,
+                st,
                 cfg: &cfg,
                 world: ws,
+                own: footprint(t.pos, t.size, ws),
+                own_colour: render.map(|r| (t.layer.group(), r.bucket())),
             };
             advance(&mut chain, &ctx, &mut rng, &mut out);
         }
@@ -306,6 +318,7 @@ pub fn run_system(
     metrics.skipped = sum.counts.skipped;
     metrics.cancel_timeouts = sum.counts.cancel_timeouts;
     metrics.bites = 0;
+    metrics.bites_per_level = [0; 4];
     metrics.kills = 0;
     metrics.ms_bite = 0.0;
     metrics.ms_run = t0.elapsed().as_secs_f64() * 1000.0;

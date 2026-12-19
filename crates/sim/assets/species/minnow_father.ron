@@ -1,10 +1,10 @@
 // Father file for the sim pond: minnow_mother.ron with a slightly smaller, bluer body. Readable fields: each chain is converted to its matrix by load_species.
 (
     name: "minnow",
-    bio: (max_speed: 1.2, metabolism: 1.0, recovery: 1.0, size: 5.6, layer: Ground),
-    body: (density: 1.0, cover: Ground, inertia: 1.0, friction: 2.0),
-    vision: (range: 15, sees: Lower),
-    render: (color: (r: 112, g: 165, b: 205, a: 255)),
+    bio: (max_speed: 1.2, metabolism: 1.0, recovery: 1.0, size: 5.6, layer: Crowd),
+    body: (density: 1.0, cover: Crowd, inertia: 1.0, friction: 2.0),
+    vision: (range: 15, sees: Both),
+    render: (color: (r: 84, g: 112, b: 224, a: 255)),
     stat_rates: (
         safety_recover: 2.0,
         social_decay: 0.2,
@@ -43,25 +43,25 @@
         poop_energy: 1.0,
     ),
     advertisers: [
-        // Eat: green weed on the lower layer.
-        (action: 2, gene: (hue: Some((min: 420, max: 600)), val_min: 50, val_max: 255, grey: false, group: Some(Lower), deltas: [(Satiety, 40.0)], atten: 6.0, full_count: 12, force_at: Some(0.9))),
-        // Socialize: its own kind (blue-silver), on the lower layer.
-        (action: 6, gene: (hue: Some((min: 990, max: 1060)), val_min: 120, val_max: 255, grey: false, group: Some(Lower), deltas: [(Social, 40.0)], atten: 8.0, full_count: 6, force_at: None)),
+        // Eat: algae (dark green) on the lower layer.
+        (action: 2, gene: (hue: Some((min: 519, max: 579)), val_min: 75, val_max: 108, grey: false, group: Some(Lower), deltas: [(Satiety, 40.0)], atten: 6.0, full_count: 12, force_at: Some(0.9))),
+        // Socialize: its own kind (blue), on the higher layer.
+        (action: 6, gene: (hue: Some((min: 958, max: 1018)), val_min: 160, val_max: 255, grey: false, group: Some(Higher), deltas: [(Social, 40.0)], atten: 8.0, full_count: 6, force_at: None)),
         // Sleep: self-advertised.
         (action: 8, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Energy, 40.0)], atten: 1.0, full_count: 1, force_at: None)),
         // Toilet: self-advertised, resets Toilet.
         (action: 7, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Toilet, -100.0)], atten: 1.0, full_count: 1, force_at: Some(0.95))),
-        // Flee: the pike (orange) on the lower layer; the drop of Safety is what the pike does to a minnow.
-        (action: 4, gene: (hue: Some((min: 60, max: 200)), val_min: 100, val_max: 255, grey: false, group: Some(Lower), deltas: [(Safety, 60.0)], atten: 6.0, full_count: 1, force_at: None)),
+        // Flee: the pike (crimson) on the higher layer; the drop of Safety is what the pike does to a minnow.
+        (action: 4, gene: (hue: Some((min: 1397, max: 1457)), val_min: 160, val_max: 255, grey: false, group: Some(Higher), deltas: [(Safety, 60.0)], atten: 6.0, full_count: 1, force_at: None)),
     ],
     dangers: [
-        // A pike (orange) on the lower layer.
-        (tag: 0, gene: (hue: Some((min: 60, max: 200)), val_min: 100, val_max: 255, grey: false, group: Lower, value: 70.0, atten: 6.0)),
+        // A pike (crimson) on the higher layer.
+        (tag: 0, gene: (hue: Some((min: 1397, max: 1457)), val_min: 160, val_max: 255, grey: false, group: Higher, value: 70.0, atten: 6.0)),
     ],
     poop: (size: 4.0, color: (r: 90, g: 60, b: 30, a: 255), nutrition: 40.0, comfort: 0.2),
     genetics: (match_min: 0.6, anomaly_chance: 0.05, anomaly_scale: 0.2, new_species_chance: 0.01, species_jump: 3.0, male_ratio: 0.5),
     male: (spray_social: 60.0, spray_every: 2.0, spray_size: 3, sample_life: 60.0, size_mul: 1.0, tint: (r: 200, g: 200, b: 255, a: 255), tint_w: 0.2),
-    female: (cooldown: 30.0, size_mul: 1.0, tint: (r: 255, g: 180, b: 180, a: 255), tint_w: 0.2),
+    female: (cooldown: 30.0, size_mul: 1.0, tint: (r: 225, g: 185, b: 235, a: 255), tint_w: 0.2),
     aging: (gestation: 20.0, lifespan: 300.0),
     need_ai: (cancel_margin: 0.2),
     age_curves: [

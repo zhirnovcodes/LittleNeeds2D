@@ -59,6 +59,7 @@ impl LodConfig {
             zoom_max: self.zoom_max,
             screen_px: UVec2::new(self.screen[0], self.screen[1]),
             chunk: self.chunk,
+            min_shift: 0,
         }
     }
 }

@@ -10,21 +10,24 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::TimePlugin;
+use lod::{LodSettings, LodState};
 use ln_core::{
-    ActionId, ColorRange, Curve, CorePlugin, Decision, HueSpan, Layer, LayerGroup, Render, Rgba8, SimRng,
-    SimTick, TickSet, Transform2, Vec2, VisionResult, DT, TICK_HZ,
+    ActionId, ColorRange, Curve, CorePlugin, Decision, HueSpan, IVec2, Layer, LayerGroup, LongVisionResult, Render, Rgba8, SimRng,
+    SimTick, TickSet, Transform2, Vec2, VisionResult, DT, TEXELS_PER_METRE, TICK_HZ,
 };
-use maps::{footprint, MapStatic, MapsPlugin, WorldSize};
+use maps::{footprint, ColorMap, MapStatic, MapsPlugin, WorldSize};
 use needs::{
-    color_weight, dist_weight, find_hit, score, stat_weight, urgency, Advertiser, Advertisers, LookFor, NeedCurves,
+    color_weight, dist_weight, find_hit, score, stat_weight, urgency, Advertiser, Advertisers, LookFor, NeedCurves, Seen,
     NeedsConfig, NeedsMetrics, NeedsPlugin, NeedsSet,
 };
 use physics::scenario::spawn_body;
 use physics::{MoveIntent, PhysicsPlugin};
 use serde_json::{json, Value};
 use stats::{on_bite, Bio, DangerFlag, Dangers, Dead, Died, Sex, StatKind, StatRates, Stats, StatsPlugin, StatsSet};
-use vision::{Groups, NearSightedVision, VisionTarget, VisionTargets};
+use vision::{Groups, LongRangeVision, NearSightedVision, VisionTarget, VisionTargets};
 
+use crate::lod_host::whole_map;
+use crate::vision_host::presence_colour;
 use crate::{despawn_all, hex_of, log};
 
 const WORLD_W_M: f32 = 25.6;
@@ -130,6 +133,10 @@ struct Corpse {
 /// The action last tick, to count changes (flip rate).
 #[derive(Component, Clone, Copy)]
 struct LastAction(ActionId);
+
+/// The creature's own `atten` per advertiser, kept while the page's long-range switch raises them.
+#[derive(Component)]
+struct OwnAtten(Vec<f32>);
 
 #[derive(Resource, Default)]
 struct Selected(Option<Entity>);
@@ -441,12 +448,6 @@ fn flow_system(
     }
 }
 
-/// Lerp of two colours by t in 0..=1.
-fn lerp_px(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 4] {
-    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
-    [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), 255]
-}
-
 pub struct NeedsHost {
     pub app: App,
     pub resumed: bool,
@@ -459,7 +460,8 @@ impl NeedsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, lod: whole_map().0, ..MapsPlugin::default() })
+            .insert_resource(whole_map().1)
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(vision::VisionPlugin)
             .add_plugins(StatsPlugin)
@@ -478,6 +480,8 @@ impl NeedsHost {
             .add_systems(FixedUpdate, effects_system.after(act_system).in_set(TickSet::Behaviour))
             .add_systems(FixedUpdate, flow_system.after(NeedsSet::Score).in_set(TickSet::Behaviour))
             .add_systems(FixedUpdate, (death_system, corpse_system).after(StatsSet::Health));
+        // Startup allocates the LOD textures: run it now, so reads before the first tick see the textures.
+        app.world_mut().run_schedule(bevy_app::Startup);
         let mut host = NeedsHost { app, resumed: true, n, seed };
         host.respawn(n, seed);
         host
@@ -531,6 +535,39 @@ impl NeedsHost {
         *self.app.world_mut().resource_mut::<Selected>() = Selected(None);
     }
 
+    /// The level picker: the finest level everywhere on the map (min_shift = 3 - level). The LOD settings change goes
+    /// through the settings-changed path, so the textures refill on the next tick.
+    pub fn set_level(&mut self, level: u32) {
+        let min_shift = 3 - level.min(3) as u8;
+        self.app.world_mut().resource_mut::<LodSettings>().min_shift = min_shift;
+    }
+
+    /// Long-range vision for the selected creature, out to `cells` cells; off removes it. While it is on, the
+    /// advertisers that look for something (except Flee) reach as far as the creature sees: with their own `atten`
+    /// of 3 to 4 m, about the near range, a target found only by the long scan scores 0 or close to it.
+    pub fn set_long(&mut self, on: bool, cells: u32) {
+        let Some(e) = self.app.world().resource::<Selected>().0 else { return };
+        let mut ec = self.app.world_mut().entity_mut(e);
+        let Some(mut ads) = ec.get::<Advertisers>().cloned() else { return };
+        let own: Vec<f32> = match ec.get::<OwnAtten>() {
+            Some(o) => o.0.clone(),
+            None => ads.0.iter().map(|a| a.atten).collect(),
+        };
+        let cells = cells.clamp(1, 1000);
+        for (a, &own) in ads.0.iter_mut().zip(&own) {
+            let far = on && a.look_for.is_some() && a.action != FLEE;
+            a.atten = if far { own.max(cells as f32 / TEXELS_PER_METRE) } else { own };
+        }
+        ec.insert(ads);
+        if on {
+            ec.insert((LongRangeVision { range: cells as u16, groups: Groups::Both, refine_k: 8 }, OwnAtten(own)));
+        } else {
+            ec.remove::<OwnAtten>();
+            ec.remove::<LongRangeVision>();
+            ec.remove::<LongVisionResult>();
+        }
+    }
+
     /// Live config from the page: the re-score interval, idle threshold, stickiness, Safety drop, food per sim s.
     pub fn set_config(&mut self, every: u32, idle: f32, stickiness: f32, safety_drop: f32, food: f32) {
         let w = self.app.world_mut();
@@ -563,6 +600,7 @@ impl NeedsHost {
         json!({
             "alive": alive,
             "per_action": per_action.iter().enumerate().map(|(i, n)| (ACTION_NAMES[i].to_string(), json!(n))).collect::<serde_json::Map<String, Value>>(),
+            "long_tick": m.long,
             "flips_per_s": per_s(2),
             "interrupts_per_s": per_s(0),
             "forced_per_s": per_s(1),
@@ -593,7 +631,8 @@ impl NeedsHost {
     }
 
     /// The selected creature: stats, its current decision, the score table per advertiser (colorW, statW, distW,
-    /// W, winner, forced) and the action strip.
+    /// W, winner, forced, source: near, long, unseen or self) and the action strip. `target_long`: the target
+    /// came from the long-range result (its line is drawn dashed).
     pub fn selected(&self) -> Value {
         let w = self.app.world();
         let Some(e) = w.resource::<Selected>().0 else { return Value::Null };
@@ -607,14 +646,20 @@ impl NeedsHost {
         ) else {
             return Value::Null;
         };
-        let seen = w.get::<VisionResult>(e);
         let empty = VisionResult::default();
-        let seen = seen.unwrap_or(&empty);
+        let seen = Seen { near: w.get::<VisionResult>(e).unwrap_or(&empty), long: w.get::<LongVisionResult>(e) };
         let table: Vec<Value> = ads
             .0
             .iter()
             .map(|a| {
-                let hit = a.look_for.as_ref().and_then(|lf| find_hit(lf.color.to_mask(), lf.group, targets, seen));
+                let found = a.look_for.as_ref().and_then(|lf| find_hit(lf.color.to_mask(), lf.group, targets, seen));
+                let hit = found.map(|x| x.0);
+                let source = match (a.look_for.is_some(), found) {
+                    (false, _) => "self",
+                    (true, Some((h, true))) if h.nearest.is_some() => "long",
+                    (true, Some((h, false))) if h.nearest.is_some() => "near",
+                    _ => "unseen",
+                };
                 let forced = match (a.force_at, a.deltas.first()) {
                     (Some(f), Some(&(k, _))) => urgency(curves, k, s.get(k)) >= f,
                     _ => false,
@@ -622,6 +667,7 @@ impl NeedsHost {
                 json!({
                     "action": ACTION_NAMES.get(a.action.0 as usize).copied().unwrap_or("?"),
                     "self": a.look_for.is_none(),
+                    "source": source,
                     "colorW": color_weight(a, hit),
                     "statW": stat_weight(a, s, curves),
                     "distW": dist_weight(a, hit),
@@ -641,7 +687,9 @@ impl NeedsHost {
             "target": [d.target.x, d.target.y],
             "score": d.score,
             "stats": s.0,
+            "long_range": w.get::<LongRangeVision>(e).map(|l| l.range),
             "table": table,
+            "target_long": target_is_long(w, e),
             "hist": hist.iter().copied().collect::<Vec<u8>>(),
         })
     }
@@ -672,6 +720,26 @@ impl NeedsHost {
         pic
     }
 
+    /// RGBA bytes, 256 x 160: the colours vision reads in one group (0 Lower, 1 Higher), at each cell's finest level.
+    pub fn map_view(&self, group: u32) -> Vec<u8> {
+        let w = self.app.world();
+        let ws = *w.resource::<WorldSize>();
+        let (map, st) = (w.resource::<ColorMap>(), w.resource::<LodState>());
+        let group = if group == 0 { LayerGroup::Lower } else { LayerGroup::Higher };
+        let mut pic = Vec::with_capacity((ws.w * ws.h * 4) as usize);
+        for (x, y) in ws.rect().cells() {
+            pic.extend_from_slice(&presence_colour(map.at(st, group, IVec2::new(x as i32, y as i32))));
+        }
+        pic
+    }
+}
+
+/// True when the creature's current decision aims at something only its long-range result sees.
+fn target_is_long(w: &World, e: Entity) -> bool {
+    let (Some(d), Some(targets)) = (w.get::<Decision>(e), w.get::<VisionTargets>(e)) else { return false };
+    let empty = VisionResult::default();
+    let seen = Seen { near: w.get::<VisionResult>(e).unwrap_or(&empty), long: w.get::<LongVisionResult>(e) };
+    !d.target_mask.is_empty() && find_hit(d.target_mask, d.target_layer.group(), targets, seen).is_some_and(|(_, long)| long)
 }
 
 /// Three logs (+ on Ground, MapStatic): the rest spots for prey.

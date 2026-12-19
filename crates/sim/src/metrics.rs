@@ -112,6 +112,8 @@ pub struct Recorder {
     pub pregnancies: u64,
     pub new_species: Vec<(String, [String; 2])>,
     pub poop_dropped: u64,
+    /// Deaths the DNA check caused (the creature's DnaRef named no DNA), cumulative.
+    pub no_dna: u64,
     pub food: FoodLedger,
     pub actions: ActionTotals,
     pub ms_sum: [f64; 8],
@@ -336,6 +338,7 @@ pub fn record_tick(world: &mut World) {
         world.resource::<DnaMetrics>().ms,
         world.resource::<StatsMetrics>().ms,
     ];
+    let no_dna_now = world.resource::<StatsMetrics>().no_dna;
     let live_pop: Vec<u32> = counts.clone();
     let max_entities_now = entities;
     let speed_now = world.resource::<SimSettings>().speed;
@@ -344,6 +347,7 @@ pub fn record_tick(world: &mut World) {
         let mut rec = world.resource_mut::<Recorder>();
         rec.alive = alive;
         rec.alive_per_species = live_pop.clone();
+        rec.no_dna += no_dna_now as u64;
         rec.nan_count += nan;
         rec.leaked = leaked;
         rec.max_entities = rec.max_entities.max(max_entities_now);

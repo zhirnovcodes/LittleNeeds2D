@@ -50,6 +50,9 @@ pub struct LodSettings {
     pub screen_px: UVec2,
     /// Texture step and alignment, in cells. A multiple of 8.
     pub chunk: u32,
+    /// 0..=3. Every zone is at least this many levels coarser (the testbed's level picker: 3 - level).
+    #[serde(default)]
+    pub min_shift: u8,
 }
 
 impl Default for LodSettings {
@@ -60,6 +63,7 @@ impl Default for LodSettings {
             zoom_max: 8.0,
             screen_px: UVec2::new(1920, 1080),
             chunk: 64,
+            min_shift: 0,
         }
     }
 }
@@ -96,15 +100,18 @@ pub fn window_cells(lod: Lod, s: &LodSettings, world: WorldSize) -> UVec2 {
 
 /// The smallest shift s in 0..=3 whose window, window(3 - s), holds the viewport at `zoom`:
 /// screen_px / zoom + 2 chunks per axis. Level 0 is the map, so 3 is the fallback.
+/// The result is at least s.min_shift (capped at 3).
 pub fn shift_of(zoom: f32, s: &LodSettings, world: WorldSize) -> u8 {
     let need = s.screen_px.as_vec2() / zoom.max(1e-6) + Vec2::splat(2.0 * s.chunk as f32);
-    for shift in 0..3u8 {
-        let w = window_cells(Lod(3 - shift), s, world).as_vec2();
+    let mut shift = 3u8;
+    for k in 0..3u8 {
+        let w = window_cells(Lod(3 - k), s, world).as_vec2();
         if need.x <= w.x && need.y <= w.y {
-            return shift;
+            shift = k;
+            break;
         }
     }
-    3
+    shift.max(s.min_shift.min(3))
 }
 
 /// The finest level a zone has at a shift: max(0, 3 - zone - shift). The zone has every level from

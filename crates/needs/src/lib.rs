@@ -10,7 +10,7 @@ use bevy_ecs::schedule::SystemSet;
 
 pub use components::{Advertiser, Advertisers, LookFor, NeedCurves, NeedsState, MAX_ADVERTISERS, MAX_DELTAS};
 pub use plugin::{attach_system, interrupt_system, score_system, NeedsConfig, NeedsMetrics, NeedsPlugin};
-pub use score::{color_weight, decide, dist_weight, find_hit, score, stat_weight, urgency};
+pub use score::{choose, color_weight, decide, dist_weight, find_hit, score, stat_weight, urgency, Choice, Seen};
 
 /// Order inside TickSet::Behaviour: attach, then the Safety interrupt, then score.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -1,5 +1,5 @@
-//! Bites and food. A bite is stamped into the bite map (one writer); every creature and every food
-//! then applies what landed on its own footprint to itself. No entity lookups, no writes to others.
+//! Bites and food, on the bite map. A bite is stamped once (one writer, at each cell's hi level); every creature
+//! and every food then applies what landed on its own footprint to itself. No entity lookups, no writes to others.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -9,22 +9,26 @@ use bevy_ecs::prelude::{Commands, Query, Res, ResMut, Without};
 use bevy_ecs::resource::Resource;
 use bevy_platform::time::Instant;
 use bevy_utils::Parallel;
-use ln_core::{IVec2, Layer, Transform2, Vec2};
-use maps::{collision_of, footprint, CollisionLayer, Edible, LayerGrid, NutritionMap, TexRect, WorldSize};
+use ln_core::{IVec2, Layer, Lod, Transform2, Vec2};
+use lod::{LodState, LodTex};
+use maps::write::for_hi_texels;
+use maps::{collision_of, footprint, CollisionLayer, Edible, NutritionMap, TexRect, WorldSize};
 use stats::{Dead, StatKind, Stats};
 
 use crate::chain::ActionChain;
 use crate::plugin::ActionsMetrics;
 
-/// One bite: a square of `size` texels per side centred on `cell`, on one collision layer.
+/// One bite: a square of `size` cells per side centred on `cell`, on one collision layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bite {
     pub cell: IVec2,
     pub layer: CollisionLayer,
-    /// Health per fully covered body; the most nutrition the square asks for.
-    pub power: f32,
-    /// Texels per side (odd).
+    /// Cells per side (odd).
     pub size: u8,
+    /// Most food the bite takes (ActionRates.bite_power), spread over the square.
+    pub power: f32,
+    /// Health a body loses when it lies wholly in a texel of the square: power x hit_factor for an Attack, 0 for Eat (A-D2).
+    pub hurt: f32,
 }
 
 impl Bite {
@@ -42,11 +46,23 @@ impl Bite {
         self.square().clip(ws)
     }
 
-    /// Texels in the nominal square; the bite's want is power spread over this.
+    /// Cells in the nominal square; the bite's want is power spread over this.
     pub fn area(&self) -> f32 {
         let n = self.size.max(1) as f32;
         n * n
     }
+}
+
+/// How hard a bite hits a target (A-D1). p: presence (0..=15) of the target's colour in its hi texel; n2: cells in that
+/// texel; size: the bite's side. m is the cells of that colour, the bite covers a cells; the hit is the cover, then the
+/// bite shared over those cells. Callers pass p = 15 for a target without a colour (m = n2). p = 0 gives 0.
+pub fn hit_factor(p: u8, n2: u32, size: u8) -> f32 {
+    if p == 0 {
+        return 0.0;
+    }
+    let m = p as f32 / 15.0 * n2 as f32;
+    let a = (size.max(1) as f32).powi(2);
+    m.min(1.0).min(a / m)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,20 +82,21 @@ pub struct SpawnRequest {
     pub layer: Layer,
 }
 
-/// Per collision layer: hurt is the sum of bite powers covering a texel; want is the food asked for
-/// on the texel (power / bite texels, summed). dirty lists the squares stamped this tick.
+/// Per collision layer and level: hurt is the sum of the hurt of the bites covering a texel; want is the food asked
+/// for from it, in total. Both are written at each cell's hi level only (A-D3). dirty lists the texels stamped this
+/// tick, so the next stamp clears exactly those.
 #[derive(Resource)]
 pub struct BiteMap {
-    pub hurt: [LayerGrid<f32>; 2],
-    pub want: [LayerGrid<f32>; 2],
-    pub dirty: Vec<(CollisionLayer, TexRect)>,
+    pub hurt: [LodTex<f32>; 2],
+    pub want: [LodTex<f32>; 2],
+    pub dirty: Vec<(CollisionLayer, Lod, IVec2)>,
 }
 
 impl BiteMap {
-    pub fn new(ws: WorldSize) -> Self {
+    pub fn new(st: &LodState) -> Self {
         Self {
-            hurt: [LayerGrid::new(ws, 0.0), LayerGrid::new(ws, 0.0)],
-            want: [LayerGrid::new(ws, 0.0), LayerGrid::new(ws, 0.0)],
+            hurt: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
+            want: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
             dirty: Vec::new(),
         }
     }
@@ -92,20 +109,6 @@ pub struct Gathered {
     pub spawns: Parallel<Vec<SpawnRequest>>,
 }
 
-/// Health lost by a body: the bite power under its footprint (the hurt sum over the footprint),
-/// minus the actor's own bite (own_overlap, already multiplied by power), spread over its texels.
-pub fn damage(hurt_sum_over_fp: f32, own_overlap: f32, fp_texels: u32) -> f32 {
-    if fp_texels == 0 {
-        return 0.0;
-    }
-    ((hurt_sum_over_fp - own_overlap) / fp_texels as f32).max(0.0)
-}
-
-/// Food one texel gives to a bite: min(food there, food asked).
-pub fn taken(nutrition: f32, want: f32) -> f32 {
-    nutrition.min(want).max(0.0)
-}
-
 /// Texels two rectangles share.
 pub fn overlap_texels(a: TexRect, b: TexRect) -> u32 {
     let w = (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0);
@@ -113,8 +116,34 @@ pub fn overlap_texels(a: TexRect, b: TexRect) -> u32 {
     (w * h) as u32
 }
 
-/// Single thread: clear last tick's squares, then stamp this tick's bites.
+/// Food one texel gives to a bite: min(food there, food asked).
+pub fn taken(nutrition: f32, want: f32) -> f32 {
+    nutrition.min(want).max(0.0)
+}
+
+/// Runs first in ActionSet::Attach. A texture is reallocated when its sizes differ from the LOD state (the textures
+/// start empty, as in maps) or when the state's generation changed. A reallocated texture is zero, so the dirty list
+/// refers to nothing and is cleared.
+pub fn bite_ensure_system(st: Res<LodState>, mut map: ResMut<BiteMap>) {
+    let map: &mut BiteMap = &mut map;
+    let mut realloc = false;
+    for t in map.hurt.iter_mut().chain(map.want.iter_mut()) {
+        if Lod::ALL.iter().any(|&l| t.side(l) != st.texels(l)) {
+            *t = LodTex::new(&st, 0.0);
+            realloc = true;
+        } else {
+            realloc |= t.ensure(&st);
+        }
+    }
+    if realloc {
+        map.dirty.clear();
+    }
+}
+
+/// Single thread: clear last tick's stamped texels, then stamp this tick's bites. Each bite adds its hurt in full to
+/// every texel it touches, and its power / size² per cell to the want of each texel.
 pub fn stamp_system(
+    st: Res<LodState>,
     ws: Res<WorldSize>,
     mut map: ResMut<BiteMap>,
     mut gathered: ResMut<Gathered>,
@@ -122,36 +151,46 @@ pub fn stamp_system(
 ) {
     let t0 = Instant::now();
     let ws = *ws;
+    let st: &LodState = &st;
     let map: &mut BiteMap = &mut map;
-    for (cl, r) in map.dirty.drain(..) {
+    for (cl, lod, t) in map.dirty.drain(..) {
         let c = cl as usize;
-        for (x, y) in r.cells() {
-            let i = map.hurt[c].idx(x as u32, y as u32);
-            *map.hurt[c].at_mut(i) = 0.0;
-            *map.want[c].at_mut(i) = 0.0;
-        }
+        *map.hurt[c].texel_mut(lod, t) = 0.0;
+        *map.want[c].texel_mut(lod, t) = 0.0;
     }
     let mut count = 0u32;
+    let mut per_level = [0u32; 4];
     for buf in gathered.bites.iter_mut() {
         for b in buf.drain(..) {
-            let r = b.rect(ws);
             let c = b.layer as usize;
             let per = b.power / b.area();
-            for (x, y) in r.cells() {
-                let i = map.hurt[c].idx(x as u32, y as u32);
-                *map.hurt[c].at_mut(i) += b.power;
-                *map.want[c].at_mut(i) += per;
-            }
-            map.dirty.push((b.layer, r));
+            per_level[st.hi_at(b.cell).0 as usize] += 1;
+            for_hi_texels(st, b.rect(ws), |_: IVec2| 1.0, |k, t, cells, _| {
+                *map.hurt[c].texel_mut(k, t) += b.hurt;
+                *map.want[c].texel_mut(k, t) += per * cells;
+                map.dirty.push((b.layer, k, t));
+            });
             count += 1;
         }
     }
     m.bites += count;
+    for k in 0..4 {
+        m.bites_per_level[k] += per_level[k];
+    }
+    let mut bytes = [0usize; 4];
+    for t in map.hurt.iter().chain(map.want.iter()) {
+        for (k, b) in t.bytes().into_iter().enumerate() {
+            bytes[k] += b;
+        }
+    }
+    m.bytes_bite = bytes;
     m.ms_bite += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Per creature, writes only itself: hurt from the bite map (minus its own bite), and the gain of its own bite.
+/// Per creature, writes only itself. Health lost: over the footprint's texels, (hurt − its own bite's hurt where its own
+/// bite touches the texel) × its cells there / its cells. Food gained: its own bite, min(food, want) × its share of want.
 pub fn apply_creatures_system(
+    st: Res<LodState>,
     ws: Res<WorldSize>,
     nut: Res<NutritionMap>,
     map: Res<BiteMap>,
@@ -160,7 +199,10 @@ pub fn apply_creatures_system(
 ) {
     let t0 = Instant::now();
     let ws = *ws;
-    let (nut, map): (&NutritionMap, &BiteMap) = (&nut, &map);
+    let (st, nut, map): (&LodState, &NutritionMap, &BiteMap) = (&st, &nut, &map);
+    if map.dirty.is_empty() {
+        return; // no bite this tick
+    }
     let kills = AtomicU32::new(0);
     q.par_iter_mut().for_each(|(t, mut s, chain)| {
         let fp = footprint(t.pos, t.size, ws);
@@ -170,15 +212,18 @@ pub fn apply_creatures_system(
         }
         let cl = collision_of(t.layer.group());
         let ci = cl as usize;
-        let mut hurt_sum = 0.0f32;
-        for (x, y) in fp.cells() {
-            hurt_sum += map.hurt[ci].get(x as u32, y as u32);
-        }
-        let own = match chain.my_bite {
-            Some(b) if b.layer == cl => b.power * overlap_texels(b.rect(ws), fp) as f32,
-            _ => 0.0,
-        };
-        let dmg = damage(hurt_sum, own, n as u32);
+        let mine = chain.my_bite.filter(|b| b.layer == cl);
+        let mut dmg = 0.0f32;
+        for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
+            let mut own = 0.0;
+            if let Some(b) = mine {
+                if overlap_texels(b.rect(ws), k.texel_rect(tex)) > 0 {
+                    own = b.hurt;
+                }
+            }
+            let h = *map.hurt[ci].texel_ref(k, tex);
+            dmg += (h - own).max(0.0) * cells / n as f32;
+        });
         if dmg > 0.0 {
             let before = s.get(StatKind::Health);
             s.add(StatKind::Health, -dmg);
@@ -190,12 +235,13 @@ pub fn apply_creatures_system(
             let bc = b.layer as usize;
             let per = b.power / b.area();
             let mut gain = 0.0f32;
-            for (x, y) in b.rect(ws).cells() {
-                let w = map.want[bc].get(x as u32, y as u32);
+            for_hi_texels(st, b.rect(ws), |_: IVec2| 1.0, |k, tex, cells, _| {
+                let w = *map.want[bc].texel_ref(k, tex);
                 if w > 0.0 {
-                    gain += taken(nut.level3(b.layer, ln_core::IVec2::new(x as i32, y as i32)), w) * per / w;
+                    let food = *nut.layers[bc].texel_ref(k, tex);
+                    gain += taken(food, w) * (per * cells) / w;
                 }
-            }
+            });
             s.add(StatKind::Satiety, gain);
         }
     });
@@ -203,8 +249,9 @@ pub fn apply_creatures_system(
     m.ms_bite += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Per food, writes only itself: loses what the biters took from its share of each texel.
+/// Per food, writes only itself: loses what the biters took from its share (base per cell) of each texel.
 pub fn apply_food_system(
+    st: Res<LodState>,
     ws: Res<WorldSize>,
     nut: Res<NutritionMap>,
     map: Res<BiteMap>,
@@ -213,7 +260,10 @@ pub fn apply_food_system(
 ) {
     let t0 = Instant::now();
     let ws = *ws;
-    let (nut, map): (&NutritionMap, &BiteMap) = (&nut, &map);
+    let (st, nut, map): (&LodState, &NutritionMap, &BiteMap) = (&st, &nut, &map);
+    if map.dirty.is_empty() {
+        return; // no bite this tick
+    }
     q.par_iter_mut().for_each(|(t, mut e)| {
         if e.nutrition <= 0.0 {
             return;
@@ -227,14 +277,14 @@ pub fn apply_food_system(
         let ci = cl as usize;
         let base = e.nutrition / n as f32;
         let mut loss = 0.0f32;
-        for (x, y) in fp.cells() {
-            let total = nut.level3(cl, ln_core::IVec2::new(x as i32, y as i32));
+        for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
+            let total = *nut.layers[ci].texel_ref(k, tex);
             if total <= 0.0 {
-                continue;
+                return;
             }
-            let want = map.want[ci].get(x as u32, y as u32);
-            loss += taken(total, want) * (base / total);
-        }
+            let want = *map.want[ci].texel_ref(k, tex);
+            loss += taken(total, want) * (base * cells / total);
+        });
         if loss > 0.0 {
             e.nutrition = (e.nutrition - loss).max(0.0);
         }

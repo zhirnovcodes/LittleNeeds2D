@@ -10,7 +10,7 @@ use bevy_ecs::schedule::SystemSet;
 
 pub use components::{Groups, LongRangeVision, NearSightedVision, VisionTarget, VisionTargets};
 pub use plugin::{attach_system, long_range_scan_system, scan_system, VisionConfig, VisionMetrics, VisionPlugin};
-pub use scan::{in_view, long_scan, scan, View};
+pub use scan::{in_view, long_scan, scan, seen_at, View};
 
 /// Order inside TickSet::Behaviour: attach, then scan.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

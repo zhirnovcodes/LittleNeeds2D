@@ -15,14 +15,17 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_time::TimePlugin;
-use ln_core::{ActionId, ColorMask, Curve, CorePlugin, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
-use maps::{footprint, CollisionLayer, CollisionMask, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
+use lod::{LodSettings, LodState, LodTex};
+use ln_core::{ActionId, ColorMask, Curve, CorePlugin, IVec2, Layer, LayerGroup, Lod, Render, Rgba8, SimControl, SimRng, SimTick, TickSet, Transform2, Vec2, DT, TICK_HZ};
+use maps::{footprint, ColorMap, CollisionLayer, CollisionMask, Edible, MapStatic, MapsPlugin, NutritionMap, WorldSize};
 use pathfinding::{Path, PathRequest, PathStatus};
 use physics::scenario::{spawn_body, spawn_rock};
 use physics::PhysicsPlugin;
 use serde_json::{json, Value};
 use stats::{Bio, Dead, DeathCause, Died, StatRates, Stats, StatsPlugin, StatsSet};
 
+use crate::lod_host::whole_map;
+use crate::vision_host::presence_colour;
 use crate::{despawn_all, hex_of, log};
 
 const DARK: [u8; 4] = [16, 24, 24, 255];
@@ -110,7 +113,7 @@ struct FoodClock(f32);
 /// Positions for the random orders, rebuilt each tick.
 #[derive(Resource, Default)]
 struct Snap {
-    creatures: Vec<(Entity, Vec2, Layer)>,
+    creatures: Vec<(Entity, Target)>,
     food: Vec<Vec2>,
     logs: Vec<Vec2>,
 }
@@ -198,35 +201,37 @@ fn random_action_rates(rng: &mut SimRng, cfg: &Cfg) -> ActionRates {
 
 /// Random order for one creature: a target that fits the action (nearest food, nearest log, a creature
 /// within 10 m, or none for self-actions).
-fn random_order(rng: &mut SimRng, snap: &Snap, me: Entity, pos: Vec2, layer: Layer) -> Option<Order> {
+fn random_order(rng: &mut SimRng, snap: &Snap, me: Entity, pos: Vec2) -> Option<Order> {
     let nearest = |v: &[Vec2]| v.iter().copied().min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
-    let near_creature = |rng: &mut SimRng| -> Option<Vec2> {
+    let near_creature = |rng: &mut SimRng| -> Option<Target> {
         let n = snap.creatures.len();
         if n == 0 {
             return None;
         }
         for _ in 0..8 {
-            let (e, p, _) = snap.creatures[rng.range_u32(0, n as u32) as usize];
-            if e != me && p.distance(pos) <= NEAR_M {
-                return Some(p);
+            let (e, t) = snap.creatures[rng.range_u32(0, n as u32) as usize];
+            if e != me && t.pos.distance(pos) <= NEAR_M {
+                return Some(t);
             }
         }
         None
     };
     let at = |a: ActionId, p: Vec2, l: Layer| Some(Order { action: a, target: Some(Target { pos: p, layer: l, mask: ColorMask::EMPTY }) });
+    // An order about a creature carries its layer and colour, as needs gives them.
+    let to = |a: ActionId, t: Target| Some(Order { action: a, target: Some(t) });
     let r = rng.next_f32();
     if r < 0.30 {
         nearest(&snap.food).and_then(|p| at(EAT, p, Layer::Ground))
     } else if r < 0.50 {
         Some(Order { action: ActionId::WANDER, target: None })
     } else if r < 0.56 {
-        near_creature(rng).and_then(|p| at(ATTACK, p, layer))
+        near_creature(rng).and_then(|t| to(ATTACK, t))
     } else if r < 0.64 {
-        near_creature(rng).and_then(|p| at(FLEE, p, layer))
+        near_creature(rng).and_then(|t| to(FLEE, t))
     } else if r < 0.70 {
         nearest(&snap.logs).and_then(|p| at(REST, p, Layer::Ground))
     } else if r < 0.80 {
-        near_creature(rng).and_then(|p| at(SOCIALIZE, p, layer))
+        near_creature(rng).and_then(|t| to(SOCIALIZE, t))
     } else if r < 0.88 {
         Some(Order { action: TOILET, target: None })
     } else {
@@ -236,12 +241,12 @@ fn random_order(rng: &mut SimRng, snap: &Snap, me: Entity, pos: Vec2, layer: Lay
 
 fn snapshot_system(
     mut snap: ResMut<Snap>,
-    creatures: Query<(Entity, &Transform2), With<ActionRates>>,
+    creatures: Query<(Entity, &Transform2, &Render), With<ActionRates>>,
     food: Query<&Transform2, With<Edible>>,
     logs: Query<&Transform2, With<Log>>,
 ) {
     snap.creatures.clear();
-    snap.creatures.extend(creatures.iter().map(|(e, t)| (e, t.pos, t.layer)));
+    snap.creatures.extend(creatures.iter().map(|(e, t, r)| (e, Target { pos: t.pos, layer: t.layer, mask: r.mask() })));
     snap.food.clear();
     snap.food.extend(food.iter().map(|t| t.pos));
     snap.logs.clear();
@@ -265,7 +270,7 @@ fn orders_system(
             match rng.0.range_u32(0, 3) {
                 0 => chain.cancel(),
                 _ => {
-                    if let Some(o) = random_order(&mut rng.0, &snap, e, t.pos, t.layer) {
+                    if let Some(o) = random_order(&mut rng.0, &snap, e, t.pos) {
                         chain.force(o);
                         log::push("info", format!("force: creature {} {}", e.index_u32(), name_of(o.action)));
                     }
@@ -274,7 +279,7 @@ fn orders_system(
             continue;
         }
         if chain.queue.len() < cfg.queue_below {
-            if let Some(o) = random_order(&mut rng.0, &snap, e, t.pos, t.layer) {
+            if let Some(o) = random_order(&mut rng.0, &snap, e, t.pos) {
                 chain.push(o);
             }
         }
@@ -404,6 +409,83 @@ pub struct ActionsHost {
     pub resumed: bool,
     n: u32,
     seed: u64,
+    /// The LOD generation seen last tick (a change is a reallocation, logged).
+    lod_gen: u32,
+}
+
+/// The trail fades: a value falls to 2 % in 0.5 s.
+const TRAIL_FADE_S: f32 = 0.5;
+
+/// A fading copy of the bite map, per cell: [hurt Ground, hurt Crowd, want Ground, want Crowd].
+#[derive(Resource)]
+struct Trail {
+    on: bool,
+    cells: Vec<[f32; 4]>,
+}
+
+/// After each tick's stamp: fade every cell, then take in the texels stamped this tick.
+fn trail_system(ws: Res<WorldSize>, bites: Res<BiteMap>, mut trail: ResMut<Trail>) {
+    if !trail.on {
+        return;
+    }
+    let n = (ws.w * ws.h) as usize;
+    if trail.cells.len() != n {
+        trail.cells = vec![[0.0; 4]; n];
+    }
+    let decay = 0.02f32.powf(DT / TRAIL_FADE_S);
+    for c in trail.cells.iter_mut().flatten() {
+        *c *= decay;
+    }
+    for &(cl, lod, t) in &bites.dirty {
+        let c = cl as usize;
+        let (hurt, want) = (*bites.hurt[c].texel_ref(lod, t), *bites.want[c].texel_ref(lod, t));
+        for (x, y) in lod.texel_rect(t).clip(*ws).cells() {
+            let v = &mut trail.cells[y as usize * ws.w as usize + x as usize];
+            v[c] = v[c].max(hurt);
+            v[2 + c] = v[2 + c].max(want);
+        }
+    }
+}
+
+/// The selected creature's last bite, recorded on the tick it was stamped.
+#[derive(Resource, Default)]
+struct LastBite(Option<(Entity, Value)>);
+
+/// After the stamp: the selected creature's bite square, the texels it stamped, and for an Attack the presence of its
+/// target's colour (null without a colour) and the hit factor.
+fn last_bite_system(
+    sel: Res<Selected>,
+    tick: Res<SimTick>,
+    ws: Res<WorldSize>,
+    st: Res<LodState>,
+    map: Res<ColorMap>,
+    mut last: ResMut<LastBite>,
+    q: Query<(&Transform2, &Render, &ActionChain)>,
+) {
+    let Some(e) = sel.0 else { return };
+    let Ok((t, r, chain)) = q.get(e) else { return };
+    let Some(b) = chain.my_bite else { return };
+    let mut texels = Vec::new();
+    maps::write::for_hi_texels(&st, b.rect(*ws), |_| 1.0, |k, tx, _, _| {
+        let c = k.texel_rect(tx);
+        texels.push(json!([c.x0, c.y0, k.cells_per_texel()]));
+    });
+    let target = chain.current.as_ref().and_then(|run| run.order.target).filter(|t| !t.mask.is_empty());
+    let presence = target.map(|g| {
+        let v = vision::View::new(t.pos, 0, footprint(t.pos, t.size, *ws)).with_colour(t.layer.group(), r.bucket());
+        vision::seen_at(&map, &st, &v, &vision::VisionTarget { mask: g.mask, group: g.layer.group() }, b.cell).0
+    });
+    let sq = b.square();
+    last.0 = Some((e, json!({
+        "tick": tick.0, "square": [sq.x0, sq.y0, b.size], "level": st.hi_at(b.cell).0, "texels": texels,
+        "power": b.power, "hurt": b.hurt, "presence": presence,
+        "factor": if b.power > 0.0 { b.hurt / b.power } else { 0.0 },
+    })));
+}
+
+/// A bite map value at a cell, read at the cell's finest level (the level the cell has).
+fn cell_val(t: &LodTex<f32>, st: &LodState, cell: IVec2) -> f32 {
+    t.sample(st, Lod::L3, cell).map_or(0.0, |(v, _)| v)
 }
 
 impl ActionsHost {
@@ -411,7 +493,8 @@ impl ActionsHost {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed })
-            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, ..MapsPlugin::default() })
+            .add_plugins(MapsPlugin { size: WorldSize::V0, comfort_every: 15, comfort_offset: 0, lod: whole_map().0, ..MapsPlugin::default() })
+            .insert_resource(whole_map().1)
             .add_plugins(PhysicsPlugin::default())
             .add_plugins(pathfinding::PathfindingPlugin)
             .add_plugins(StatsPlugin)
@@ -425,6 +508,9 @@ impl ActionsHost {
             .init_resource::<Window>()
             .init_resource::<Strip>()
             .init_resource::<Seen>()
+            .init_resource::<LastBite>()
+            .insert_resource(Trail { on: true, cells: Vec::new() })
+            .add_systems(FixedUpdate, (trail_system, last_bite_system).after(ActionSet::Stamp).before(ActionSet::Apply))
             .add_systems(
                 FixedUpdate,
                 (snapshot_system, food_system, orders_system)
@@ -435,7 +521,9 @@ impl ActionsHost {
             .add_systems(FixedUpdate, death_system.after(StatsSet::Health))
             .add_systems(FixedUpdate, poop_system.after(ActionSet::Apply))
             .add_systems(FixedUpdate, (decay_system, history_system).after(ActionSet::Apply));
-        let mut host = ActionsHost { app, resumed: true, n, seed };
+        // Startup allocates the LOD textures: run it now, so reads before the first tick see the textures.
+        app.world_mut().run_schedule(bevy_app::Startup);
+        let mut host = ActionsHost { app, resumed: true, n, seed, lod_gen: 0 };
         host.respawn(n, seed);
         host
     }
@@ -452,6 +540,8 @@ impl ActionsHost {
         *world.resource_mut::<Strip>() = Strip::default();
         *world.resource_mut::<Seen>() = Seen::default();
         world.resource_mut::<Window>().0.clear();
+        world.resource_mut::<Trail>().cells.clear();
+        world.resource_mut::<LastBite>().0 = None;
         *world.resource_mut::<OrderRng>() = OrderRng(SimRng::from_seed(seed ^ 0x0D));
         let cfg = *world.resource::<Cfg>();
         spawn_scenery(world, seed);
@@ -462,6 +552,55 @@ impl ActionsHost {
     pub fn update(&mut self) {
         self.app.update();
         self.resumed = false;
+        let generation = self.app.world().resource::<LodState>().generation;
+        if generation != self.lod_gen {
+            self.lod_gen = generation;
+            log::push("info", format!("bite map: textures reallocated (LOD generation {generation})"));
+        }
+    }
+
+    /// The level picker: that level is the finest everywhere on the map (min_shift = 3 - level). Textures refill and
+    /// the generation changes, which the log records.
+    pub fn set_level(&mut self, level: u32) {
+        let min_shift = 3 - level.min(3) as u8;
+        self.app.world_mut().resource_mut::<LodSettings>().min_shift = min_shift;
+        log::push("info", format!("actions: level {} is the finest", level.min(3)));
+    }
+
+    /// The trail on or off. Off, or while paused, the views show the bite map as it is.
+    pub fn set_trail(&mut self, on: bool) {
+        let mut t = self.app.world_mut().resource_mut::<Trail>();
+        t.on = on;
+        if !on {
+            t.cells.clear();
+        }
+    }
+
+    /// Hover: the cell's level, bite hurt and want, food and colour buckets (with presence), for one layer
+    /// (0 Ground / Lower, 1 Crowd / Higher).
+    pub fn inspect(&self, x: u32, y: u32, layer: u32) -> Value {
+        let w = self.app.world();
+        let ws = *w.resource::<WorldSize>();
+        if x >= ws.w || y >= ws.h {
+            return Value::Null;
+        }
+        let cell = IVec2::new(x as i32, y as i32);
+        let ci = (layer == 1) as usize;
+        let st = w.resource::<LodState>();
+        let bites = w.resource::<BiteMap>();
+        let nut = w.resource::<NutritionMap>();
+        let colour = w.resource::<ColorMap>();
+        let cl = if ci == 1 { CollisionLayer::Crowd } else { CollisionLayer::Ground };
+        let group = if ci == 1 { LayerGroup::Higher } else { LayerGroup::Lower };
+        let p = colour.at(st, group, cell);
+        let buckets: Vec<Value> = (0u8..32).filter(|&b| p.get(b) > 0).map(|b| json!({ "bucket": b, "presence": p.get(b) })).collect();
+        json!({
+            "x": x, "y": y, "level": st.hi_at(cell).0,
+            "hurt": cell_val(&bites.hurt[ci], st, cell),
+            "want": cell_val(&bites.want[ci], st, cell),
+            "food": nut.read(st, cl, cell),
+            "colours": buckets,
+        })
     }
 
     pub fn entities(&self) -> usize {
@@ -501,10 +640,21 @@ impl ActionsHost {
             return;
         };
         *w.resource_mut::<Held>() = Held(Some(e));
-        let order = Order {
-            action: ActionId(action as u16),
-            target: Some(Target { pos: Vec2::new(x, y), layer: Layer::Ground, mask: ColorMask::EMPTY }),
-        };
+        // Attack, Flee and Socialize aim at the creature nearest to the point (within 0.5 m), with its layer and colour.
+        let (action, pos) = (ActionId(action as u16), Vec2::new(x, y));
+        let mut target = Target { pos, layer: Layer::Ground, mask: ColorMask::EMPTY };
+        if [ATTACK, FLEE, SOCIALIZE].contains(&action) {
+            let mut best = 0.5f32;
+            let mut q = w.query_filtered::<(Entity, &Transform2, &Render), With<ActionRates>>();
+            for (other, t, r) in q.iter(w) {
+                let d = t.pos.distance(pos);
+                if other != e && d <= best {
+                    best = d;
+                    target = Target { pos: t.pos, layer: t.layer, mask: r.mask() };
+                }
+            }
+        }
+        let order = Order { action, target: Some(target) };
         let Some(mut chain) = w.get_mut::<ActionChain>(e) else { return };
         match mode {
             "force" => {
@@ -567,7 +717,11 @@ impl ActionsHost {
         let mut bites = 0u64;
         let mut kills = 0u64;
         let mut ms = 0f64;
+        let mut per_level = [0u32; 4];
         for m in window.iter() {
+            for k in 0..4 {
+                per_level[k] += m.bites_per_level[k];
+            }
             started += m.started as u64;
             forced += m.forced as u64;
             canceled += m.canceled as u64;
@@ -596,6 +750,8 @@ impl ActionsHost {
             "food": food,
             "ms_run": cur.ms_run, "ms_bite": cur.ms_bite,
             "us_per_creature": us,
+            "bites_per_level": per_level,
+            "bytes_bite": cur.bytes_bite,
         })
     }
 
@@ -645,7 +801,9 @@ impl ActionsHost {
             .unwrap_or_default();
         let goal = w.get::<PathRequest>(e).map(|r| json!([r.goal.x, r.goal.y])).unwrap_or(Value::Null);
         let strip: Vec<u8> = w.resource::<Strip>().ids.iter().copied().collect();
+        let bite = w.resource::<LastBite>().0.as_ref().filter(|(who, _)| *who == e).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
         json!({
+            "bite": bite,
             "index": e.index_u32(),
             "pos": [t.pos.x, t.pos.y],
             "layer": format!("{:?}", t.layer),
@@ -658,31 +816,61 @@ impl ActionsHost {
         })
     }
 
-    /// RGBA bytes, 256 x 160. mode "species" (the creature colour) or "action" (the current action's colour).
-    /// overlay: 0 none, 1 nutrition map (Ground), 2 bite map (hurt, Ground).
-    pub fn view(&mut self, mode: &str, overlay: u32) -> Vec<u8> {
-        let ws = *self.app.world().resource::<WorldSize>();
+    /// RGBA bytes, 256 x 160: one map at each cell's finest level, so a coarse texel fills its whole block. view: 1 food,
+    /// 2 bite hurt, 3 bite want, else colour. layer: 0 Ground (Lower), 1 Crowd (Higher). With the trail on and the sim
+    /// running, the bite views show the faded copy; else exactly what BiteMap holds.
+    pub fn map_view(&self, view: u32, layer: u32) -> Vec<u8> {
+        let w = self.app.world();
+        let ws = *w.resource::<WorldSize>();
         let mut pic: Vec<u8> = Vec::with_capacity((ws.w * ws.h * 4) as usize);
         {
-            let nut: &NutritionMap = self.app.world().resource::<NutritionMap>();
-            let bites: &BiteMap = self.app.world().resource::<BiteMap>();
+            let st = w.resource::<LodState>();
+            let nut = w.resource::<NutritionMap>();
+            let bites = w.resource::<BiteMap>();
+            let colour = w.resource::<ColorMap>();
+            let trail = w.resource::<Trail>();
+            let use_trail = trail.on && !w.resource::<SimControl>().paused && trail.cells.len() == (ws.w * ws.h) as usize;
+            let ci = (layer == 1) as usize;
+            let cl = if ci == 1 { CollisionLayer::Crowd } else { CollisionLayer::Ground };
+            let group = if ci == 1 { LayerGroup::Higher } else { LayerGroup::Lower };
             for y in 0..ws.h {
                 for x in 0..ws.w {
-                    let px = match overlay {
+                    let cell = IVec2::new(x as i32, y as i32);
+                    let i = (y * ws.w + x) as usize;
+                    let px = match view {
                         1 => {
-                            let v = (nut.level3(CollisionLayer::Ground, ln_core::IVec2::new(x as i32, y as i32)) / 20.0).clamp(0.0, 1.0);
+                            let v = (nut.read(st, cl, cell) / 20.0).clamp(0.0, 1.0);
                             [(16.0 + 40.0 * v) as u8, (24.0 + 180.0 * v) as u8, (24.0 + 60.0 * v) as u8, 255]
                         }
-                        2 => {
-                            let v = (bites.hurt[0].get(x, y) / 40.0).clamp(0.0, 1.0);
-                            [(16.0 + 220.0 * v) as u8, (24.0 + 30.0 * v) as u8, (24.0 + 30.0 * v) as u8, 255]
+                        2 | 3 => {
+                            let raw = match (use_trail, view) {
+                                (true, 2) => trail.cells[i][ci],
+                                (true, _) => trail.cells[i][2 + ci],
+                                (false, 2) => cell_val(&bites.hurt[ci], st, cell),
+                                _ => cell_val(&bites.want[ci], st, cell),
+                            };
+                            let v = (raw / 20.0).clamp(0.0, 1.0);
+                            if view == 2 {
+                                // black, red, yellow
+                                [(255.0 * (2.0 * v).min(1.0)) as u8, (255.0 * (2.0 * v - 1.0).clamp(0.0, 1.0)) as u8, 0, 255]
+                            } else {
+                                // black, green
+                                [0, (255.0 * v) as u8, (40.0 * v) as u8, 255]
+                            }
                         }
-                        _ => DARK,
+                        _ => presence_colour(colour.at(st, group, cell)),
                     };
                     pic.extend_from_slice(&px);
                 }
             }
         }
+        pic
+    }
+
+    /// RGBA bytes, 256 x 160: the entities. mode "species" (the creature colour) or "action" (the current action's).
+    pub fn entities_view(&mut self, mode: &str) -> Vec<u8> {
+        let ws = *self.app.world().resource::<WorldSize>();
+        let mut pic: Vec<u8> = DARK.iter().copied().cycle().take((ws.w * ws.h * 4) as usize).collect();
         let w = self.app.world_mut();
         let mut q = w.query::<(&Transform2, &Render, Option<&ActionChain>)>();
         let mut rows: Vec<(bool, Vec2, f32, [u8; 4])> = Vec::new();

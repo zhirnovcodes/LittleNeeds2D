@@ -11,7 +11,7 @@ use ln_core::{in_slice, SimRng, SimTick, Transform2, Vec2, VisionResult, DT};
 use lod::LodState;
 use maps::{ComfortMap, WorldSize};
 
-use crate::components::{Bio, Dangers, Dead, Sex, StatKind, StatRates, Stats, StatsState};
+use crate::components::{Bio, Dangers, Dead, DnaRef, Sex, StatKind, StatRates, Stats, StatsState};
 use crate::messages::{DeathCause, Died};
 use crate::plugin::{StatsConfig, StatsMetrics};
 use crate::rules;
@@ -213,25 +213,36 @@ pub fn nutrition_system(
     m.ms += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Plain loop: regen on its slice, then the death check on every tick.
+/// Plain loop: regen on its slice, then the DNA check on its own slice, then the death check on every tick.
+/// The DNA check only asks whether the DnaRef entity exists, so this file needs no knowledge of Dna.
 pub fn health_system(
     cfg: Res<StatsConfig>,
     tick: Res<SimTick>,
     mut m: ResMut<StatsMetrics>,
     mut commands: Commands,
     mut died: MessageWriter<Died>,
-    mut q: Query<(Entity, &Transform2, &mut Stats, &StatRates, &Bio, &mut StatsState), Without<Dead>>,
+    alive: Query<()>,
+    mut q: Query<(Entity, &Transform2, &mut Stats, &StatRates, &Bio, &mut StatsState, Option<&DnaRef>), Without<Dead>>,
 ) {
     let t0 = Instant::now();
     let n = cfg.health.max(1);
     let dt = n as f32 * DT;
     let now = tick.0;
-    for (e, t, mut s, rates, bio, mut st) in &mut q {
+    let dna_n = cfg.dna_check.max(1);
+    for (e, t, mut s, rates, bio, mut st, dna) in &mut q {
         if in_slice(e.index_u32(), n, now) {
             m.updated += 1;
             let g = rules::regen_gain(&s, rates, bio, dt);
             if g > 0.0 {
                 s.add(StatKind::Health, g);
+            }
+        }
+        if let Some(d) = dna {
+            if in_slice(e.index_u32(), dna_n, now) && !alive.contains(d.0) {
+                if s.get(StatKind::Health) > 0.0 {
+                    m.no_dna += 1;
+                }
+                s.set(StatKind::Health, 0.0);
             }
         }
         if s.get(StatKind::Health) <= 0.0 {

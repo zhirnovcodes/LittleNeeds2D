@@ -64,8 +64,14 @@ fn mix_elem(a: f32, b: f32, t: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> 
             }
             v
         }
+        Elem::Choice => fresh_u16(rng),
         Elem::Unused => 0.0,
     }
+}
+
+/// A fresh random u16 from the generator (the Choice element: never tied to the parents).
+fn fresh_u16(rng: &mut SimRng) -> f32 {
+    (rng.next_u32() & 0xFFFF) as f32
 }
 
 fn copy_elem(a: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
@@ -84,6 +90,7 @@ fn copy_elem(a: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
                 a
             }
         }
+        Elem::Choice => fresh_u16(rng),
         Elem::Unused => 0.0,
     }
 }
@@ -206,7 +213,7 @@ pub fn blend(mother: &Dna, father: &Dna, mu: Mutation, rng: &mut SimRng) -> Vec<
 }
 
 /// A variant of one DNA: every Real element moved by up to ±spread of its value (at least ANOMALY_EPS), clamped;
-/// Pick elements and the chain set unchanged, so the species stays the same. Used for the god parents.
+/// a Choice element redrawn; Pick elements and the chain set unchanged, so the species stays the same. Used for the god parents.
 pub fn vary(d: &Dna, spread: f32, rng: &mut SimRng) -> Dna {
     let chains = d
         .chains
@@ -215,8 +222,10 @@ pub fn vary(d: &Dna, spread: f32, rng: &mut SimRng) -> Dna {
             let mut f = c.value.to_cols_array();
             let lay = genes::layout(c.kind);
             for i in 0..16 {
-                if let Elem::Real { min, max } = lay[i] {
-                    f[i] = anomaly_real(f[i], min, max, spread, rng);
+                match lay[i] {
+                    Elem::Real { min, max } => f[i] = anomaly_real(f[i], min, max, spread, rng),
+                    Elem::Choice => f[i] = fresh_u16(rng),
+                    _ => {}
                 }
             }
             let mut m = Mat4::from_cols_array(&f);

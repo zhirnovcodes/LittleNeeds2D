@@ -10,6 +10,7 @@ maps = { path = "../maps" }
 physics = { path = "../physics" }
 vision = { path = "../vision" }
 stats = { path = "../stats" }
+lod = { path = "../lod" }
 needs = { path = "../needs" }
 actions = { path = "../actions" }
 need_based_ai = { path = "../need_based_ai" }
