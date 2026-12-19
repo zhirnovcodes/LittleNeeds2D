@@ -16,7 +16,7 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 </style>
 </head>
 <body>
-<span class="tag">draft 2026-12-19 · rev 8 · approved</span>
+<span class="tag">draft 2026-12-19 · rev 9 · approved</span>
 <h1>creatures: the five animals and their testbed tab</h1>
 <p class="lead">The pond has five creatures: minnow, carp, pike, snail and crayfish. This document describes each one, says what sprite files are needed, and defines a Creatures tab. In the tab you pick a creature, a target and an action, and press <b>Run action</b>.</p>
 <div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0"><b>Rev 2.</b> Your five sprites are in the project and shown in section 3. One LOD control picks the sprite texture, and the lowest level was a circle (4.5). New section 2: a colour and layer for every creature and object. The crate stays small. <b>Rev 3:</b> approved; snail and crayfish become twice as wide, 2 and 4 cells (C-D5). <b>Rev 4:</b> LOD 1 has its own 16 × 16 sprites; 8 × 8 is gone (4.5). <b>Rev 5:</b> LOD 0 is a 4 × 4 sprite instead of a circle. <b>Rev 6:</b> the target appears at a random angle (4.2). <b>Rev 7:</b> the 4 × 4 sprite is drawn at half size.</div>
@@ -146,8 +146,8 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 
 <h3>4.3 Default targets</h3>
 <table><tr><th>Action</th><th>Default target</th><th>What you see</th></tr>
-<tr><td>Eat</td><td>Algae; a corpse for the pike</td><td>Walks there and takes up to 8 bites</td></tr>
-<tr><td>Attack</td><td>Minnow; a snail for the crayfish</td><td>Runs, bites until the target dies, then eats it</td></tr>
+<tr><td>Eat</td><td>Algae; a corpse for the pike</td><td>Walks there and bites until the food is gone or it is full</td></tr>
+<tr><td>Attack</td><td>Minnow; a snail for the crayfish</td><td>Runs, bites until the target no longer has the prey's colour, then eats. Follows prey that slips out of reach, up to 1 m</td></tr>
 <tr><td>Flee</td><td>Pike; a crayfish for the snail</td><td>Runs 6 m away</td></tr>
 <tr><td>Socialize</td><td>Same species, other sex</td><td>Walks there and drifts around; a male's DNA sprays flash as rings</td></tr>
 <tr><td>Rest</td><td>Point</td><td>Walks there and sleeps until Energy is 90</td></tr>

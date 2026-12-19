@@ -30,6 +30,7 @@ use crate::ActionSet;
 pub struct StepTime {
     pub move_to: f32,
     pub path_to: f32,
+    /// Not a skip: an Attack that could not bite for this long fails (Unreachable).
     pub bite: f32,
     pub sleep: f32,
     pub intercourse: f32,

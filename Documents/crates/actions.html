@@ -165,8 +165,8 @@ pub fn taken(nutrition: f32, want: f32) -&gt; f32;  // min(nutrition, want) for 
 <tr><th>Action</th><th>Steps</th><th>Ends</th></tr>
 <tr><td>Idle</td><td>Idle(None)</td><td>never on its own: it stands still until something is ordered</td></tr>
 <tr><td>Wander</td><td>MoveTo(Random 4 m, Walk)</td><td>arrived</td></tr>
-<tr><td>Eat</td><td>PathTo → MoveTo(Target, Walk) → Bite(×n)</td><td>Satiety ≥ full_satiety, bites used up, or no food left after ≥ 1 bite</td></tr>
-<tr><td>Attack</td><td>MoveTo(Target, Run) → Bite(attack)</td><td>after ≥ 1 bite, the victim's colour is gone from the cell or food appears there (a corpse): Success, and Eat on the same cell goes to the front of the queue</td></tr>
+<tr><td>Eat</td><td>PathTo → MoveTo(Target, Walk) → Bite(×n)</td><td>the target has no food left after ≥ 1 bite (less than 0.25 counts as none), or Satiety ≥ full_satiety</td></tr>
+<tr><td>Attack</td><td>MoveTo(Target, Run) → Bite(attack)</td><td>after ≥ 1 bite, the target no longer has the prey's colour: Success, and Eat on the same cell goes to the front of the queue</td></tr>
 <tr><td>Flee</td><td>MoveTo(Away 6 m, Run)</td><td>arrived</td></tr>
 <tr><td>Rest</td><td>PathTo → Sleep(90)</td><td>Energy ≥ 90</td></tr>
 <tr><td>Socialize</td><td>MoveTo(Target, Walk) → Intercourse(90)</td><td>Social ≥ 90</td></tr>
@@ -179,7 +179,7 @@ pub fn taken(nutrition: f32, want: f32) -&gt; f32;  // min(nutrition, want) for 
 <tr><th>Sub</th><th>enable</th><th>update</th><th>disable</th></tr>
 <tr><td>MoveTo</td><td>Fix the point. Target: the target position. Random: a random point within radius, clamped to the world (Wander). Away: 8 candidates at dist in a ±60° cone away from the target, each scored by distance from the target + cover_bonus if grass covers it; the best wins (Flee).</td><td>move_to = point at the gait's speed. Success within arrive; Fail(Timeout) after 2 × dist / speed + 2 s</td><td>stop</td></tr>
 <tr><td>PathTo</td><td>path_goal = target</td><td>move_to = Path.current() at Walk. Success on Arrived or within arrive; Fail(NoPath) on Failed</td><td>stop</td></tr>
-<tr><td>Bite</td><td>stop, next_in = 0</td><td>Out of reach: Fail(Unreachable). Before the first bite, an empty cell (Eat: NutritionMap 0 there; Attack: no colour there on that layer) is Fail(Gone). Eat: food gone after ≥ 1 bite is Success. Every bite_interval: emit a Bite on the target cell, done += 1. Eat: Success at full_satiety or bites_left = 0. Attack: after ≥ 1 bite, Success when the cell's colour is gone on that layer or the NutritionMap there is &gt; 0 (a corpse), with <code>next</code> = Eat on that cell. Each emitted Bite is also kept in <code>my_bite</code> for this tick</td><td>—</td></tr>
+<tr><td>Bite</td><td>stop, next_in = 0</td><td>Out of reach: Eat is Fail(Unreachable); Attack follows the prey up to track_radius further, and is Fail(Unreachable) beyond that or after 10 s without a bite. Before the first bite, an empty cell (Eat: NutritionMap 0 there; Attack: no colour there on that layer) is Fail(Gone). Eat: food gone after ≥ 1 bite is Success. Every bite_interval: emit a Bite on the target cell, done += 1. Eat: Success at full_satiety. bites_left = 0 is Fail(Timeout) for both. Time never makes a success. Attack: after ≥ 1 bite, Success when the prey's colour is gone from the target, with <code>next</code> = Eat on that cell. Each emitted Bite is also kept in <code>my_bite</code> for this tick</td><td>—</td></tr>
 <tr><td>Sleep</td><td>stop</td><td>stat_rate Energy = sleep_gain × (0.5 + Comfort/100); Success at until_energy</td><td>—</td></tr>
 <tr><td>Intercourse</td><td>stop</td><td>stat_rate Social = social_gain; Success at until_social. In the DNA step it will also spray the actor's DNA onto the target cell (a signal, like a bite); v0 does only the Social part</td><td>—</td></tr>
 <tr><td>DropPoop</td><td>stop</td><td>after left s: spawn Poop at pos on Ground, stat_once Toilet −100, Success</td><td>—</td></tr>

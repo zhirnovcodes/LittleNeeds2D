@@ -249,6 +249,10 @@ pub fn apply_creatures_system(
     m.ms_bite += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
+/// Food left with less than this after a bite is used up. A bite takes a share of what is left in its square and the rest
+/// spreads over the footprint again, so without it the nutrition would shrink for a minute and never reach 0.
+pub const CRUMBS: f32 = 0.25;
+
 /// Per food, writes only itself: loses what the biters took from its share (base per cell) of each texel.
 pub fn apply_food_system(
     st: Res<LodState>,
@@ -286,7 +290,8 @@ pub fn apply_food_system(
             loss += taken(total, want) * (base * cells / total);
         });
         if loss > 0.0 {
-            e.nutrition = (e.nutrition - loss).max(0.0);
+            let left = e.nutrition - loss;
+            e.nutrition = if left < CRUMBS { 0.0 } else { left };
         }
     });
     m.ms_bite += t0.elapsed().as_secs_f64() * 1000.0;

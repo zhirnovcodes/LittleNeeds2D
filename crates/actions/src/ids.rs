@@ -20,8 +20,8 @@ pub const SLEEP: ActionId = ActionId(8);
 /// Ids 0 to 8: the length of ActionsMetrics::running.
 pub const COUNT: usize = 9;
 
-/// Bites an Eat chain may take before it stops (the bite count is spent one per bite).
-pub const EAT_BITES: u8 = 8;
+/// Bites an Eat may take before it gives up (Fail Timeout). It normally ends earlier: no food left, or full.
+pub const EAT_BITES: u8 = 255;
 /// Bites an Attack may land before it gives up (Fail Timeout).
 pub const ATTACK_BITES: u8 = 255;
 /// Energy an action sleeps to, and Social an action socialises to.

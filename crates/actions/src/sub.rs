@@ -58,12 +58,13 @@ impl Sub {
         }
     }
 
-    /// Sim seconds this sub-action may run before its step is skipped (ActionsConfig.step_time).
+    /// Sim seconds this sub-action may run before its step is skipped (ActionsConfig.step_time). Bite is never skipped: it
+    /// ends by its own rules, and a skipped last step would count as a success.
     pub fn time_limit(&self, t: &StepTime) -> f32 {
         match self {
             Sub::MoveTo { .. } => t.move_to,
             Sub::PathTo { .. } => t.path_to,
-            Sub::Bite { .. } => t.bite,
+            Sub::Bite { .. } => f32::INFINITY,
             Sub::Sleep { .. } => t.sleep,
             Sub::Intercourse { .. } => t.intercourse,
             Sub::DropPoop { .. } => t.drop_poop,

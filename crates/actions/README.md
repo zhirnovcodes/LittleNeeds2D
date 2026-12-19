@@ -30,7 +30,9 @@ Action chains made of sub-actions. Every creature has a chain: the action it run
 
 ### Choices made where the spec is open
 
-- Eat makes at most 8 bites (`EAT_BITES`). Attack gives up after 255 bites (Fail Timeout).
+- Attack succeeds when the target no longer has the prey's colour; Eat when it no longer has food, or the creature is full. Time never makes a Bite step succeed. Both give up after 255 bites (Fail Timeout).
+- Food left with less than 0.25 nutrition after a bite (`CRUMBS`) is used up.
+- An Attack follows prey that slips out of reach, up to `track_radius` further. Beyond that, or after `step_time.bite` (10 s) without a bite, it fails Unreachable.
 - `ActionInput` also carries the creature's `Entity` (SpawnRequest needs it as parent) and the world size (clamping).
 - PathTo counts the route's Arrived or Failed status only when the route was solved for a goal within 1 m of the point. A route still solved for an older goal is ignored until pathfinding re-solves it.
 - An Attack that succeeds hands Eat on the same cell to the front of the queue; if the queue is full, its last entry is dropped to make room.

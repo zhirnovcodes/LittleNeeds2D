@@ -50,7 +50,7 @@ pub enum FailCode {
     /// The target is gone: an empty cell, or no target at all.
     Gone,
     NoPath,
-    /// Attack's bite count ran out. Step time limits are skips, not failures.
+    /// The bite count of an Attack or Eat ran out. Step time limits are skips, not failures.
     Timeout,
     Unreachable,
 }

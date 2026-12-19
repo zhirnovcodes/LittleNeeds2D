@@ -17,10 +17,10 @@ use pathfinding::{Path, PathStatus, PathfindingPlugin};
 use physics::PhysicsPlugin;
 use stats::{Bio, StatKind, StatRates, Stats, StatsPlugin};
 
-use actions::bite::{hit_factor, Bite, Gathered};
+use actions::bite::{hit_factor, Bite, Gathered, CRUMBS};
 use actions::chain::{ActionChain, Order, Running, Target};
 use actions::ids::{ATTACK, EAT};
-use actions::io::{ActionInput, StepState};
+use actions::io::{ActionInput, FailCode, StepState};
 use actions::sub::Sub;
 use actions::{ActionRates, ActionSet, ActionsConfig, ActionsPlugin, BiteMap};
 
@@ -355,6 +355,86 @@ fn a22_eat_after_a_kill_aims_at_the_lower_layer() {
     let next = o.next.expect("an order comes next");
     assert_eq!(next.action, EAT);
     assert_eq!(next.target, Some(Target { pos, layer: Layer::Ground, mask: ColorMask::EMPTY }));
+}
+
+// ---- A23, A24: when a bite step ends --------------------------------------------------------------
+
+/// A23: pure. Prey just out of reach (edge + reach + 0.5 m) is followed: Running, towards it at full speed, no bite. After
+/// step_time.bite seconds without a bite, or beyond track_radius: Unreachable.
+#[test]
+fn a23_an_attack_follows_prey_that_slips_out_of_reach() {
+    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let prey = Rgba8::rgb(40, 200, 240);
+    let here = IVec2::new(40, 40);
+    let mut p = Presence32::default();
+    p.add(ColorMask::of(prey).iter().next().expect("one bucket"), 15);
+    *fx.color.layers[0].texel_mut(Lod::L3, here) = p;
+    let target = Target { pos: texel_centre(here), layer: G, mask: ColorMask::of(prey) };
+    let path = empty_path();
+    let reach = actions::io::edge_m(1.0) + fx.cfg.reach;
+    let update = |gap: f32, next_in: f32| {
+        let mut s = Sub::Bite { bites_left: 5, done: 1, next_in, attack: true };
+        let i = fx.input(&path, target.pos + Vec2::new(reach + gap, 0.0), Some(target), false, TexRect::default(), None);
+        s.update(&i, &mut SimRng::from_seed(0))
+    };
+    let o = update(0.5, 0.0);
+    assert_eq!(o.state, StepState::Running);
+    assert!(o.bite.is_none(), "too far to bite");
+    assert_eq!(o.move_to.map(|m| (m.target, m.speed)), Some((target.pos, fx.bio.max_speed)));
+    assert_eq!(update(0.5, -fx.cfg.step_time.bite).state, StepState::Fail(FailCode::Unreachable), "no bite for too long");
+    assert_eq!(update(fx.cfg.track_radius + 0.1, 0.0).state, StepState::Fail(FailCode::Unreachable), "too far to follow");
+}
+
+/// A24: time never ends a bite step with a success. App, 1 tick: an attack on living prey and an Eat on food are both past
+/// step_time.bite and still run. Pure: an Eat with food left and no bites left fails; with no food left it succeeds.
+#[test]
+fn a24_a_bite_step_succeeds_only_when_the_target_is_used_up() {
+    let mut app = app_on(BIG, CAMERA);
+    let colour = Rgba8::rgb(40, 200, 240);
+    let cell = IVec2::new(1024, 1024);
+    let prey = creature(&mut app, texel_centre(cell), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    app.world_mut().entity_mut(prey).remove::<MapStatic>().insert(Render::new(colour));
+    app.world_mut().spawn((Transform2 { pos: at_cell(1024, 1040), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 100.0 }));
+    let hunter = creature(&mut app, at_cell(1021, 1024), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    let eater = creature(&mut app, at_cell(1021, 1040), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    let bite = |attack| Sub::Bite { bites_left: 100, done: 1, next_in: 0.5, attack };
+    set_running(&mut app, hunter, Order { action: ATTACK, target: Some(Target { pos: texel_centre(cell), layer: G, mask: ColorMask::of(colour) }) }, bite(true));
+    set_running(&mut app, eater, Order { action: EAT, target: Some(Target { pos: at_cell(1024, 1040), layer: G, mask: ColorMask::EMPTY }) }, bite(false));
+    let limit = app.world().resource::<ActionsConfig>().step_time.bite;
+    for e in [hunter, eater] {
+        app.world_mut().get_mut::<ActionChain>(e).unwrap().current.as_mut().unwrap().in_step = limit;
+    }
+    app.update();
+    for (e, action) in [(hunter, ATTACK), (eater, EAT)] {
+        assert_eq!(app.world().get::<ActionChain>(e).unwrap().current_action(), Some(action), "still running");
+    }
+
+    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let here = IVec2::new(10, 10);
+    let target = Target { pos: texel_centre(here), layer: G, mask: ColorMask::EMPTY };
+    let path = empty_path();
+    let eat = |fx: &Fx| Sub::Bite { bites_left: 0, done: 5, next_in: 0.5, attack: false }.update(&fx.input(&path, target.pos, Some(target), false, TexRect::default(), None), &mut SimRng::from_seed(0)).state;
+    assert_eq!(eat(&fx), StepState::Success, "no food left");
+    *fx.food.layers[0].texel_mut(Lod::L3, here) = 5.0;
+    assert_eq!(eat(&fx), StepState::Fail(FailCode::Timeout), "food left");
+}
+
+/// A25: App, 1 tick, injected Eat bites (power 6, one cell) on 1-cell foods. One left with less than CRUMBS is used up and
+/// despawned; one left with more keeps the rest.
+#[test]
+fn a25_crumbs_are_used_up() {
+    let mut app = app_on(BIG, CAMERA);
+    let cells = [IVec2::new(1024, 1024), IVec2::new(1024, 1040)];
+    let left = [CRUMBS * 0.5, CRUMBS * 2.0];
+    let foods = [0, 1].map(|k| app.world_mut().spawn((Transform2 { pos: texel_centre(cells[k]), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 6.0 + left[k] })).id());
+    for c in cells {
+        let eater = creature(&mut app, at_cell(c.x - 3, c.y), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+        app.world_mut().resource_mut::<Inject>().0.push((eater, Bite { cell: c, layer: CollisionLayer::Ground, size: 1, power: 6.0, hurt: 0.0 }));
+    }
+    app.update();
+    assert!(app.world().get_entity(foods[0]).is_err(), "crumbs: despawned");
+    let rest = app.world().get::<Edible>(foods[1]).expect("still food").nutrition;
+    assert!((rest - left[1]).abs() < 1e-4, "{rest}");
 }
 
 // ---- the pure fixture ---------------------------------------------------------------------------

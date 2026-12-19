@@ -8,7 +8,8 @@ use maps::{collision_of, CollisionLayer};
 use crate::bite::{hit_factor, Bite};
 use crate::chain::{Order, Target};
 use crate::ids::EAT;
-use crate::io::{colour_gone, edge_m, search, target_presence, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
+use crate::io::{add_move_cost, colour_gone, edge_m, search, target_presence, texel_of, tracked, ActionInput, ActionOutput, FailCode, StepState};
+use physics::MoveIntent;
 use stats::StatKind;
 
 /// Holds still. Nothing is decided here: the bite is emitted on the cell and applied later.
@@ -31,7 +32,9 @@ fn hurt_of(i: &ActionInput, t: &Target, attack: bool) -> f32 {
     i.rates.bite_power * hit
 }
 
-/// The bite rules (4.2). `attack` picks the Attack variant; its success hands Eat on the same cell to the front.
+/// The bite rules (4.2). An Attack succeeds when the target no longer has the prey's colour, an Eat when it no longer has
+/// food (or the creature is full); time never makes a success. Prey that slips out of reach is followed up to track_radius;
+/// step_time.bite seconds without a bite end the attack. `attack` picks the Attack variant; its success hands Eat on the same cell to the front.
 pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: bool, i: &ActionInput) -> ActionOutput {
     if i.cancel {
         return ActionOutput::canceled(i);
@@ -43,7 +46,9 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
     let tp = tracked(i, &mut head).unwrap_or(t0.pos);
     let t = Target { pos: tp, ..t0 };
     let stop = ActionOutput { track_to: head.track_to, ..ActionOutput::stop(i) };
-    if i.pos.distance(t.pos) > edge_m(i.size) + i.cfg.reach {
+    let gap = i.pos.distance(t.pos) - edge_m(i.size) - i.cfg.reach;
+    let follow = attack && gap > 0.0;
+    if gap > if attack { i.cfg.track_radius } else { 0.0 } {
         return ActionOutput { state: StepState::Fail(FailCode::Unreachable), ..stop };
     }
     // Eat stops here at full Satiety, before looking at the food.
@@ -80,12 +85,20 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
         return ActionOutput { state: StepState::Success, ..stop };
     }
     if *bites_left == 0 {
-        let state = if attack { StepState::Fail(FailCode::Timeout) } else { StepState::Success };
-        return ActionOutput { state, ..stop };
+        return ActionOutput { state: StepState::Fail(FailCode::Timeout), ..stop };
     }
 
     let mut out = stop;
     *next_in -= DT;
+    if follow {
+        // next_in runs below 0 while no bite is possible: that is the time without one.
+        if *next_in <= -i.cfg.step_time.bite {
+            return ActionOutput { state: StepState::Fail(FailCode::Unreachable), ..out };
+        }
+        out.move_to = Some(MoveIntent { target: t.pos, speed: i.bio.max_speed });
+        add_move_cost(&mut out, i.bio.max_speed, i);
+        return out;
+    }
     if *next_in <= 0.0 {
         *next_in = i.rates.bite_interval;
         *done = done.saturating_add(1);
