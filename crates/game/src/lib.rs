@@ -6,9 +6,9 @@
 pub mod app;
 pub mod control;
 pub mod input;
-pub mod overlay;
 pub mod perf;
 pub mod render_cfg;
+pub mod shapes;
 pub mod sprites;
 pub mod statics;
 pub mod ui;

@@ -6,14 +6,17 @@ use std::time::Duration;
 
 use bevy_time::TimeUpdateStrategy;
 use game::app::build_headless;
-use game::control::{press_pause, press_speed, press_step, speed_readout};
+use game::control::{layer_alphas, press_pause, press_speed, speed_by};
 use game::sprites::lerp_pos;
-use game::view::{clamp_camera, screen_to_world, world_to_screen, zoom_step};
+use game::ui::bridge::{parse_commands, Command};
+use game::ui::panel::health_step;
+use game::ui::select::pick;
+use game::view::{clamp_camera, ease, screen_to_world, world_to_screen, View, ViewTarget};
 use ln_core::{SimControl, SimSpeed, SimStats, SimTick, Vec2};
 use maps::WorldSize;
 use sim::lifecycle::SimSettings;
 
-const STEPS: [f32; 8] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
+const ZOOMS: [f32; 6] = [0.1, 0.5, 1.0, 4.0, 8.0, 16.0];
 const WS: WorldSize = WorldSize { w: 256, h: 160 };
 
 fn test_pond() -> sim::input::Input {
@@ -49,8 +52,8 @@ fn set_paused(app: &mut bevy::app::App, f: impl FnOnce(&mut SimControl)) {
 }
 
 /// G2. At 1/30 s frames (one tick of real time each) the speed buttons give 1, 2, 3, 4 ticks a frame and x0.5 one
-/// tick in three frames (1.5 ticks of time). Pause gives 0, Step gives exactly 1, and at x4 with 1/10 s frames the frame is capped at 8
-/// ticks, cap_hit is set and the readout says "cap". Every check runs one or two frames after a settle frame.
+/// tick in three frames (1.5 ticks of time). Pause gives 0, a step exactly 1, and at x4 with 1/10 s frames the frame is capped at 8
+/// ticks, cap_hit is set. Every check runs one or two frames after a settle frame.
 #[test]
 fn g2_speed_ui() {
     let input = test_pond();
@@ -77,12 +80,12 @@ fn g2_speed_ui() {
 
     // Step: exactly one tick in the frame, and still paused afterwards.
     let mut ctl = *app.world().resource::<SimControl>();
-    press_step(&mut ctl);
+    ctl.step();
     app.world_mut().insert_resource(ctl);
     assert_eq!(run_frames(&mut app, 1), 1, "step");
     assert_eq!(run_frames(&mut app, 2), 0, "still paused after a step");
 
-    // Cap: x4 with 1/10 s frames is 8 ticks a frame, cap_hit, and the readout says so. A fresh app, so
+    // Cap: x4 with 1/10 s frames is 8 ticks a frame and cap_hit. A fresh app, so
     // no sim time left over from the steps above adds a ninth tick to the first capped frame.
     let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
     run_frames(&mut app, 1);
@@ -96,40 +99,42 @@ fn g2_speed_ui() {
     assert!(per_frame.iter().all(|&t| t == 8), "ticks per frame at x4, 1/10 s: {per_frame:?}");
     let stats = *app.world().resource::<SimStats>();
     assert!(stats.cap_hit, "cap_hit at x4, 1/10 s");
-    assert!(speed_readout(&stats).contains("cap"), "readout: {}", speed_readout(&stats));
 }
 
-/// G3. clamp_camera keeps the centre inside the world (and centres a view larger than the world), zoom_step never
-/// leaves the list, and screen_to_world inverts world_to_screen.
+/// G3. clamp_camera keeps the centre inside the world, zoom_to stays in
+/// its range and keeps the point under the cursor, and screen_to_world inverts world_to_screen.
 #[test]
 fn g3_camera() {
-    let win = Vec2::new(1280.0, 720.0);
-    for &z in &STEPS {
-        let view = win / z;
-        for cx in (-50..=320).step_by(7) {
-            for cy in (-50..=220).step_by(7) {
-                let c = clamp_camera(Vec2::new(cx as f32, cy as f32), view, WS);
-                for (axis, centre, view_len, len) in [(0, c.x, view.x, WS.w as f32), (1, c.y, view.y, WS.h as f32)] {
-                    if view_len >= len {
-                        assert!((centre - len / 2.0).abs() < 1e-4, "axis {axis}: larger view must centre");
-                    } else {
-                        assert!(
-                            centre >= view_len / 2.0 - 1e-4 && centre <= len - view_len / 2.0 + 1e-4,
-                            "axis {axis}: centre {centre} outside the world for view {view_len}"
-                        );
-                    }
-                }
-            }
+    for cx in (-50..=320).step_by(7) {
+        for cy in (-50..=220).step_by(7) {
+            let p = Vec2::new(cx as f32, cy as f32);
+            let c = clamp_camera(p, WS);
+            let inside = |v: Vec2| (0.0..=WS.w as f32).contains(&v.x) && (0.0..=WS.h as f32).contains(&v.y);
+            assert!(inside(c), "centre {c} outside the world");
+            assert!(!inside(p) || c == p, "a centre inside the world must not move");
         }
     }
-    for &p in &STEPS {
-        for dir in [-5, -1, 0, 1, 5] {
-            let z = zoom_step(&STEPS, p, dir);
-            assert!(STEPS.contains(&z), "zoom_step left the list: {z}");
+    // Zoom: clamped to the range, and the point under the cursor stays still.
+    let range = (0.1, 16.0);
+    for &from in &ZOOMS {
+        for to in [0.0, 0.1, 0.37, 5.0, 100.0] {
+            let mut t = ViewTarget(View { centre: Vec2::new(100.0, 80.0), texel_px: from });
+            let off = Vec2::new(30.0, -20.0);
+            let before = t.0.centre + off / t.0.texel_px;
+            t.zoom_to(to, off, range);
+            assert!((range.0..=range.1).contains(&t.0.texel_px), "zoom {} outside the range", t.0.texel_px);
+            let after = t.0.centre + off / t.0.texel_px;
+            assert!((after - before).length() < 1e-2, "{from} -> {to}: the point moved {before:?} -> {after:?}");
         }
     }
-    assert_eq!(zoom_step(&STEPS, 16.0, 1), 16.0);
-    assert_eq!(zoom_step(&STEPS, 1.0, -1), 1.0);
+    // Slide: k 0 stays, k 1 arrives, anything between stays between.
+    let a = View { centre: Vec2::ZERO, texel_px: 1.0 };
+    let b = View { centre: Vec2::new(10.0, 0.0), texel_px: 4.0 };
+    assert_eq!(a.slide(&b, 0.0), a);
+    assert!((a.slide(&b, 1.0).texel_px - 4.0).abs() < 1e-4 && a.slide(&b, 1.0).centre == b.centre);
+    let mid = a.slide(&b, 0.5);
+    assert!(mid.centre.x > 0.0 && mid.centre.x < 10.0 && mid.texel_px > 1.0 && mid.texel_px < 4.0);
+    assert!(ease(10.0, 0.0) == 0.0 && ease(10.0, 0.1) > 0.0 && ease(10.0, 100.0) <= 1.0);
     for x in -5..40 {
         for y in -5..30 {
             let p = Vec2::new(x as f32 * 0.37, y as f32 * 0.41);
@@ -147,4 +152,44 @@ fn g4_lerp_pos() {
     assert_eq!(lerp_pos(prev, cur, 0.0), prev);
     assert_eq!(lerp_pos(prev, cur, 1.0), cur);
     assert!((lerp_pos(prev, cur, 0.5) - Vec2::new(2.0, 0.0)).length() < 1e-6);
+}
+
+/// G5. The page's commands parse; a bad list gives none. Speed steps stop at the ends. The Layer slider's ends hide one
+/// side completely and 0 hides nothing. Health has four steps.
+#[test]
+fn g5_ui_rules() {
+    let got = parse_commands(r#"[{"c":"play"},{"c":"zoom","z":2,"x":1,"y":-3.5},{"c":"new_run","seed":5}]"#);
+    assert_eq!(got, vec![Command::Play, Command::Zoom { z: 2.0, x: 1.0, y: -3.5 }, Command::NewRun { seed: 5 }]);
+    assert!(parse_commands("").is_empty() && parse_commands("[{").is_empty());
+
+    assert_eq!(speed_by(SimSpeed::X1, 1), SimSpeed::X2);
+    assert_eq!(speed_by(SimSpeed::X4, 1), SimSpeed::X4);
+    assert_eq!(speed_by(SimSpeed::X0_5, -1), SimSpeed::X0_5);
+
+    assert_eq!(layer_alphas(-1.0, 0.0), (0.0, 0.0));
+    assert_eq!(layer_alphas(0.0, 0.0), (1.0, 0.0));
+    assert_eq!(layer_alphas(1.0, 0.0), (1.0, 1.0));
+
+    assert_eq!([100.0, 75.0, 74.9, 50.0, 25.0, 24.9, 0.0].map(health_step), [0, 0, 1, 1, 2, 3, 3]);
+
+    // A click takes the nearest body it is on; a small body has a least radius.
+    let bodies = [('a', Vec2::new(0.0, 0.0), 20.0), ('b', Vec2::new(12.0, 0.0), 2.0)];
+    assert_eq!(pick(Vec2::new(5.0, 0.0), 3.0, bodies.into_iter()), Some('a'));
+    assert_eq!(pick(Vec2::new(11.0, 0.0), 3.0, bodies.into_iter()), Some('b'));
+    assert_eq!(pick(Vec2::new(40.0, 0.0), 3.0, bodies.into_iter()), None);
+}
+
+/// G6. Shapes: every plant picture is separate 2 x 2 spots, every poop has gaps in its square, and things differ.
+#[test]
+fn g6_shapes() {
+    use game::shapes::{grass_mask, poop_mask, PX};
+    let count = |m: &game::shapes::Mask| m.iter().flatten().filter(|&&b| b).count();
+    for seed in 0..64 {
+        let m = grass_mask(seed);
+        let n = count(&m);
+        assert!(n % 4 == 0 && (8 * 4..=14 * 4).contains(&n), "seed {seed}: {n} painted px are not 8 to 14 spots");
+        let p = count(&poop_mask(seed));
+        assert!(p > PX * PX / 4 && p < PX * PX * 9 / 10, "seed {seed}: poop paints {p} px");
+        assert!(m != grass_mask(seed + 1) && poop_mask(seed) != poop_mask(seed + 1), "seeds {seed} and the next look the same");
+    }
 }

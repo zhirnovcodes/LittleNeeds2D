@@ -9,9 +9,14 @@ pub const EMBEDDED: &str = include_str!("../assets/render.ron");
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewCfg {
+    /// The zoom at the start, in screen px per cell.
     pub texel_px: f32,
-    pub zoom_steps: Vec<f32>,
-    pub drag_px: f32,
+    pub zoom_min: f32,
+    pub zoom_max: f32,
+    /// Find zooms in to at least this.
+    pub find_px: f32,
+    /// How fast the camera slides to its target: the rate of an exponential, per second.
+    pub smooth: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,25 +30,14 @@ pub struct ColourCfg {
     pub layer_cover: (u8, u8, u8),
     /// Layer slider at -1: Crowd and HigherGrass are drawn at this share of their alpha.
     pub layer_min_alpha: f32,
-    /// One press of the Layer - / + buttons.
-    pub layer_step: f32,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct OverlayCfg {
-    pub alpha: f32,
-    pub hz: f32,
-    pub density: ((u8, u8, u8), (u8, u8, u8)),
-    pub comfort: ((u8, u8, u8), (u8, u8, u8)),
-    pub nutrition: ((u8, u8, u8), (u8, u8, u8)),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiCfg {
     pub text_hz: f32,
-    pub log_lines: usize,
+    /// Seconds between two paintings of the corner map.
+    pub map_every_s: f32,
     pub perf_every_s: f32,
 }
 
@@ -52,48 +46,35 @@ pub struct UiCfg {
 pub struct RenderSettings {
     pub view: ViewCfg,
     pub colours: ColourCfg,
-    pub overlay: OverlayCfg,
     pub ui: UiCfg,
 }
 
 impl Default for ViewCfg {
     fn default() -> Self {
-        Self { texel_px: 4.0, zoom_steps: vec![1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0], drag_px: 4.0 }
+        Self { texel_px: 4.0, zoom_min: 0.1, zoom_max: 16.0, find_px: 6.0, smooth: 10.0 }
     }
 }
 
 impl Default for ColourCfg {
     fn default() -> Self {
-        Self { water: (18, 52, 60), lower_dim: 0.6, weed_alpha: 0.75, select_ring: (255, 230, 80), layer_cover: (10, 22, 70), layer_min_alpha: 0.2, layer_step: 0.25 }
-    }
-}
-
-impl Default for OverlayCfg {
-    fn default() -> Self {
-        Self {
-            alpha: 0.55,
-            hz: 5.0,
-            density: ((10, 20, 60), (80, 160, 255)),
-            comfort: ((220, 60, 50), (60, 200, 90)),
-            nutrition: ((40, 30, 0), (255, 220, 40)),
-        }
+        Self { water: (19, 10, 77), lower_dim: 0.6, weed_alpha: 0.75, select_ring: (255, 255, 255), layer_cover: (19, 10, 77), layer_min_alpha: 0.0 }
     }
 }
 
 impl Default for UiCfg {
     fn default() -> Self {
-        Self { text_hz: 4.0, log_lines: 8, perf_every_s: 5.0 }
+        Self { text_hz: 4.0, map_every_s: 1.0, perf_every_s: 5.0 }
     }
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        Self { view: ViewCfg::default(), colours: ColourCfg::default(), overlay: OverlayCfg::default(), ui: UiCfg::default() }
+        Self { view: ViewCfg::default(), colours: ColourCfg::default(), ui: UiCfg::default() }
     }
 }
 
-/// Parses and checks a render file. Checks: texel_px is one of zoom_steps, the steps are positive and ascending,
-/// and the 0 to 1 values are in range.
+/// Parses and checks a render file. Checks: the zoom range is positive and holds texel_px, and the 0 to 1 values are in
+/// range.
 pub fn parse_render(text: &str) -> Result<RenderSettings, String> {
     let mut de = ron::Deserializer::from_str(text).map_err(|e| format!("render: {e}"))?;
     let s: RenderSettings = serde_path_to_error::deserialize(&mut de).map_err(|e| {
@@ -105,18 +86,12 @@ pub fn parse_render(text: &str) -> Result<RenderSettings, String> {
 }
 
 fn check(s: &RenderSettings) -> Result<(), String> {
-    let steps = &s.view.zoom_steps;
-    if steps.is_empty() {
-        return Err("render.view.zoom_steps: empty".into());
+    let v = &s.view;
+    if !(v.zoom_min > 0.0 && v.zoom_min < v.zoom_max && v.zoom_max.is_finite()) {
+        return Err("render.view: zoom_min must be above 0 and below zoom_max".into());
     }
-    if steps.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-        return Err("render.view.zoom_steps: every step must be a positive number".into());
-    }
-    if steps.windows(2).any(|w| w[0] >= w[1]) {
-        return Err("render.view.zoom_steps: steps must be strictly ascending".into());
-    }
-    if !steps.contains(&s.view.texel_px) {
-        return Err(format!("render.view.texel_px: {} is not in zoom_steps", s.view.texel_px));
+    if !(v.zoom_min..=v.zoom_max).contains(&v.texel_px) {
+        return Err(format!("render.view.texel_px: {} is outside zoom_min to zoom_max", v.texel_px));
     }
     let unit = |name: &str, v: f32| -> Result<(), String> {
         if (0.0..=1.0).contains(&v) { Ok(()) } else { Err(format!("render.{name}: {v} is outside 0 to 1")) }
@@ -124,10 +99,8 @@ fn check(s: &RenderSettings) -> Result<(), String> {
     unit("colours.lower_dim", s.colours.lower_dim)?;
     unit("colours.weed_alpha", s.colours.weed_alpha)?;
     unit("colours.layer_min_alpha", s.colours.layer_min_alpha)?;
-    unit("colours.layer_step", s.colours.layer_step)?;
-    unit("overlay.alpha", s.overlay.alpha)?;
-    if s.overlay.hz <= 0.0 || s.ui.text_hz <= 0.0 || s.ui.perf_every_s <= 0.0 {
-        return Err("render: hz and rates must be positive".into());
+    if v.smooth <= 0.0 || s.ui.map_every_s <= 0.0 || s.ui.text_hz <= 0.0 || s.ui.perf_every_s <= 0.0 {
+        return Err("render: rates and times must be positive".into());
     }
     Ok(())
 }

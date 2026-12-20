@@ -5,14 +5,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Commands, Query, Res, ResMut, Without};
+use bevy_ecs::change_detection::Mut;
+use bevy_ecs::prelude::{Changed, Commands, Local, Query, Res, ResMut, With, Without};
 use bevy_ecs::resource::Resource;
 use bevy_platform::time::Instant;
 use bevy_utils::Parallel;
 use ln_core::{IVec2, Layer, Lod, Transform2, Vec2};
 use lod::{LodState, LodTex};
 use maps::write::for_hi_texels;
-use maps::{collision_of, footprint, CollisionLayer, Edible, NutritionMap, TexRect, WorldSize};
+use maps::{collision_of, footprint, CollisionLayer, Edible, MapStatic, NutritionMap, StillIndex, TexRect, WorldSize};
 use stats::{Dead, StatKind, Stats};
 
 use crate::chain::ActionChain;
@@ -253,52 +254,68 @@ pub fn apply_creatures_system(
 /// spreads over the footprint again, so without it the nutrition would shrink for a minute and never reach 0.
 pub const CRUMBS: f32 = 0.25;
 
-/// Per food, writes only itself: loses what the biters took from its share (base per cell) of each texel.
+/// Per food near this tick's bites, writes only itself: loses what the biters took from its share (base per cell) of each
+/// texel. Still food (plants) is found through the index, by the chunks that were bitten; loose food (corpses, poop) is
+/// few, so all of it is asked.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_food_system(
     st: Res<LodState>,
     ws: Res<WorldSize>,
     nut: Res<NutritionMap>,
     map: Res<BiteMap>,
+    index: Res<StillIndex>,
+    mut near: Local<Vec<Entity>>,
     mut m: ResMut<ActionsMetrics>,
-    mut q: Query<(&Transform2, &mut Edible)>,
+    mut still: Query<(&Transform2, &mut Edible), With<MapStatic>>,
+    mut loose: Query<(&Transform2, &mut Edible), Without<MapStatic>>,
 ) {
     let t0 = Instant::now();
-    let ws = *ws;
-    let (st, nut, map): (&LodState, &NutritionMap, &BiteMap) = (&st, &nut, &map);
     if map.dirty.is_empty() {
         return; // no bite this tick
     }
-    q.par_iter_mut().for_each(|(t, mut e)| {
-        if e.nutrition <= 0.0 {
-            return;
+    let mut chunks: Vec<u32> = map.dirty.iter().flat_map(|&(_, k, t)| index.chunks_in(k.texel_rect(t))).collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    near.clear();
+    near.extend(chunks.iter().flat_map(|&c| index.touching(c)).filter(|e| e.food > 0.0).map(|e| e.entity));
+    near.sort_unstable();
+    near.dedup();
+    for &e in near.iter() {
+        if let Ok((t, mut food)) = still.get_mut(e) {
+            eat(&st, &nut, &map, *ws, t, &mut food);
         }
-        let fp = footprint(t.pos, t.size, ws);
-        let n = fp.w() * fp.h();
-        if n <= 0 {
-            return;
-        }
-        let cl = collision_of(t.layer.group());
-        let ci = cl as usize;
-        let base = e.nutrition / n as f32;
-        let mut loss = 0.0f32;
-        for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
-            let total = *nut.layers[ci].texel_ref(k, tex);
-            if total <= 0.0 {
-                return;
-            }
-            let want = *map.want[ci].texel_ref(k, tex);
-            loss += taken(total, want) * (base * cells / total);
-        });
-        if loss > 0.0 {
-            let left = e.nutrition - loss;
-            e.nutrition = if left < CRUMBS { 0.0 } else { left };
-        }
-    });
+    }
+    loose.par_iter_mut().for_each(|(t, mut food)| eat(&st, &nut, &map, *ws, t, &mut food));
     m.ms_bite += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
+/// Takes this tick's bites from one food. Writes it only when it lost something.
+fn eat(st: &LodState, nut: &NutritionMap, map: &BiteMap, ws: WorldSize, t: &Transform2, food: &mut Mut<Edible>) {
+    let nutrition = food.nutrition;
+    let fp = footprint(t.pos, t.size, ws);
+    let n = fp.w() * fp.h();
+    if nutrition <= 0.0 || n <= 0 {
+        return;
+    }
+    let ci = collision_of(t.layer.group()) as usize;
+    let base = nutrition / n as f32;
+    let mut loss = 0.0f32;
+    for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
+        let total = *nut.layers[ci].texel_ref(k, tex);
+        if total <= 0.0 {
+            return;
+        }
+        let want = *map.want[ci].texel_ref(k, tex);
+        loss += taken(total, want) * (base * cells / total);
+    });
+    if loss > 0.0 {
+        let left = nutrition - loss;
+        food.nutrition = if left < CRUMBS { 0.0 } else { left };
+    }
+}
+
 /// Food with nothing left is despawned.
-pub fn despawn_eaten_system(mut commands: Commands, q: Query<(Entity, &Edible)>) {
+pub fn despawn_eaten_system(mut commands: Commands, q: Query<(Entity, &Edible), Changed<Edible>>) {
     for (e, food) in &q {
         if food.nutrition <= 0.0 {
             commands.entity(e).despawn();

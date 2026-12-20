@@ -1,31 +1,14 @@
-//! Where the pond comes from (spec 5): sessionStorage (after Load… or Restart), else the embedded default.
+//! Where the pond comes from (spec 5): sessionStorage (after Restart or New Run), else the embedded default.
 //! A reload writes the input to sessionStorage and reloads the page. Browser only.
 
 use sim::input::{parse_input, species_for, Input, FORMAT, VERSION};
 
 pub const EMBEDDED_INPUT: &str = include_str!("../assets/pond.input.json");
 
-/// Shown in the top bar.
-#[derive(Clone, Debug, PartialEq, Eq, bevy::prelude::Resource)]
-pub enum InputSource {
-    Embedded,
-    Browser(String),
-}
-
-impl InputSource {
-    pub fn label(&self) -> String {
-        match self {
-            InputSource::Embedded => "embedded pond".into(),
-            InputSource::Browser(n) => n.clone(),
-        }
-    }
-}
-
 /// The current input, as loaded. Restart reloads it; a new seed clears god_seed first.
 #[derive(bevy::prelude::Resource, Clone)]
 pub struct CurrentInput {
     pub input: Input,
-    pub source: InputSource,
 }
 
 /// Parses input text (input.json) with sim's parser. Errors are sim's text.
@@ -40,19 +23,26 @@ pub fn input_text(input: &Input) -> Result<String, String> {
     serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
 }
 
-/// Browser reload: sessionStorage gets the input, the render settings and the name, then the page reloads.
+/// Restart (None: the same seed) or New Run (a new seed): the input goes to sessionStorage, then the page reloads.
+pub fn restart(current: &CurrentInput, new_seed: Option<u64>) -> Result<(), String> {
+    let mut input = current.input.clone();
+    if new_seed.is_some() {
+        input.scenario.god_seed = new_seed;
+    }
+    reload_browser(&input_text(&input)?)
+}
+
 #[cfg(target_arch = "wasm32")]
-pub fn reload_browser(input_text: &str, render_text: &str, name: &str) -> Result<(), String> {
-    let storage = web_sys::window()
-        .ok_or("no window")?
-        .session_storage()
-        .map_err(js_err)?
-        .ok_or("no sessionStorage")?;
-    storage.set_item("ln.input", input_text).map_err(js_err)?;
-    storage.set_item("ln.render", render_text).map_err(js_err)?;
-    storage.set_item("ln.input_name", name).map_err(js_err)?;
-    web_sys::window().ok_or("no window")?.location().reload().map_err(js_err)?;
-    Ok(())
+fn reload_browser(text: &str) -> Result<(), String> {
+    let w = web_sys::window().ok_or("no window")?;
+    let storage = w.session_storage().map_err(js_err)?.ok_or("no sessionStorage")?;
+    storage.set_item("ln.input", text).map_err(js_err)?;
+    w.location().reload().map_err(js_err)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reload_browser(_text: &str) -> Result<(), String> {
+    Err("restart works only in the browser".into())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -68,25 +58,14 @@ pub fn session_get(key: &str) -> Option<String> {
     s.get_item(key).ok().flatten()
 }
 
-/// Browser start: sessionStorage["ln.input"] if set, else the embedded default.
+/// Browser start: sessionStorage["ln.input"] if set and readable, else the embedded default.
 #[cfg(target_arch = "wasm32")]
-pub fn startup_browser() -> Result<(Input, InputSource), String> {
-    match session_get("ln.input") {
-        Some(text) => {
-            let name = session_get("ln.input_name").unwrap_or_else(|| "picked file".into());
-            Ok((load_text(&text)?, InputSource::Browser(name)))
+pub fn startup_browser() -> Result<Input, String> {
+    if let Some(text) = session_get("ln.input") {
+        match load_text(&text) {
+            Ok(i) => return Ok(i),
+            Err(e) => crate::perf::emit(&serde_json::json!({ "stored_input": e }).to_string()),
         }
-        None => Ok((load_text(EMBEDDED_INPUT)?, InputSource::Embedded)),
     }
+    load_text(EMBEDDED_INPUT)
 }
-
-/// Writes a session value (browser only).
-#[cfg(target_arch = "wasm32")]
-pub fn session_set(key: &str, value: &str) {
-    if let Some(s) = web_sys::window().and_then(|w| w.session_storage().ok().flatten()) {
-        let _ = s.set_item(key, value);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn session_set(_key: &str, _value: &str) {}

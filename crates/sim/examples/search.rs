@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use sim::report::default_runs_dir;
+use sim::report::{data_dir, default_runs_dir};
 use sim::scenario::{parse_set, SimError};
 use sim::search::{candidate_line, load_search, run_search, SearchRun};
 
@@ -66,7 +66,7 @@ fn parse_args() -> Result<Args, SimError> {
         }
     }
     let builtin = file.is_none();
-    let file = file.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("searches").join("auto.ron"));
+    let file = file.unwrap_or_else(|| data_dir().join("searches").join("auto.ron"));
     Ok(Args { file, builtin, seed, sets, runs_dir })
 }
 

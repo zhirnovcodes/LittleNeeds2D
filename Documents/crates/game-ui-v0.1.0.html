@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>game UI v0.1.0</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:920px;padding:24px 20px 60px;font:16px/1.6 system-ui,sans-serif}code,pre{background:#8881;border-radius:4px;padding:0 4px}pre{padding:10px;overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8885;text-align:left;padding:6px 10px 6px 0;vertical-align:top}</style></head><body>
+<h1>game UI v0.1.0</h1>
+<p>Replaces the UI parts of <a href="game.html">game.html</a>: top bar, panel, log, overlays, camera input, and plain squares for creatures. Approved look: <a href="../game-ui-preview.html">game-ui-preview.html</a> (palette Midnight, font Jersey 20).</p>
+<h2>How it is built</h2>
+<p>The game is browser only, so the UI is HTML over the game canvas, not Bevy UI. Text, scrolling, touch and layout come from the browser, and the approved preview is the real thing. Bevy draws only the world.</p>
+<pre>crates/game/
+  index.html              loads the page files and the game
+  ui/ui.css, ui/ui.js     every element, icon and input (mouse, wheel, fingers, keys)
+  ui/jersey20.woff2       the font (SIL Open Font License)
+  src/ui/bridge.rs        commands from the page, state to the page
+  src/ui/panel.rs         what the creature panel shows
+  src/ui/minimap.rs       the pixels of the corner map
+  src/ui/select.rs        the chosen creature and the square around it
+  src/view.rs             View (now) slides to ViewTarget (where it is going)
+  src/perf.rs             SystemTimes: the rows of the FPS panel</pre>
+<h2>The link</h2>
+<table><tr><th>Function on window</th><th>When</th><th>What</th></tr>
+<tr><td><code>lnTake()</code></td><td>each frame, PreUpdate</td><td>the page's commands, a JSON array: play, speed, layer, zoom, pan, go, click, find, fit, new_run, restart</td></tr>
+<tr><td><code>lnView(x, y, w, h, zoom)</code></td><td>each frame</td><td>the camera as shares of the world, and the target zoom</td></tr>
+<tr><td><code>lnState(json)</code></td><td><code>ui.text_hz</code> times a second and after a command</td><td><code>UiState</code>: FPS, times, speed, world counts, the chosen creature</td></tr>
+<tr><td><code>lnMap(w, h, rgba)</code></td><td>every <code>ui.map_every_s</code></td><td>the corner map, one pixel per 2 × 2 cells</td></tr></table>
+<h2>Rules</h2>
+<ul>
+<li><b>Zoom</b>: smooth, 0.1 to 16 screen px per cell, start 4. Slider, − / +, wheel, two fingers, + and − keys.</li>
+<li><b>Viewport</b>: every move slides (<code>view.smooth</code>). Drag, corner map, arrows or WASD, Home shows the whole world. The view centre stays inside the world, so a creature at the edge can still be brought to the middle.</li>
+<li><b>Layer</b>: −1 only Ground and Lower grass, 0 both, 1 only Crowd and Higher grass.</li>
+<li><b>Health icon</b>: great from 75, middle from 50, not good from 25, almost dead below.</li>
+<li><b>Action chain</b>: the steps left of the running action, then the queued actions, at most 4 icons. The first is what the creature does now.</li>
+<li><b>Needs</b>: one row per advertiser, the most urgent first. Urgency is the needs crate's own <code>stat_weight</code>, without what the creature sees.</li>
+<li><b>FPS panel</b>: ms per frame, averaged. Sim rows add up the ticks of the frame. Rendering is the CPU time of Bevy's render world.</li>
+<li><b>New Run</b> takes a random seed, <b>Restart</b> the same one. Both ask first and reload the page.</li>
+<li><b>Creatures</b>: the picture from the creatures crate in the creature's colour, turned to its facing. Below 12 screen px a plain square. Corpses and poop stay plain squares.</li>
+<li><b>Small screens</b> (under 1180 px wide or 620 px high) get the mobile layout; its buttons are at least 44 px.</li>
+</ul>
+<h2>Removed from the game</h2>
+<p>Load…, Step, the dim and weed buttons, the map overlays, the path lines and the event log: none is in the approved design. lower_dim and weed_alpha are still in <code>assets/render.ron</code>.</p>
+<h2>Tests</h2>
+<p><code>tests/game.rs</code>: G2 speed, G3 camera (now with the zoom range, the still point under the cursor and the slide), G4 lerp, G5 the rules above (commands, speed steps, layer ends, health steps, click).</p>
+</body></html>

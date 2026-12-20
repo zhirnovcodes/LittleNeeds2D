@@ -1,0 +1,10 @@
+// The default chain: the pond, simulation after simulation, until the window is closed. Each run gets a new seed, so
+// each starts from a different pond. Run with no file argument, or:
+//   cargo run -p sim --release --example chain -- crates/sim/chains/pond.ron
+(
+  name: "pond",
+  loops: 0,          // how many times the list of cases runs; 0 = until the window is closed; left out = once
+  cases: [
+    (name: "pond", input: "../scenarios/pond.ron", set: ["god_seed=null"]),   // null = a new seed each run
+  ],
+)

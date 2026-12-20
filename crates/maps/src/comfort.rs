@@ -1,20 +1,21 @@
 //! Comfort: a signed value per collision group, on every level. Each source adds its value to the texels of its
-//! footprint, and half of it to the ring around (as v0). Non-grass statics live in the baseline (StaticBase.comfort);
-//! moving sources, and grass even when it carries MapStatic, are added every n ticks.
+//! footprint, and half of it to the ring around (as v0). Non-grass statics live in the baseline (StaticBase.comfort),
+//! grass is added to it per chunk when it changes (still.rs), and moving sources are added every n ticks.
 
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut, Without};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Local;
 use ln_core::IVec2;
-use ln_core::{Lod, Transform2, WorldSize};
+use ln_core::{Lod, TexRect, Transform2, WorldSize};
 use lod::{LodState, LodTex, Reduce};
 
 use crate::density::{collision_of, CollisionLayer};
 use crate::plugin::MapsMetrics;
 use crate::statics::{MapStatic, StaticBase};
-use crate::tiles::{run_fill, BinItem, FillMode, TileBins, TileWriter};
+use crate::still::{cut, finish_chunk, for_texels, texels_of, StillIndex, StillMaps, LOOK};
+use crate::tiles::{run_fill, FillMode, TileBins};
 use crate::write::for_hi_texels;
 
 /// Adds comfort around the entity. Clamped to -1..=1 by the constructor.
@@ -59,53 +60,74 @@ impl ComfortMap {
     }
 }
 
-/// Adds one source to the comfort layers: the footprint gets the value, its 1-cell ring half of it. Each texel gets the
-/// sum over its cells divided by the cells per texel, so a fully covered texel gets the value. A source on a grass
-/// layer writes its group's collision map.
-pub fn add_comfort(layers: &mut [LodTex<f32>; 2], st: &LodState, it: &BinItem<f32>, w: TileWriter, ws: WorldSize) {
-    let g = collision_of(it.layer.group()) as usize;
-    let v = it.p;
-    let fp = it.fp;
-    let region = it.fp_raw.expand(1).clip(ws);
-    let tex = &mut layers[g];
-    for_hi_texels(
-        st,
-        region,
-        |c| {
-            w.check(c.x, c.y);
-            if fp.contains(c.x, c.y) { v } else { v * 0.5 }
-        },
-        |k, t, sum, n2| {
-            *tex.texel_mut(k, t) += sum / n2 as f32;
-        },
-    );
+/// A source's value on its footprint, half of it outside (the ring).
+fn ring_value(v: f32, fp: TexRect, x: i32, y: i32) -> f32 {
+    if fp.contains(x, y) { v } else { v * 0.5 }
 }
 
-/// Every n ticks (or when the statics baseline changes): copy the baseline, add the moving sources, downsample.
+/// Every n ticks, and when a still chunk changed: takes the moving sources off the map, redoes the changed chunks (the
+/// statics baseline plus the grass), and adds the moving sources again. A source gives its value to the cells of its
+/// footprint and half of it to the 1-cell ring; each texel gets the mean over its cells. A source on a grass layer writes
+/// its group's collision map.
+#[allow(clippy::too_many_arguments)]
 pub fn comfort_map_fill_system(
     st: Res<LodState>,
     ws: Res<WorldSize>,
     mode: Res<FillMode>,
     base: Res<StaticBase>,
+    index: Res<StillIndex>,
+    mut still: ResMut<StillMaps>,
     mut map: ResMut<ComfortMap>,
     mut bins: Local<TileBins<f32>>,
     mut m: ResMut<MapsMetrics>,
-    q: Query<(Entity, &Transform2, &ComfortSource, Option<&MapStatic>)>,
+    q: Query<(Entity, &Transform2, &ComfortSource), Without<MapStatic>>,
 ) {
+    let ws = *ws;
+    let (still, map, st) = (&mut *still, &mut *map, &*st);
     for c in 0..2 {
-        map.layers[c].copy_from(&base.comfort[c]);
+        still.touched_comfort[c].undo(&mut map.layers[c], &still.comfort[c]);
     }
-    // A static on a non-grass layer is in the baseline already. A plant on a grass layer is always a moving source.
-    bins.rebuild(
-        *ws,
-        1,
-        q.iter()
-            .filter(|(_, t, _, s)| s.is_none() || t.layer.is_grass())
-            .map(|(e, t, s, _)| (e, t.layer, t.pos, t.size, s.0)),
-    );
+    for &(c, _) in still.todo.iter().filter(|(_, what)| what & LOOK != 0) {
+        let rect = index.rect(c);
+        let k = st.hi_at(IVec2::new(rect.x0, rect.y0));
+        let n2 = (k.cells_per_texel() * k.cells_per_texel()) as f32;
+        for g in 0..2 {
+            let tex = &mut still.comfort[g];
+            for (x, y) in texels_of(k, rect).cells() {
+                let t = IVec2::new(x, y);
+                *tex.texel_mut(k, t) = *base.comfort[g].texel_ref(k, t);
+            }
+            for e in index.touching(c) {
+                if e.comfort == 0.0 || !e.layer.is_grass() || collision_of(e.layer.group()) as usize != g {
+                    continue;
+                }
+                let region = cut(e.fp_raw.expand(1), rect);
+                for_texels(k, region, |x, y| ring_value(e.comfort, e.fp, x, y), |t, sum| *tex.texel_mut(k, t) += sum / n2);
+            }
+            finish_chunk(tex, &mut map.layers[g], st, rect, k, Reduce::Mean);
+        }
+    }
+
+    let moving = q.iter().filter(|(_, t, _)| !t.layer.is_grass());
+    bins.rebuild(ws, 1, moving.map(|(e, t, s)| (e, t.layer, t.pos, t.size, s.0)));
     m.oversize_comfort = bins.oversize.len() as u32;
-    run_fill(*ws, &bins, *mode, |it, w| add_comfort(&mut map.layers, &st, it, w, *ws));
+    run_fill(ws, &bins, *mode, |it, w| {
+        let g = collision_of(it.layer.group()) as usize;
+        let (tex, touched) = (&mut map.layers[g], &mut still.touched_comfort[g]);
+        for_hi_texels(
+            st,
+            it.fp_raw.expand(1).clip(ws),
+            |c| {
+                w.check(c.x, c.y);
+                ring_value(it.p, it.fp, c.x, c.y)
+            },
+            |k, t, sum, n2| {
+                touched.mark(tex, k, t);
+                *tex.texel_mut(k, t) += sum / n2 as f32;
+            },
+        );
+    });
     for c in 0..2 {
-        map.layers[c].downsample(&st, Reduce::Mean);
+        still.touched_comfort[c].raise(&mut map.layers[c], st, Reduce::Mean);
     }
 }

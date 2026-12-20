@@ -15,7 +15,7 @@ use stats::{Sex, StatKind, Stats};
 
 use crate::input::Inline;
 use crate::lifecycle::{Generation, Lifespan};
-use crate::scenario::{Creature, Scenario, SimError};
+use crate::scenario::{Creature, Scenario, SimError, SpawnCfg};
 
 const FOUNDER_SALT: u64 = 0xF0_0D;
 
@@ -79,12 +79,40 @@ fn register_pair(
     Ok((id, mother.with_species(id), father.with_species(id)))
 }
 
-/// Spawns every founder of the scenario, at random positions inside the world, from the god seed. With `inline`,
+/// The fewest founders of one species in a spawn chunk: a rare species uses fewer chunks, so its members can meet.
+const GROUP_MIN: u32 = 4;
+
+/// An area founders start in: its low and high corner, in metres.
+pub type Spot = (Vec2, Vec2);
+
+/// The spawn chunks, on a grid with one chunk in the middle of the world. The middle one comes first, the others are
+/// picked at random and never overlap. Without `cfg`, the whole world is the one spot.
+pub fn spawn_spots(ws: WorldSize, cfg: Option<&SpawnCfg>, rng: &mut SimRng) -> Vec<Spot> {
+    let world = Vec2::new(ws.w as f32, ws.h as f32);
+    let edge = Vec2::splat(5.0);
+    let Some(cfg) = cfg else { return vec![(edge / 10.0, (world - edge) / 10.0)] };
+    let side = cfg.chunk as f32;
+    let reach = |len: u32| (len.saturating_sub(cfg.chunk) / 2 / cfg.chunk) as i32;
+    let (rx, ry) = (reach(ws.w), reach(ws.h));
+    let mut grid: Vec<(i32, i32)> =
+        (-ry..=ry).flat_map(|y| (-rx..=rx).map(move |x| (x, y))).filter(|&c| c != (0, 0)).collect();
+    let mut cells = vec![(0, 0)];
+    while (cells.len() as u32) < cfg.chunks && !grid.is_empty() {
+        cells.push(grid.swap_remove(rng.next_u32() as usize % grid.len()));
+    }
+    let spot = |(x, y): (i32, i32)| {
+        let lo = world / 2.0 + Vec2::new(x as f32 - 0.5, y as f32 - 0.5) * side;
+        (lo.max(edge) / 10.0, (lo + side).min(world - edge) / 10.0)
+    };
+    cells.into_iter().map(spot).collect()
+}
+
+/// Spawns every founder of the scenario, at random positions inside the spawn chunks, from the god seed. With `inline`,
 /// the species come from it (keyed by creature name); otherwise from the creature's files.
 pub fn spawn_founders(world: &mut World, s: &Scenario, inline: Option<&Inline>) -> Result<(), SimError> {
     let ws = *world.resource::<WorldSize>();
     let mut rng = SimRng::from_seed(s.seed() ^ FOUNDER_SALT);
-    let (wm, hm) = (ws.w as f32 / 10.0, ws.h as f32 / 10.0);
+    let spots = spawn_spots(ws, s.world.spawn.as_ref(), &mut rng);
     for c in &s.creatures {
         let (_, mother, father) = {
             let mut reg = world.resource_mut::<SpeciesRegistry>();
@@ -98,14 +126,16 @@ pub fn spawn_founders(world: &mut World, s: &Scenario, inline: Option<&Inline>) 
                 }
             }
         };
-        for _ in 0..c.count {
+        let groups = ((c.count / GROUP_MIN) as usize).clamp(1, spots.len());
+        for i in 0..c.count as usize {
             let (dna, mut sex) = mix_founder(&mother, &father, &mut rng);
             if let Some(r) = c.sex_ratio {
                 sex = if rng.next_f32() < r { Sex::Male } else { Sex::Female };
             }
             let lifespan = decode(&dna).aging.lifespan;
             let age = rng.range_f32(0.0, lifespan * 0.5);
-            let pos = Vec2::new(rng.range_f32(0.5, wm - 0.5), rng.range_f32(0.5, hm - 0.5));
+            let (lo, hi) = spots[i % groups];
+            let pos = Vec2::new(rng.range_f32(lo.x, hi.x), rng.range_f32(lo.y, hi.y));
             let mut queue = CommandQueue::default();
             let e = {
                 let mut cmd = Commands::new(&mut queue, world);

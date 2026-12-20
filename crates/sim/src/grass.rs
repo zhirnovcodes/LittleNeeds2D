@@ -1,27 +1,27 @@
 //! Grass: algae (lower-layer food) and weed (higher-layer comfort) as one kind of plant. A plant ages, grows taller
 //! (moving up to HigherGrass when it is tall enough), dies at max_age_s, regrows its nutrition, reproduces onto free
-//! ground next to itself, and waves: each wave gives every plant a new TexelCover seed, so its colour is a speckle.
+//! ground next to itself where the soil lets it (soil.rs), and waves: a new TexelCover seed now and then, so its colour is a
+//! speckle. Plants never all update at once: the 64 x 64-cell chunks take turns (chunks_now).
 //! See Documents/crates/sim-grass.html.
 //!
-//! The systems use nothing from sim except the GrassSettings they are given, so this module can move to a flora crate
+//! The systems use nothing from sim except the GrassSettings and the Soil they are given, so this module can move to a flora crate
 //! as it is. Counters go to GrassMetrics, which sim reads.
-
-use std::collections::HashSet;
 
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::bundle::Bundle;
 use bevy_ecs::component::Component;
-use bevy_ecs::entity::Entity;
-use bevy_ecs::lifecycle::RemovedComponents;
-use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Query, Res, ResMut, SystemSet, With, Without};
+use bevy_ecs::lifecycle::Remove;
+use bevy_ecs::observer::On;
+use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Query, Res, ResMut, SystemSet, With};
 use bevy_ecs::system::EntityCommands;
 use bevy_ecs::world::EntityWorldMut;
 
 use bevy_ecs::resource::Resource;
-use ln_core::{every_ticks, texel_centre, to_texel, IVec2, Layer, Render, Rgba8, SimRng, Transform2, Vec2, TICK_HZ};
+use ln_core::{every_ticks, texel_centre, to_texel, IVec2, Layer, Render, Rgba8, SimRng, SimTick, TickSet, Transform2, Vec2, TICK_HZ};
 use maps::grid::{clamp_to_world, footprint_from_centre, footprint_raw, side};
-use maps::{ComfortSource, Edible, MapStatic, TexRect, TexelCover, WorldSize};
+use maps::{ComfortSource, Edible, MapStatic, StaticIndex, StillIndex, TexRect, TexelCover, WorldSize};
 
+use crate::soil::Soil;
 use crate::tuning::GrassObj;
 
 /// The two kinds of grass. The index is the position in GrassSettings::kinds and GrassMetrics::count.
@@ -54,7 +54,7 @@ pub struct Grass {
     pub height: f32,
 }
 
-/// What the grass systems read while they run: the two kinds' settings and the three cadences in ticks.
+/// What the grass systems read while they run: the two kinds' settings and the three periods in ticks.
 #[derive(Resource, Clone, Debug)]
 pub struct GrassSettings {
     pub kinds: [GrassObj; 2],
@@ -63,19 +63,21 @@ pub struct GrassSettings {
     pub wave_every: u32,
 }
 
-/// Counts for the report and the testbed. Nothing in the grass systems reads it.
+/// Counts for the report and the testbed.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct GrassMetrics {
-    /// Plants per kind, refreshed at each wave.
+    /// Plants per kind, counted once a second.
     pub count: [u32; 2],
-    /// Share of the world area covered by each kind's footprints, refreshed at each wave.
+    /// Share of the world area covered by each kind's footprints, counted once a second; seedlings add to it at once.
+    /// The seeding compares it with seed_cap.
     pub cover: [f32; 2],
     pub seeded: u64,
     pub seed_blocked: u64,
     pub died_old: u64,
     /// Plants despawned by something other than age (actions eating them to 0).
     pub eaten: u64,
-    pub waves: u64,
+    /// Plants that got a new speckle.
+    pub waved: u64,
     /// Nutrition regrown by aging, and nutrition of the seedlings (food the grass adds to the world).
     pub regrown: f64,
     pub spawned: f64,
@@ -152,31 +154,59 @@ impl GrassExtras {
     }
 }
 
-/// Every plant, every aging run (cadence age_every): grows, regrows nutrition, and dies at max_age_s. Transform2
-/// and Render are written only when a value really changes, so the static re-bake sees only real changes.
+/// Whose turn it is. The chunks of the still index take turns, so a period's work is spread evenly over its ticks and
+/// each tick changes as few plants, and redoes as few map chunks, as it can. Chunks with the same turn lie far apart.
+struct Turns {
+    n: u64,
+    step: u64,
+}
+
+impl Turns {
+    fn new(chunks: u32) -> Self {
+        let n = chunks as u64;
+        // About 0.62 n, and with no common divisor with n, so c * step % n is every rank once.
+        let gcd = |mut a: u64, mut b: u64| {
+            while b > 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        };
+        let mut step = (n * 618 / 1000).max(1);
+        while gcd(step, n.max(1)) != 1 {
+            step += 1;
+        }
+        Self { n, step }
+    }
+
+    /// The tick of the period (0..every) in which the chunk has its turn.
+    fn turn(&self, chunk: u32, every: u32) -> u64 {
+        (chunk as u64 * self.step % self.n) * every as u64 / self.n
+    }
+}
+
+/// The chunks whose turn it is this tick, for work done once per `every` ticks.
+pub fn chunks_now(index: &StillIndex, every: u32, tick: u64) -> impl Iterator<Item = u32> {
+    let turns = Turns::new(index.chunks());
+    (0..index.chunks()).filter(move |&c| turns.turn(c, every) == tick % every as u64)
+}
+
+/// Every tick, the plants of the chunks whose turn it is (each plant once per age_every ticks): grows, regrows nutrition,
+/// and dies at max_age_s. Components are written only when a value really changes, so the maps redo only real changes.
 pub fn grass_age(
     mut commands: Commands,
     settings: Res<GrassSettings>,
+    tick: Res<SimTick>,
+    index: Res<StillIndex>,
     mut m: ResMut<GrassMetrics>,
-    mut removed: RemovedComponents<Grass>,
-    mut own: Local<HashSet<Entity>>,
-    mut plants: Query<(Entity, &mut Grass, &mut Transform2, &mut Render, Option<&mut Edible>)>,
+    mut plants: Query<(&mut Grass, &mut Transform2, &mut Render, Option<&mut Edible>)>,
 ) {
-    // Despawns we made last run show up here; anything else was eaten (actions despawn food at 0).
-    for e in removed.read() {
-        if !own.remove(&e) {
-            m.eaten += 1;
-        }
-    }
-    own.clear();
-
     let dt = settings.age_every as f32 / TICK_HZ as f32;
-    for (e, mut g, mut t, mut r, edible) in &mut plants {
+    for e in chunks_now(&index, settings.age_every, tick.0).flat_map(|c| index.at_home(c)) {
+        let Ok((mut g, mut t, mut r, edible)) = plants.get_mut(e.entity) else { continue };
         let o = &settings.kinds[g.kind.index()];
         let age = g.age_s + dt;
         if age >= o.max_age_s {
-            commands.entity(e).despawn();
-            own.insert(e);
+            commands.entity(e.entity).insert(DiedOld).despawn();
             m.died_old += 1;
             continue;
         }
@@ -206,86 +236,74 @@ pub fn grass_age(
     }
 }
 
-fn mark(occ: &mut [bool], ws: WorldSize, fp: TexRect) {
-    let w = ws.w as i32;
-    for (x, y) in fp.clip(ws).cells() {
-        occ[(y * w + x) as usize] = true;
+/// On a plant that died of age, just before it is despawned: so it is not counted as eaten.
+#[derive(Component)]
+pub struct DiedOld;
+
+/// Observer: a plant went away. Anything but old age counts as eaten (actions despawn food at 0).
+fn count_eaten(on: On<Remove<Grass>>, old: Query<(), With<DiedOld>>, mut m: ResMut<GrassMetrics>) {
+    if !old.contains(on.entity) {
+        m.eaten += 1;
     }
 }
 
-/// True if every texel of the seedling's footprint at centre `c` is in the world and free.
-fn fits(occ: &[bool], ws: WorldSize, c: IVec2, size: f32) -> bool {
-    let fp = footprint_from_centre(c, size);
-    let w = ws.w as i32;
-    if fp.x0 < 0 || fp.y0 < 0 || fp.x1 > w || fp.y1 > ws.h as i32 {
+/// True if a seedling with this footprint has every cell in the world, on soil that lets it grow, and free: no other
+/// plant, no rock, and none of the seedlings placed this tick.
+fn fits(fp: TexRect, ws: WorldSize, soil: &Soil, index: &StillIndex, rocks: &StaticIndex, new: &[TexRect], buf: &mut Vec<u32>) -> bool {
+    if !ws.rect().contains_rect(fp) || !fp.cells().all(|(x, y)| soil.grows(IVec2::new(x, y))) {
         return false;
     }
-    fp.cells().all(|(x, y)| !occ[(y * w + x) as usize])
+    if new.iter().any(|r| r.intersects(fp)) || index.grass_in(fp) {
+        return false;
+    }
+    rocks.statics_in(fp, buf);
+    !buf.iter().any(|&i| {
+        let r = &rocks.entries[i as usize];
+        footprint_raw(r.pos, r.size).intersects(fp)
+    })
 }
 
-/// Reproduction, every seed_every ticks. Builds an occupancy grid (every static that is not grass, and every plant's
-/// full footprint), then goes through the mature plants in random order. Each rolls seed_chance; a kind at its cap
-/// stops. A seedling goes on a free texel next to its parent (8 random tries). No fit counts as seed_blocked.
+/// Reproduction, every tick for the chunks whose turn it is (each plant once per seed_every ticks). A mature plant rolls
+/// seed_chance; a kind at its cap stops. A seedling goes on a free cell next to its parent (8 random tries) where the
+/// soil lets grass grow. No fit counts as seed_blocked.
+#[allow(clippy::too_many_arguments)]
 pub fn grass_seed(
     mut commands: Commands,
     settings: Res<GrassSettings>,
     ws: Res<WorldSize>,
+    tick: Res<SimTick>,
+    soil: Res<Soil>,
+    index: Res<StillIndex>,
+    rocks: Res<StaticIndex>,
     mut m: ResMut<GrassMetrics>,
     mut rng: Local<SimRng>,
-    mut occ: Local<Vec<bool>>,
     mut cands: Local<Vec<IVec2>>,
-    statics: Query<&Transform2, (With<MapStatic>, Without<Grass>)>,
+    mut buf: Local<Vec<u32>>,
     plants: Query<(&Grass, &Transform2)>,
 ) {
     let ws = *ws;
-    occ.clear();
-    occ.resize(ws.cells(), false);
-    for t in &statics {
-        mark(&mut occ, ws, footprint_raw(t.pos, t.size));
-    }
-
-    let mut used = [0f32; 2];
-    let mut list: Vec<(GrassKind, Vec2, f32, f32)> = Vec::new();
-    for (g, t) in &plants {
-        let n = side(t.size) as f32;
-        used[g.kind.index()] += n * n;
-        mark(&mut occ, ws, footprint_raw(t.pos, t.size));
-        list.push((g.kind, t.pos, t.size, g.age_s));
-    }
-
-    let total = ws.cells() as f32;
-    let mut order: Vec<usize> = (0..list.len()).collect();
-    for i in (1..order.len()).rev() {
-        let j = rng.range_u32(0, i as u32 + 1) as usize;
-        order.swap(i, j);
-    }
-
-    for idx in order {
-        let (kind, pos, size, age) = list[idx];
-        let o = &settings.kinds[kind.index()];
-        if age < o.seed_age_s || rng.next_f32() >= o.seed_chance {
+    let mut new: Vec<TexRect> = Vec::new();
+    for e in chunks_now(&index, settings.seed_every, tick.0).flat_map(|c| index.at_home(c)) {
+        let Ok((g, t)) = plants.get(e.entity) else { continue };
+        let (k, o) = (g.kind.index(), &settings.kinds[g.kind.index()]);
+        if g.age_s < o.seed_age_s || rng.next_f32() >= o.seed_chance {
             continue;
         }
         let n0 = side(o.size.0) as f32;
-        let a0 = n0 * n0;
-        let k = kind.index();
-        if used[k] + a0 > o.seed_cap * total {
+        let share = n0 * n0 / ws.cells() as f32;
+        if m.cover[k] + share > o.seed_cap {
             continue;
         }
 
-        let parent = footprint_from_centre(clamp_to_world(to_texel(pos), ws), size);
+        let parent = footprint_from_centre(clamp_to_world(to_texel(t.pos), ws), t.size);
         cands.clear();
-        let world = ws.rect();
-        for (x, y) in parent.expand(1).cells() {
-            if !parent.contains(x, y) && world.contains(x, y) {
-                cands.push(IVec2::new(x, y));
-            }
-        }
+        let ring = parent.expand(1).clip(ws).cells().filter(|&(x, y)| !parent.contains(x, y));
+        cands.extend(ring.map(|(x, y)| IVec2::new(x, y)));
         let mut placed = None;
         if !cands.is_empty() {
             for _ in 0..8 {
                 let c = cands[rng.range_u32(0, cands.len() as u32) as usize];
-                if fits(&occ, ws, c, o.size.0) {
+                if fits(footprint_from_centre(c, o.size.0), ws, &soil, &index, &rocks, &new, &mut buf) {
                     placed = Some(c);
                     break;
                 }
@@ -294,10 +312,10 @@ pub fn grass_seed(
         match placed {
             Some(c) => {
                 let seed = rng.next_u32();
-                let mut e = commands.spawn(grass_bundle(kind, o, texel_centre(c), o.size.0, 0.0, seed));
+                let mut e = commands.spawn(grass_bundle(g.kind, o, texel_centre(c), o.size.0, 0.0, seed));
                 grass_extras(o, o.size.0).insert_commands(&mut e);
-                mark(&mut occ, ws, footprint_from_centre(c, o.size.0));
-                used[k] += a0;
+                new.push(footprint_from_centre(c, o.size.0));
+                m.cover[k] += share;
                 m.seeded += 1;
                 m.spawned += (o.size.0 * o.size.0 * o.nutrition_per_texel) as f64;
             }
@@ -306,30 +324,39 @@ pub fn grass_seed(
     }
 }
 
-/// Cover per wave: a new seed for every plant's TexelCover, so the painted speckle changes. Also refreshes the
-/// counts and cover shares in GrassMetrics.
+/// Every tick, the plants of the chunks whose turn it is (each plant once per wave_every ticks): a new seed for the
+/// plant's TexelCover, so its painted speckle changes.
 pub fn grass_wave(
-    ws: Res<WorldSize>,
+    settings: Res<GrassSettings>,
+    tick: Res<SimTick>,
+    index: Res<StillIndex>,
     mut m: ResMut<GrassMetrics>,
     mut rng: Local<SimRng>,
-    mut plants: Query<(&Grass, &Transform2, &mut TexelCover)>,
+    mut covers: Query<&mut TexelCover, With<Grass>>,
 ) {
-    let mut count = [0u32; 2];
-    let mut area = [0f32; 2];
-    for (g, t, mut c) in &mut plants {
-        c.seed = rng.next_u32();
-        let k = g.kind.index();
-        count[k] += 1;
-        let n = side(t.size) as f32;
-        area[k] += n * n;
+    for e in chunks_now(&index, settings.wave_every, tick.0).flat_map(|c| index.at_home(c)) {
+        if let Ok(mut c) = covers.get_mut(e.entity) {
+            c.seed = rng.next_u32();
+            m.waved += 1;
+        }
     }
-    let total = ws.cells() as f32;
-    m.count = count;
-    m.cover = [area[0] / total, area[1] / total];
-    m.waves += 1;
 }
 
-/// Adds the grass systems. Each has its own cadence (ticks), checked with every_ticks like the other cadences.
+/// Once a second, before the seeding that reads it: the counts and cover shares in GrassMetrics.
+pub fn grass_count(ws: Res<WorldSize>, mut m: ResMut<GrassMetrics>, plants: Query<(&Grass, &Transform2)>) {
+    let mut count = [0u32; 2];
+    let mut area = [0f64; 2];
+    for (g, t) in &plants {
+        let n = side(t.size) as f64;
+        count[g.kind.index()] += 1;
+        area[g.kind.index()] += n * n;
+    }
+    m.count = count;
+    m.cover = area.map(|a| (a / ws.cells() as f64) as f32);
+}
+
+/// Adds the grass systems. Needs MapsPlugin (the still index). Each system handles every plant once per its own period,
+/// a few chunks per tick. Without a Soil resource grass grows everywhere.
 pub struct GrassPlugin {
     pub kinds: [GrassObj; 2],
     /// (age, seed, wave) in ticks; each at least 1.
@@ -346,12 +373,19 @@ impl Plugin for GrassPlugin {
             wave_every: wv,
         })
         .init_resource::<GrassMetrics>()
-        .add_systems(
+        .add_observer(count_eaten);
+        if !app.world().contains_resource::<Soil>() {
+            app.insert_resource(Soil::ALL);
+        }
+        // After the maps: the systems read this tick's still index.
+        app.configure_sets(FixedUpdate, GrassSet::Run.after(TickSet::Behaviour)).add_systems(
             FixedUpdate,
             (
-                grass_age.run_if(every_ticks(a as u64, 0)),
-                grass_seed.run_if(every_ticks(s as u64, 0)),
-                grass_wave.run_if(every_ticks(wv as u64, 0)),
+                grass_age,
+                // Tick 1 is the first one: the seeding never sees an empty count.
+                grass_count.run_if(every_ticks(TICK_HZ as u64, 1)),
+                grass_seed,
+                grass_wave,
             )
                 .chain()
                 .in_set(GrassSet::Run),

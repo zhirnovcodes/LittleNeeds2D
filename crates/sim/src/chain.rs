@@ -17,12 +17,14 @@ use crate::search::{load_search, run_search, SearchRun};
 #[serde(default, deny_unknown_fields)]
 pub struct ChainFile {
     pub name: String,
+    /// How many times the whole list of cases runs. 0: again and again until the program is closed.
+    pub loops: u32,
     pub cases: Vec<Case>,
 }
 
 impl Default for ChainFile {
     fn default() -> Self {
-        Self { name: String::new(), cases: Vec::new() }
+        Self { name: String::new(), loops: 1, cases: Vec::new() }
     }
 }
 
@@ -50,6 +52,8 @@ pub struct CaseResult {
     pub score: Option<f64>,
     pub folder: Option<String>,
     pub error: Option<String>,
+    /// Why the run ended, in words (a single run only).
+    pub ended: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,7 +91,8 @@ fn parse_sets(list: &[String]) -> Result<Vec<(String, String)>, SimError> {
 
 /// Runs every case in order. `chain_dir` is the folder of the chain file (relative paths are read from it).
 /// `on_line` gets the live lines of the runs, `on_case` each case's result as it ends. chain.json is written after
-/// every case.
+/// every case. The list runs `loops` times (0: for ever). A pass in which every case fails ends the chain, so a broken
+/// file can't loop for ever.
 pub fn run_chain(
     chain: &ChainFile,
     chain_dir: &Path,
@@ -102,22 +107,32 @@ pub fn run_chain(
     let mut results: Vec<CaseResult> = Vec::new();
     // Written now and after every case, so the chain's folder is never empty, even if the chain is stopped.
     write_chain_json(&folder, chain, &stamp, &results)?;
-    for case in &chain.cases {
-        let result = match run_case(case, chain_dir, runs_root, &key, &chain.name, on_line) {
-            Ok(r) => r,
-            Err(e) => CaseResult {
-                name: case.name.clone(),
-                kind: kind_of(case).to_string(),
-                status: "error".into(),
-                score: None,
-                folder: None,
-                error: Some(e.0),
-            },
-        };
-        on_case(&result);
-        results.push(result);
-        write_chain_json(&folder, chain, &stamp, &results)?;
-        crate::catalog::write_catalog(runs_root)?;
+    for k in 0u64.. {
+        if chain.loops > 0 && k >= chain.loops as u64 {
+            break;
+        }
+        let from = results.len();
+        for case in &chain.cases {
+            let result = match run_case(case, chain_dir, runs_root, &key, &chain.name, on_line) {
+                Ok(r) => r,
+                Err(e) => CaseResult {
+                    name: case.name.clone(),
+                    kind: kind_of(case).to_string(),
+                    status: "error".into(),
+                    score: None,
+                    folder: None,
+                    error: Some(e.0),
+                    ended: None,
+                },
+            };
+            on_case(&result);
+            results.push(result);
+            write_chain_json(&folder, chain, &stamp, &results)?;
+            crate::catalog::write_catalog(runs_root)?;
+        }
+        if results[from..].iter().all(|r| r.status == "error") {
+            break;
+        }
     }
     Ok(ChainOutcome { folder, cases: results })
 }
@@ -162,6 +177,7 @@ fn run_case(
                 score: Some(out.score.total),
                 folder: case_key,
                 error: None,
+                ended: Some(ended_text(&out.report)),
             })
         }
         (None, Some(p)) => {
@@ -180,9 +196,19 @@ fn run_case(
                 score: out.best.as_ref().map(|b| b.1),
                 folder: Some(out.key),
                 error: None,
+                ended: None,
             })
         }
         _ => Err(SimError(format!("case \"{}\": give either input or search, not both or neither", case.name))),
+    }
+}
+
+/// Why a run ended, for the window and chain.json.
+fn ended_text(o: &crate::report::RunReport) -> String {
+    match &o.stopped {
+        Some(s) => format!("stopped by the watchdog at {:.0} of {:.0} sim s: {}", s.at_sim_s, o.requested_s, s.reason),
+        None if o.ended_by == "extinction" => format!("all creatures died at {:.0} of {:.0} sim s", o.sim_s, o.requested_s),
+        None => format!("ran all {:.0} sim s", o.requested_s),
     }
 }
 

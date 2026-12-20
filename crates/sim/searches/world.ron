@@ -3,7 +3,7 @@
 //   cargo run -p sim --release --example search -- crates/sim/searches/world.ron --set runs=4 --set 'base_set=["run.seconds=60"]'
 (
   base: "../scenarios/pond.ron",
-  base_set: [],               // overrides on the base scenario before the search, e.g. ["run.seconds=60"]
+  base_set: ["run.seconds=600"],   // overrides on the base scenario before the search (the pond itself runs 1 hour)
   seed: 1,                    // search RNG: the same seed proposes the same sequence of setups
   runs: 40,                   // budget: candidates tried
   repeat: 2,                  // god seeds per candidate; the candidate's value = mean − 0.5 × std

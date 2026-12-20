@@ -6,19 +6,19 @@ use bevy_ecs::prelude::{Query, Res, ResMut, With, Without};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Local;
 use bevy_platform::time::Instant;
-use bevy_tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 use ln_core::{IVec2, Lod, TexRect, Transform2, Vec2, WorldSize};
-use lod::{LodState, LodTex, Reduce};
+use lod::{LodState, LodTex, LodValue, Reduce};
 use maps::raster::{raster_chunk, ChunkCells, CHUNK_CELLS};
 use maps::tiles::{run_fill, BinItem, FillMode, TileBins, TileWriter};
 use maps::{blob_depth, BlobShape, DensityMap, MapStatic, RasterJobs, StaticBase, StaticEntry, StaticIndex};
 
+use crate::busy::{texels_in, BusyChunks};
 use crate::components::{Dynamic, RigidBody};
 use crate::config::PhysicsConfig;
 use crate::plugin::PhysicsMetrics;
 use crate::push_out::Coverage;
 
-/// The moving part of the density, per level, cleared every tick. DensityMap = StaticBase.density + this.
+/// The moving part of the density, per level, redone every tick. DensityMap = StaticBase.density + this.
 #[derive(Resource)]
 pub struct MovingDensity {
     pub layers: [LodTex<f32>; 2],
@@ -76,13 +76,15 @@ fn add_moving(layers: &mut [LodTex<f32>; 2], st: &LodState, ws: WorldSize, it: &
     }
 }
 
-/// Every tick: clears the moving part, adds every moving body through the tile phases, then downsamples (Mean) down to
-/// level 0.
+/// Every tick: in the busy chunks, clears the moving part, adds every moving body through the tile phases, then
+/// downsamples (Mean) down to level 0.
+#[allow(clippy::too_many_arguments)]
 pub fn density_fill_system(
     cfg: Res<PhysicsConfig>,
     st: Res<LodState>,
     ws: Res<WorldSize>,
     mode: Res<FillMode>,
+    busy: Res<BusyChunks>,
     mut moving: ResMut<MovingDensity>,
     mut bins: Local<TileBins<Payload>>,
     mut m: ResMut<PhysicsMetrics>,
@@ -90,8 +92,16 @@ pub fn density_fill_system(
 ) {
     let t0 = Instant::now();
     for l in moving.layers.iter_mut() {
-        for k in Lod::ALL {
-            l.clear_level(k);
+        if busy.todo.len() as u32 == chunk_count(&ws) {
+            for k in Lod::ALL {
+                l.clear_level(k);
+            }
+            continue;
+        }
+        for &c in &busy.todo {
+            for k in Lod::ALL {
+                for_rows(l, &st, k, c, |row| row.fill(0.0));
+            }
         }
     }
     bins.rebuild(*ws, 1, q.iter().map(|(e, t, rb)| (e, t.layer, t.pos, t.size, (rb.density, rb.layers, t.pos, t.size))));
@@ -101,9 +111,41 @@ pub fn density_fill_system(
     let world = *ws;
     run_fill(world, &bins, *mode, |it, w| add_moving(&mut moving.layers, &st, world, it, w, edge));
     for l in moving.layers.iter_mut() {
-        l.downsample(&st, Reduce::Mean);
+        for &c in &busy.todo {
+            raise_chunk(l, &st, c);
+        }
     }
     m.density_ms = t0.elapsed().as_secs_f64() * 1000.0;
+}
+
+/// Number of chunks in the world.
+fn chunk_count(ws: &WorldSize) -> u32 {
+    ws.w.div_ceil(CHUNK_CELLS as u32) * ws.h.div_ceil(CHUNK_CELLS as u32)
+}
+
+/// Calls f with each row of a level's texels in one chunk. A chunk never wraps inside a texture, so a row is one slice.
+fn for_rows(l: &mut LodTex<f32>, st: &LodState, k: Lod, chunk: TexRect, mut f: impl FnMut(&mut [f32])) {
+    let Some(r) = texels_in(st, k, chunk) else { return };
+    for y in r.y0..r.y1 {
+        let i = l.idx(k, IVec2::new(r.x0, y));
+        f(&mut l.level_mut(k)[i..i + r.w() as usize]);
+    }
+}
+
+/// Rebuilds the levels below a chunk's finest one, each texel as the mean of its four finer ones. A chunk lies in one zone.
+fn raise_chunk(l: &mut LodTex<f32>, st: &LodState, chunk: TexRect) {
+    if !st.enabled {
+        return;
+    }
+    for k in (1..=st.hi_at(IVec2::new(chunk.x0, chunk.y0)).0).rev().map(Lod) {
+        let up = Lod(k.0 - 1);
+        let Some(r) = texels_in(st, up, chunk) else { continue };
+        for (x, y) in r.cells() {
+            let t = IVec2::new(x, y);
+            let four = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|d| *l.texel_ref(k, t * 2 + d));
+            *l.texel_mut(up, t) = f32::reduce(Reduce::Mean, four);
+        }
+    }
 }
 
 /// One static's deposit at a cell, at cell resolution (v0's static_deposit, with the blob outline when there is one).
@@ -194,27 +236,25 @@ pub fn density_raster_system(
     }
 }
 
-/// Every tick: DensityMap[k] = StaticBase.density[k] + MovingDensity[k], on every active level (rows in parallel).
-pub fn density_sum_system(st: Res<LodState>, base: Res<StaticBase>, moving: Res<MovingDensity>, mut map: ResMut<DensityMap>) {
-    let pool = ComputeTaskPool::get_or_init(TaskPool::new);
+/// Every tick: DensityMap[k] = StaticBase.density[k] + MovingDensity[k] in the busy chunks, on every active level.
+pub fn density_sum_system(
+    st: Res<LodState>,
+    busy: Res<BusyChunks>,
+    base: Res<StaticBase>,
+    moving: Res<MovingDensity>,
+    mut map: ResMut<DensityMap>,
+) {
     for c in 0..2 {
-        for k in Lod::ALL {
-            if !st.levels[k.0 as usize].active {
-                continue;
-            }
-            let side = st.texels(k).x as usize;
-            if side == 0 {
-                continue;
-            }
-            let b = base.density[c].level(k);
-            let mv = moving.layers[c].level(k);
-            map.layers[c].level_mut(k).par_chunk_map_mut(pool, side, |row, out| {
-                let off = row * side;
-                for (i, o) in out.iter_mut().enumerate() {
-                    *o = b[off + i] + mv[off + i];
+        for (&chunk, k) in busy.todo.iter().flat_map(|r| Lod::ALL.map(|k| (r, k))) {
+            let Some(r) = texels_in(&st, k, chunk) else { continue };
+            let (b, mv) = (base.density[c].level(k), moving.layers[c].level(k));
+            for y in r.y0..r.y1 {
+                let i = map.layers[c].idx(k, IVec2::new(r.x0, y));
+                let row = i..i + r.w() as usize;
+                for ((o, b), m) in map.layers[c].level_mut(k)[row.clone()].iter_mut().zip(&b[row.clone()]).zip(&mv[row]) {
+                    *o = b + m;
                 }
-            });
+            }
         }
     }
 }
-

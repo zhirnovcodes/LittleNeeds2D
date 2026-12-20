@@ -1,20 +1,18 @@
 //! Statics: entities that never move. Rocks (MapStatic on Ground or Crowd) set the 1-bit RockBits map (rocks.rs);
-//! static comfort is baked into the comfort baseline. Grass is never static: an entity on a grass layer
-//! always goes through the grass pass, even with MapStatic. StaticIndex is a level-0 grid of which statics touch each
-//! 8 x 8 cell block, so a chunk raster finds its candidates.
+//! static comfort is baked into the comfort baseline. Grass is not here, even with MapStatic: see still.rs.
+//! StaticIndex is a level-0 grid of which statics touch each 8 x 8 cell block, so a chunk raster finds its candidates.
 
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::lifecycle::RemovedComponents;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Added, Changed, Or, Query, Res, ResMut, With};
+use bevy_ecs::prelude::{Changed, Or, Query, Res, ResMut, With};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Local;
 use ln_core::{IVec2, Vec2};
 use ln_core::{Lod, Render, TexRect, Transform2, WorldSize};
 use lod::{ChunksExposed, LodState, LodTex};
 
-use crate::color_map::{ColourHide, GrassHide};
+use crate::color_map::ColourHide;
 use crate::comfort::ComfortSource;
 use crate::cover::TexelCover;
 use crate::grid::footprint_raw;
@@ -79,7 +77,8 @@ pub struct StaticIndex {
     inline: Vec<u32>,
     /// (texel index, entry id), sorted by texel.
     overflow: Vec<(u32, u32)>,
-    grass: Vec<u32>,
+    /// A rock was removed since the last tick (set by on_static_removed).
+    pub removed: bool,
 }
 
 impl StaticIndex {
@@ -94,23 +93,19 @@ impl StaticIndex {
             count: vec![0; texels],
             inline: vec![0; texels * static_slots as usize],
             overflow: Vec::new(),
-            grass: Vec::new(),
+            removed: false,
         }
     }
 
     /// Replaces the snapshot and lists every static in each level-0 texel its footprint touches.
     pub fn rebuild(&mut self, entries: impl Iterator<Item = StaticEntry>) {
         self.entries.clear();
-        self.grass.clear();
         self.count.fill(0);
         self.overflow.clear();
         self.overflowed = 0;
         let s = self.slots as usize;
         for e in entries {
             let id = self.entries.len() as u32;
-            if e.layer.is_grass() {
-                self.grass.push(id);
-            }
             let fp = footprint_raw(e.pos, e.size).clip(self.ws);
             if !fp.is_empty() {
                 for ty in (fp.y0 >> 3)..=((fp.y1 - 1) >> 3) {
@@ -160,32 +155,12 @@ impl StaticIndex {
         out.sort_unstable();
         out.dedup();
     }
-
-    /// Ids of the statics on grass layers.
-    pub fn grass(&self) -> &[u32] {
-        &self.grass
-    }
 }
 
-/// True if a static was added, moved, re-coloured, re-covered or re-hidden, or a static was removed this tick.
-pub fn statics_changed(
-    added: Query<(), Added<MapStatic>>,
-    moved: Query<
-        (),
-        (
-            With<MapStatic>,
-            Or<(Changed<Transform2>, Changed<Render>, Changed<ComfortSource>, Changed<BlobShape>, Changed<TexelCover>, Changed<ColourHide>)>,
-        ),
-    >,
-    mut removed: RemovedComponents<MapStatic>,
-) -> bool {
-    let removed_any = removed.read().count() > 0;
-    removed_any || !added.is_empty() || !moved.is_empty()
-}
-
-/// Rebuilds the index snapshot from every MapStatic and bumps the version (the rasters redo the baseline).
+/// When a rock (a static that is not grass) was added, changed or removed: rebuilds the index snapshot and bumps the
+/// version, so the rock bits and the rasters are redone. Plants never count: they are in StillIndex, and their growth must
+/// not rebuild anything about the rocks. A static keeps its kind: rock does not turn into grass.
 pub fn static_index_system(
-    grass_hide: Res<GrassHide>,
     mut index: ResMut<StaticIndex>,
     mut base: ResMut<StaticBase>,
     mut m: ResMut<MapsMetrics>,
@@ -193,27 +168,37 @@ pub fn static_index_system(
         (Entity, &Transform2, &Render, Option<&ComfortSource>, Option<&TexelCover>, Option<&BlobShape>, Option<&ColourHide>),
         With<MapStatic>,
     >,
+    changed: Query<
+        &Transform2,
+        (
+            With<MapStatic>,
+            Or<(
+                Changed<MapStatic>,
+                Changed<Transform2>,
+                Changed<Render>,
+                Changed<ComfortSource>,
+                Changed<BlobShape>,
+                Changed<TexelCover>,
+                Changed<ColourHide>,
+            )>,
+        ),
+    >,
 ) {
-    let g = grass_hide.0;
-    index.rebuild(q.iter().map(|(e, t, r, c, cover, shape, hide)| {
-        let default_hide = if t.layer.is_grass() {
-            g
-        } else if t.layer.is_collision() {
-            1.0
-        } else {
-            0.0
-        };
-        let comfort = if t.layer.is_grass() { None } else { c.map(|c| c.0) };
+    if !index.removed && changed.iter().all(|t| t.layer.is_grass()) {
+        return;
+    }
+    index.removed = false;
+    index.rebuild(q.iter().filter(|(_, t, ..)| !t.layer.is_grass()).map(|(e, t, r, c, cover, shape, hide)| {
         StaticEntry {
             entity: e,
             layer: t.layer,
             pos: t.pos,
             size: t.size,
             bucket: r.bucket(),
-            hide: hide.map_or(default_hide, |h| h.0),
+            hide: hide.map_or(1.0, |h| h.0),
             cover: cover.copied(),
             shape: shape.copied(),
-            comfort,
+            comfort: c.map(|c| c.0),
         }
     }));
     base.version += 1;
@@ -273,11 +258,4 @@ pub fn static_raster_system(
             cy += chunk;
         }
     }
-}
-
-/// Run condition for the comfort fill: true once for each new StaticBase version.
-pub fn base_version_changed(base: Res<StaticBase>, mut last: Local<u64>) -> bool {
-    let changed = base.version != *last;
-    *last = base.version;
-    changed
 }

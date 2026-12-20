@@ -35,7 +35,7 @@ pub enum Sub {
     PathTo { point: Vec2 },
     Bite { bites_left: u8, done: u8, next_in: f32, attack: bool },
     Sleep { until_energy: f32 },
-    /// Mill about (Drift) and gain Social; while Social >= spray_social, one DNA spray every spray_every s.
+    /// Mill about (Drift) and gain Social; while Social >= spray_social, a DNA spray is tried every spray_every s.
     /// next_spray counts down to the next spray (0 on enable).
     Intercourse { until_social: f32, next_spray: f32, drift: Drift },
     /// Seconds standing still before the drop.

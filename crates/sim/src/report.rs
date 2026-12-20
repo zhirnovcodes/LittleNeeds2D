@@ -6,8 +6,9 @@ use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 use bevy_ecs::world::World;
-use ln_core::{SimTick, TICK_HZ};
-use maps::Edible;
+use ln_core::{Lod, SimTick, TexRect, TICK_HZ};
+use lod::LodState;
+use maps::{Edible, MapsMetrics};
 use dna::DnaMetrics;
 use dna::species::SpeciesRegistry;
 use serde::{Deserialize, Serialize};
@@ -211,6 +212,30 @@ pub struct RunReport {
     pub nan_count: u64,
     pub leaked_entities: u64,
     pub wall_s: f64,
+    /// Threads of this sim (runner::SIM_THREADS). Runs written before this field read 0: they used every thread.
+    pub threads: u32,
+    pub lod: LodReport,
+    pub bacteria: crate::bacteria::BacteriaReport,
+}
+
+/// The level of detail of a run: the zoom shift, the cells whose finest level is each level, the map memory per
+/// level, and the overflow counts. With LOD off every cell is at level 3 (cells[3]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LodReport {
+    pub enabled: bool,
+    /// How many levels the zoom coarsens everything (0..=3).
+    pub shift: u8,
+    /// World cells whose finest level is 0, 1, 2 and 3. The sum is w x h.
+    pub cells: [u64; 4],
+    /// Map memory per level, MiB: every map plus the DNA samples.
+    pub map_mb: [f64; 4],
+    /// Static map entries that did not fit their texel's slots.
+    pub static_overflow: u32,
+    /// DNA samples in the overflow lists at the end.
+    pub dna_overflow: u64,
+    /// DNA samples dropped because an overflow list was full (cumulative).
+    pub dna_lost: u32,
 }
 
 /// Visvalingam–Whyatt: removes, one at a time, the point that makes the smallest triangle with its neighbours,
@@ -293,6 +318,7 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
     let tick = world.resource::<SimTick>().0;
     let names: Vec<String> = world.resource::<SpeciesRegistry>().iter().map(|i| i.name.clone()).collect();
     let dna = *world.resource::<DnaMetrics>();
+    let lod = lod_report(world);
     let food_left: f64 = world.query::<&Edible>().iter(world).map(|e| e.nutrition.max(0.0) as f64).sum();
     let alive_at_end: u32 = world.resource::<Recorder>().alive;
     let rec = world.resource::<Recorder>();
@@ -456,8 +482,54 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
         nan_count: rec.nan_count,
         leaked_entities: rec.leaked,
         wall_s: finite(wall_s),
+        threads: crate::runner::SIM_THREADS as u32,
+        lod,
+        bacteria: world.resource::<crate::bacteria::Bacteria>().report,
     };
     report
+}
+
+/// The LOD block. cells[k] = the cells that have level k and not k + 1 (the has_rect areas, which nest). With LOD
+/// off only level 3 exists, so every cell is in cells[3].
+fn lod_report(world: &World) -> LodReport {
+    let st = world.resource::<LodState>();
+    let area = |r: TexRect| -> u64 { r.w().max(0) as u64 * r.h().max(0) as u64 };
+    let mut cells = [0u64; 4];
+    if st.enabled {
+        let has: Vec<u64> = Lod::ALL.iter().map(|&l| area(st.has_rect(l))).collect();
+        for k in 0..4 {
+            let finer = if k < 3 { has[k + 1] } else { 0 };
+            cells[k] = has[k].saturating_sub(finer);
+        }
+    } else {
+        cells[3] = area(st.has_rect(Lod::L3));
+    }
+    let mut mb = [0f64; 4];
+    if let Some(m) = world.get_resource::<MapsMetrics>() {
+        let b = &m.bytes;
+        for part in [b.colour, b.comfort, b.comfort_base, b.nutrition, b.density, b.push_out] {
+            for k in 0..4 {
+                mb[k] += part[k] as f64;
+            }
+        }
+    }
+    let dna = world.resource::<DnaMetrics>();
+    for k in 0..4 {
+        mb[k] += dna.bytes_per_level[k] as f64;
+    }
+    let (static_overflow, dna_overflow, dna_lost) = match world.get_resource::<MapsMetrics>() {
+        Some(m) => (m.static_overflow, dna.overflow as u64, dna.dropped),
+        None => (0, dna.overflow as u64, dna.dropped),
+    };
+    LodReport {
+        enabled: st.enabled,
+        shift: st.shift,
+        cells,
+        map_mb: mb.map(|b| finite(b / (1024.0 * 1024.0))),
+        static_overflow,
+        dna_overflow,
+        dna_lost,
+    }
 }
 
 /// FPS figures from the frames: per whole wall second, the best and worst, the average, the p99 frame time.
@@ -595,10 +667,37 @@ fn utc_stamp() -> String {
     )
 }
 
-/// The runs folder: runs/user/ at the workspace root unless given. Git-ignored. Test runs made while developing go
-/// to runs/examples/ (pass --runs-dir runs/examples). Both have the same layout: <date>/<time>/ per run.
+/// The folder of the running exe (None when it is not known, as in the browser).
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+}
+
+/// The data folder (default chains, searches, scenarios) for an exe in `exe_dir`: exe_dir when it is a package
+/// (exe_dir/chains is a directory), else the repository's crates/sim (CARGO_MANIFEST_DIR).
+pub fn data_dir_from(exe_dir: Option<&Path>) -> PathBuf {
+    match exe_dir {
+        Some(d) if d.join("chains").is_dir() => d.to_path_buf(),
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+    }
+}
+
+/// The runs folder for an exe in `exe_dir`: exe_dir/runs in a package, else runs/user at the workspace root (git-
+/// ignored). Test runs made while developing go to runs/examples (pass --runs-dir). Same layout: <date>/<time>/.
+pub fn runs_dir_from(exe_dir: Option<&Path>) -> PathBuf {
+    match exe_dir {
+        Some(d) if d.join("chains").is_dir() => d.join("runs"),
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("runs").join("user"),
+    }
+}
+
+/// data_dir_from for the running exe.
+pub fn data_dir() -> PathBuf {
+    data_dir_from(exe_dir().as_deref())
+}
+
+/// runs_dir_from for the running exe.
 pub fn default_runs_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("runs").join("user")
+    runs_dir_from(exe_dir().as_deref())
 }
 
 /// The sim's version (the workspace version), written into every run's index row and report.json.
@@ -766,10 +865,28 @@ pub fn read_index(runs_dir: &Path) -> Result<Vec<Row>, SimError> {
 /// Adds a row to runs/index.csv. The header is the id columns, then every other column in name order; the whole
 /// file is rewritten, so a row with new columns widens the header and the old rows get empty cells.
 pub fn append_index(runs_dir: &Path, row: Row) -> Result<(), SimError> {
+    with_index_lock(runs_dir, || {
+        let mut rows = read_index(runs_dir)?;
+        rows.push(row);
+        write_index(runs_dir, &rows)
+    })
+}
+
+/// Runs f while this process holds the runs folder's lock (.index.lock), so two sims that finish at once cannot lose
+/// each other's rows. Windows frees the lock when the process ends. Never nested: f must not take it again.
+pub fn with_index_lock<T>(runs_dir: &Path, f: impl FnOnce() -> Result<T, SimError>) -> Result<T, SimError> {
     std::fs::create_dir_all(runs_dir).map_err(|e| SimError(format!("{}: {e}", runs_dir.display())))?;
-    let mut rows = read_index(runs_dir)?;
-    rows.push(row);
-    write_index(runs_dir, &rows)
+    let p = runs_dir.join(".index.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&p)
+        .map_err(|e| SimError(format!("{}: {e}", p.display())))?;
+    file.lock().map_err(|e| SimError(format!("{}: {e}", p.display())))?;
+    let out = f();
+    drop(file);
+    out
 }
 
 pub fn write_index(runs_dir: &Path, rows: &[Row]) -> Result<(), SimError> {

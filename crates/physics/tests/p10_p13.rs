@@ -214,3 +214,41 @@ fn p14_push_out_is_the_gradient_at_every_texel() {
         }
     }
 }
+
+/// P15: only the chunks near a body or a changed rock are redone, and the maps are still those of a full redo: after a
+/// body jumped, one was removed and a rock went away, they equal the maps of a fresh app with the same things in it.
+#[test]
+fn p15_busy_chunks_give_the_maps_of_a_full_redo() {
+    let ws = WorldSize { w: 2048, h: 2048 };
+    let rock = |a: &mut App, at: f32| spawn_rock(a.world_mut(), Vec2::splat(at), 20.0, CollisionMask::GROUND);
+    for lod in [true, false] {
+        let mut a = app(lod, ws, PhysicsConfig::default());
+        let jumper = body(&mut a, Vec2::new(102.4, 102.4), 6.0, 5.0, Vec2::ZERO, 0.0);
+        let gone = body(&mut a, Vec2::new(150.0, 96.1), 9.0, 5.0, Vec2::ZERO, 0.0);
+        rock(&mut a, 60.0);
+        let melts = rock(&mut a, 108.8);
+        run(&mut a, 1);
+        a.world_mut().get_mut::<Transform2>(jumper).unwrap().pos = Vec2::new(12.75, 190.3);
+        a.world_mut().get_mut::<Dynamic>(jumper).unwrap().velocity = Vec2::ZERO;
+        a.world_mut().despawn(gone);
+        run(&mut a, 1);
+        let todo = a.world().resource::<physics::PhysicsMetrics>().busy_chunks;
+        assert!(todo < 32 * 32 / 4, "P15 lod {lod}: {todo} chunks redone");
+        a.world_mut().despawn(melts);
+        run(&mut a, 1);
+
+        let mut b = app(lod, ws, PhysicsConfig::default());
+        body(&mut b, Vec2::new(12.75, 190.3), 6.0, 5.0, Vec2::ZERO, 0.0);
+        rock(&mut b, 60.0);
+        run(&mut b, 1);
+        for k in Lod::ALL {
+            for c in 0..2 {
+                let d = |x: &App| x.world().resource::<DensityMap>().layers[c].level(k).to_vec();
+                let p = |x: &App| x.world().resource::<PushOutMap>().layers[c].level(k).to_vec();
+                assert!(d(&a).iter().zip(&d(&b)).all(|(x, y)| (x - y).abs() < 1e-4), "P15 lod {lod} {k:?}: density");
+                let near = |x: &[f32; 3], y: &[f32; 3]| (0..3).all(|i| (x[i] - y[i]).abs() < 1e-4);
+                assert!(p(&a).iter().zip(&p(&b)).all(|(x, y)| near(x, y)), "P15 lod {lod} {k:?}: push");
+            }
+        }
+    }
+}

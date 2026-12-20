@@ -1,0 +1,63 @@
+LITTLE NEEDS SIM
+================
+
+Runs the pond without graphics and writes a report.
+Needs a 64-bit Windows 10 or 11 computer. Nothing has to be installed.
+
+
+1. RUN IT
+   - Unzip the whole folder, for example to your Desktop.
+     Do not start it from inside the zip.
+   - Double-click run_sim.cmd. It runs the default pond again and again, with a
+     new seed each time. One run is 1 sim hour (3600 sim seconds)
+     and takes about half an hour or more. To change the length, edit
+     "seconds" in scenarios\pond.ron.
+   - To stop, close the window. Finished runs are saved; the one that is
+     still running is lost.
+   - If Windows says "Windows protected your PC": click "More info", then
+     "Run anyway". It appears because the program is not signed.
+   - After the first run ends, open runs\catalog.html in a browser and pick
+     a run. Refresh the page to see newer runs.
+
+
+2. RUN TWO SIMS AT ONCE
+   Double-click run_sim.cmd twice. Each window is one sim and uses one thread.
+   Both write to the same results list, which is safe.
+   More windows also work, but each sim gets slower when the cores are busy.
+
+
+3. CHANGE THE SETTINGS
+   Everything is in text files. Open them with Notepad.
+     chains\pond.ron        what double-click runs
+     chains\viewport.ron    a large lake, three times: LOD off, zoom 8, zoom 4
+     chains\example.ron     short examples of every kind of case
+     scenarios\pond.ron     the pond: length, size, creatures, viewport
+     scenarios\lake.ron     the large lake
+   Bacteria thins out the creatures when the sim is slow or crowded. All its
+   percentages and times are in the bacteria group of scenarios\pond.ron.
+   In a set list, count list entries from 0: "bacteria.fps.0.power=0.6".
+   In a chain file, loops: 0 repeats until you close the window, and loops: 3
+   runs the list three times. Without it, the list runs once.
+   To run another chain, drop its file onto run_sim.cmd.
+
+   Settings can also be changed inside a chain file, case by case:
+     (name: "short", input: "../scenarios/pond.ron",
+      set: ["run.seconds=120", "creatures.pike.count=8", "viewport.zoom=4"])
+
+
+4. RESULTS
+     runs\catalog.html              all runs, with their reports
+     runs\index.csv                 one row per run, opens in Excel
+     runs\<date>\<time>\            one folder per run
+   Close index.csv in Excel before a sim ends, or the sim cannot add its row.
+   The computer's name is saved with every run.
+   To send results back, zip the runs folder.
+
+
+5. IF SOMETHING GOES WRONG
+   - A run that stays under 10 FPS for 10 seconds is stopped early (3 FPS for
+     the large lake). The window and the report say so, and the next run starts. On a slow computer, add
+     "run.watchdog=null" to a case's set list to turn this off.
+   - The window shows the error. A misspelled setting is named there.
+   - The large lake is slow on purpose: it is 16 times the pond's area.
+     Use run.seconds to shorten it.

@@ -70,6 +70,8 @@ pub struct ActionsConfig {
     pub idle_speed: f32,
     /// Seconds (min, max) standing between two milling moves.
     pub idle_pause: (f32, f32),
+    /// Chance (0..=1) that an Intercourse spray that is due really sends DNA. A miss waits spray_every for the next try.
+    pub spray_chance: f32,
     /// Metres: Flee's distance.
     pub flee_dist: f32,
     /// Metres of score: a grass-covered candidate scores this much better.
@@ -96,6 +98,7 @@ impl Default for ActionsConfig {
             idle_radius: 1.5,
             idle_speed: 0.5,
             idle_pause: (0.5, 2.5),
+            spray_chance: 0.1,
             flee_dist: 6.0,
             cover_bonus: 2.0,
             full_satiety: 95.0,

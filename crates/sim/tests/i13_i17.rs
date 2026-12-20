@@ -57,6 +57,37 @@ fn knob_space() -> SearchSpace {
     .unwrap()
 }
 
+/// The spawn chunks lie inside the world, do not overlap, the first one holds the middle, and every founder is in one.
+#[test]
+fn i25_founders_start_in_the_spawn_chunks() {
+    use sim::founders::spawn_spots;
+    use sim::scenario::SpawnCfg;
+    for (w, h, chunk, chunks, want) in [(2048, 2048, 128, 4, 4), (256, 160, 128, 4, 1), (64, 64, 128, 4, 1), (384, 128, 128, 9, 3)] {
+        let cfg = SpawnCfg { chunk, chunks };
+        let spots = spawn_spots(maps::WorldSize { w, h }, Some(&cfg), &mut SimRng::from_seed(3));
+        assert_eq!(spots.len(), want, "{w}x{h}");
+        let mid = ln_core::Vec2::new(w as f32, h as f32) / 20.0;
+        assert!(spots[0].0.cmple(mid).all() && spots[0].1.cmpge(mid).all(), "{w}x{h}: the first holds the middle");
+        for (i, a) in spots.iter().enumerate() {
+            assert!(a.0.min_element() > 0.0 && a.1.x < w as f32 / 10.0 && a.1.y < h as f32 / 10.0, "{w}x{h}: {a:?}");
+            assert!(a.0.cmplt(a.1).all(), "{w}x{h}: empty spot {a:?}");
+            for b in &spots[..i] {
+                assert!(a.1.cmple(b.0 + 1e-3).any() || b.1.cmple(a.0 + 1e-3).any(), "{w}x{h}: {a:?} overlaps {b:?}");
+            }
+        }
+    }
+    let mut s = test_pond();
+    (s.world.w, s.world.h) = (512, 512);
+    s.world.spawn = Some(SpawnCfg { chunk: 64, chunks: 3 });
+    let mut app = build_app(&s, None).unwrap();
+    let world = app.world_mut();
+    let mut q = world.query_filtered::<&ln_core::Transform2, bevy_ecs::query::With<sim::lifecycle::Lifespan>>();
+    // On the 64-cell grid around the middle, the founders fill at most 3 squares.
+    let squares: HashSet<(i32, i32)> =
+        q.iter(world).map(|t| ((t.pos * 10.0 - 256.0) / 64.0 + 0.5).floor()).map(|c| (c.x as i32, c.y as i32)).collect();
+    assert!(squares.contains(&(0, 0)) && squares.len() <= 3, "{squares:?}");
+}
+
 /// Every picked position is a real grid position, its text reads back as the grid value, and it is inside the range.
 fn check_on_grid(space: &SearchSpace, setup: &Setup) {
     for (k, idx) in &setup.picks {
@@ -319,6 +350,13 @@ fn i16_a_dip_of_for_s_stops_at_the_right_time() {
 }
 
 #[test]
+fn i16_a_run_group_without_the_key_has_the_watchdog_on() {
+    let run = |text: &str| sim::scenario::parse_ron::<sim::scenario::Run>(text, "run").unwrap().watchdog;
+    assert_eq!(run("(seconds: 60)"), Some(WatchdogCfg::default()));
+    assert_eq!(run("(seconds: 60, watchdog: None)"), None, "None still turns it off");
+}
+
+#[test]
 fn i16_none_is_no_watchdog() {
     assert!(Watchdog::for_cfg(&None).is_none());
 }
@@ -362,6 +400,7 @@ fn i17_chain_runs_the_good_cases_in_order_and_logs_the_bad_one() {
     let runs = temp_dir("i17");
     let chain = ChainFile {
         name: "i17".into(),
+        loops: 1,
         cases: vec![
             short_case("first", &[]),
             Case { name: "bad".into(), input: Some("missing_input.json".into()), search: None, set: vec![] },
@@ -400,5 +439,29 @@ fn i17_chain_runs_the_good_cases_in_order_and_logs_the_bad_one() {
     assert_eq!(rows[0]["case"], "first");
     assert_eq!(rows[1]["case"], "third");
     assert!(rows.iter().all(|r| r.get("chain").map(|c| !c.is_empty()).unwrap_or(false)));
+    let _ = std::fs::remove_dir_all(&runs);
+}
+
+/// I17: `loops` runs the whole list again, every run in its own folder. Left out, the list runs once.
+#[test]
+fn i17_loops_repeat_the_cases() {
+    let runs = temp_dir("i17_loops");
+    let chain = ChainFile { name: "loops".into(), loops: 2, cases: vec![short_case("a", &["god_seed=null"])] };
+    let out = run_chain(&chain, &runs, &runs, &mut |_| {}, &mut |_| {}).unwrap();
+    assert_eq!(out.cases.len(), 2);
+    assert!(out.cases.iter().all(|c| c.status == "ok" && c.ended.is_some()), "{:?}", out.cases);
+    assert_ne!(out.cases[0].folder, out.cases[1].folder);
+    assert_eq!(sim::scenario::parse_ron::<ChainFile>("(name: \"x\")", "chain").unwrap().loops, 1);
+    let _ = std::fs::remove_dir_all(&runs);
+}
+
+/// I17: a chain that repeats for ever still ends when every case fails.
+#[test]
+fn i17_endless_chain_of_failing_cases_ends() {
+    let runs = temp_dir("i17_bad");
+    let bad = Case { name: "bad".into(), input: Some("missing_input.json".into()), search: None, set: vec![] };
+    let chain = ChainFile { name: "bad".into(), loops: 0, cases: vec![bad] };
+    let out = run_chain(&chain, &runs, &runs, &mut |_| {}, &mut |_| {}).unwrap();
+    assert_eq!(out.cases.len(), 1);
     let _ = std::fs::remove_dir_all(&runs);
 }

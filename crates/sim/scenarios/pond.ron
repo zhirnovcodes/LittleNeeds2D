@@ -1,17 +1,24 @@
-// The default pond: 600 sim seconds at x4, five species, one run. Every group is written out here so it can be
+// The default pond: 1 sim hour (3600 s) at x4, five species, one run. Every group is written out here so it can be
 // changed by hand; any group may be left out to take its defaults. Run with:
 //   cargo run -p sim --release --example run -- crates/sim/scenarios/pond.ron [--set run.seconds=60]
 (
     god_seed: Some(7),
     machine: (platform: "", computer: ""),
-    run: (seconds: 600, speed: 4.0, stop_on_extinction: true, curve_nodes: 64, sample_every_ticks: 30),
+    run: (
+        seconds: 3600, speed: 4.0, stop_on_extinction: true, curve_nodes: 64, sample_every_ticks: 30,
+        watchdog: Some((min_fps: 10.0, for_s: 10.0, grace_s: 5.0)),
+    ),
     world: (
-        w: 256,
-        h: 160,
+        w: 1024,
+        h: 1024,
+        spawn: Some((chunk: 128, chunks: 4)),   // the first creatures start together in 4 areas of 128 x 128 cells
         rocks: (spread: 0.04, size: (6.0, 20.0)),
         algae: (spread: 0.15, size: (2.0, 6.0)),
         weed: (spread: 0.10, size: (4.0, 12.0)),
+        soil: (bare: 0.35, scale: 64.0),   // no grass on this share of the ground; width of the bare areas in cells
     ),
+    lod: (enabled: true, zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080)),
+    viewport: (centre: None, zoom: 8.0),
     creatures: [
         (name: "minnow", mother: "../assets/species/minnow_mother.ron", father: "../assets/species/minnow_father.ron", count: 120),
         (name: "pike", mother: "../assets/species/pike_mother.ron", father: "../assets/species/pike_father.ron", count: 4),
@@ -20,9 +27,19 @@
         (name: "crayfish", mother: "../assets/species/crayfish_mother.ron", father: "../assets/species/crayfish_father.ron", count: 8),
     ],
     update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),
+    bacteria: (
+        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, fps_grace_s: 5.0,
+        fps: [(below: 20.0, power: 0.5), (below: 15.0, power: 0.8), (below: 10.0, power: 1.0)],
+        population: [
+            (from: 1000, chance: 0.2, power: 0.1),
+            (from: 2000, chance: 0.6, power: 0.2),
+            (from: 4000, chance: 0.8, power: 0.5),
+            (from: 6000, chance: 1.0, power: 1.0),
+        ],
+    ),
     params: (
         need_ai: (cancel_margin: 0.2),
-        actions: (flee_dist: 6.0),
+        actions: (flee_dist: 6.0, spray_chance: 0.1),
         pathfinding: (budget: 50),
     ),
     score_weights: (survival: 0.30, stability: 0.20, reproduction: 0.15, behaviour: 0.15, performance: 0.20),

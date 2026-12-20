@@ -3,9 +3,14 @@
 
 use std::collections::VecDeque;
 
+use std::sync::Mutex;
+
 use bevy::prelude::*;
+use bevy::render::{Render, RenderApp, RenderSystems};
+use bevy_platform::time::Instant;
 use bevy_time::Real;
-use ln_core::{SimSpeed, SimStats, SimTick};
+use ln_core::{measure_speed, SimSpeed, SimStats, SimTick};
+use maps::MapsSet;
 use stats::Stats;
 
 use crate::render_cfg::RenderSettings;
@@ -137,4 +142,108 @@ pub fn perf_line(
     emit(&line);
     st.ticks_at_last = tick.0;
     st.since = 0.0;
+}
+
+/// The rows of the FPS panel, in display order.
+const ROWS: [&str; 10] =
+    ["Rendering", "Color maps", "Vision", "Need based", "Actions", "Pathfinding", "Physics", "Stats", "DNA", "Frame"];
+
+/// Smoothed ms per frame of each row. The sim rows add up the ticks of the frame. Frame is the whole frame, waiting for
+/// the screen included.
+#[derive(Resource, Default)]
+pub struct SystemTimes {
+    frame: [f64; ROWS.len()],
+    ema: [f64; ROWS.len()],
+    color_t0: Option<Instant>,
+}
+
+impl SystemTimes {
+    pub fn rows(&self) -> Vec<(&'static str, f32)> {
+        ROWS.iter().zip(self.ema).map(|(n, v)| (*n, (v * 100.0).round() as f32 / 100.0)).collect()
+    }
+}
+
+/// The end of the main world's frame, and the ms from there to the end of the render world's frame (it has no access to
+/// the main world's resources).
+static RENDER: Mutex<(Option<Instant>, f64)> = Mutex::new((None, 0.0));
+
+fn ms_since(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
+fn color_start(mut t: ResMut<SystemTimes>) {
+    t.color_t0 = Some(Instant::now());
+}
+
+fn color_end(mut t: ResMut<SystemTimes>) {
+    if let Some(t0) = t.color_t0.take() {
+        t.frame[1] += ms_since(t0);
+    }
+}
+
+/// FixedLast: adds this tick's times of the crates that measure themselves.
+#[allow(clippy::too_many_arguments)]
+fn add_tick(
+    mut t: ResMut<SystemTimes>,
+    vision: Res<vision::VisionMetrics>,
+    needs: Res<needs::NeedsMetrics>,
+    ai: Res<need_based_ai::NeedAiMetrics>,
+    actions: Res<actions::ActionsMetrics>,
+    path: Res<pathfinding::PathMetrics>,
+    physics: Res<physics::PhysicsMetrics>,
+    stats: Res<stats::StatsMetrics>,
+    dna: Res<dna::DnaMetrics>,
+) {
+    let tick = [
+        vision.scan_ms + vision.long_ms,
+        needs.ms + ai.ms,
+        actions.ms_run + actions.ms_bite,
+        path.nav_ms + path.solve_ms,
+        physics.density_ms + physics.push_ms + physics.motion_ms,
+        stats.ms,
+        dna.ms,
+    ];
+    for (sum, ms) in t.frame[2..9].iter_mut().zip(tick) {
+        *sum += ms;
+    }
+}
+
+/// Last: folds the frame into the averages and starts the render clock.
+fn end_frame(real: Res<Time<Real>>, mut t: ResMut<SystemTimes>) {
+    let mut render = RENDER.lock().unwrap();
+    t.frame[0] = render.1;
+    t.frame[9] = real.delta_secs_f64() * 1000.0;
+    for i in 0..ROWS.len() {
+        t.ema[i] += (t.frame[i] - t.ema[i]) * 0.1;
+    }
+    t.frame = [0.0; ROWS.len()];
+    render.0 = Some(Instant::now());
+}
+
+fn end_render() {
+    let mut r = RENDER.lock().unwrap();
+    if let Some(t0) = r.0.take() {
+        r.1 = ms_since(t0);
+    }
+}
+
+/// Measures the rows of the FPS panel.
+pub struct TimesPlugin;
+
+impl Plugin for TimesPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SystemTimes>()
+            .add_systems(
+                FixedUpdate,
+                (
+                    color_start.in_set(ln_core::TickSet::Behaviour).before(MapsSet::Color),
+                    color_end.after(MapsSet::Color).before(MapsSet::Comfort),
+                ),
+            )
+            .add_systems(FixedLast, add_tick)
+            .add_systems(Last, end_frame.after(measure_speed));
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(Render, end_render.after(RenderSystems::PostCleanup));
+        }
+    }
 }

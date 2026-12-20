@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::report::{read_index, Row};
+use crate::report::{read_index, with_index_lock, Row};
 use crate::scenario::SimError;
 
 const TEMPLATE: &str = include_str!("catalog.html");
@@ -32,7 +32,7 @@ fn summary_key(root: &Path, key: &str, file: &str) -> Value {
     if !key.is_empty() && root.join(key).join(file).is_file() { json!(key) } else { Value::Null }
 }
 
-/// One run of the page: folder key, date, time, label, score, life lasted, length, population, births, ended by,
+/// One run of the page: folder key, date, time, label, score, life lasted, sim time run, sim time planned, population, births, ended by,
 /// and the search's / chain's own folder when it has one.
 fn entry(root: &Path, row: &Row) -> Option<Value> {
     let k = text(row, "folder");
@@ -61,7 +61,8 @@ fn entry(root: &Path, row: &Row) -> Option<Value> {
         "label": label,
         "score": num(row, "score.total"),
         "life": num(row, "out.life_lasted_s"),
-        "len": num(row, "out.requested_s"),
+        "ran": num(row, "out.sim_s"),
+        "plan": num(row, "out.requested_s"),
         "pop": pop,
         "births": num(row, "out.kids.births"),
         "end": text(row, "out.ended_by"),
@@ -72,10 +73,12 @@ fn entry(root: &Path, row: &Row) -> Option<Value> {
 
 /// Writes root/catalog.html from root/index.csv. Rows whose folder is gone are left out.
 pub fn write_catalog(root: &Path) -> Result<PathBuf, SimError> {
-    let runs: Vec<Value> = read_index(root)?.iter().filter_map(|r| entry(root, r)).collect();
-    let data = serde_json::to_string(&runs).map_err(|e| SimError(e.to_string()))?.replace("</", "<\\/");
-    let html = TEMPLATE.replace("/*RUNS_JSON*/[]", &data);
-    let p = root.join("catalog.html");
-    std::fs::write(&p, html).map_err(|e| SimError(format!("{}: {e}", p.display())))?;
-    Ok(p)
+    with_index_lock(root, || {
+        let runs: Vec<Value> = read_index(root)?.iter().filter_map(|r| entry(root, r)).collect();
+        let data = serde_json::to_string(&runs).map_err(|e| SimError(e.to_string()))?.replace("</", "<\\/");
+        let html = TEMPLATE.replace("/*RUNS_JSON*/[]", &data);
+        let p = root.join("catalog.html");
+        std::fs::write(&p, html).map_err(|e| SimError(format!("{}: {e}", p.display())))?;
+        Ok(p)
+    })
 }

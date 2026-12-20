@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>World 4096 x 4096</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:920px;padding:24px 20px 60px;font:16px/1.6 system-ui,sans-serif}code{background:#8881;border-radius:4px;padding:0 4px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8885;text-align:left;padding:6px 10px 6px 0;vertical-align:top}.n{text-align:right}</style></head><body>
+<h1>World of 4096 &times; 4096 cells</h1>
+<p>Status: steps 1 to 3 built on 20.12.2026. Decision the same day: the world is 1024 &times; 1024 for now, with the pond's 202 creatures and the same population limits. Of steps 4 and 5 the part that 1024 needed is built. Step 6 and the 4096 world wait for approval.</p>
+<p><b>At 1024 &times; 1024</b> (<code>scenarios/pond.ron</code> and the game's input): 14.6 ms per tick native (2048 &times; 2048: 16.1 ms), 41 to 44 FPS in the browser at &times;1. At 2048 the browser ran at 3 to 5 FPS before the two changes below; it was not measured again after them.</p>
+<ul><li><b>Physics</b> (<code>physics/src/busy.rs</code>) redoes density and push only in the 64 &times; 64 chunks near a moving body or a changed rock.</li>
+<li><b>Drawing</b> (<code>game/src/statics.rs</code>) paints only chunks where a plant changed, and sends the plant pictures to the screen only when zoomed out.</li>
+<li><b>LOD</b> is on in the game's input. Full detail stays in the middle of the world until step 6.</li>
+<li><b>Spawn chunks</b> (<code>world.spawn</code>): the first creatures start in 4 chunks of 128 &times; 128 cells, one of them in the middle.</li></ul>
+<p>4096 is the largest size the engine allows, and the LOD design was made for it. It has 410 times the area of the pond (256 &times; 160), 410 m on a side. At the pond's plant cover it holds about 170,000 plants and rocks.</p>
+<h2>Measured before the change</h2>
+<p>Native release build, 202 creatures, 3 sim seconds per case, i5-1035G1. Wall time per tick, start-up included. A tick must take under 33 ms to run at &times;1, and the browser is slower than native.</p>
+<table><tr><th>Case, 4096 &times; 4096</th><th class="n">Entities</th><th class="n">ms per tick</th></tr>
+<tr><td>Pond's plant cover</td><td class="n">173,358</td><td class="n">686</td></tr>
+<tr><td>Same, plants do not grow or seed</td><td class="n">173,358</td><td class="n">619</td></tr>
+<tr><td>A tenth of the plants</td><td class="n">21,094</td><td class="n">185</td></tr>
+<tr><td>No plants</td><td class="n">4,154</td><td class="n">80</td></tr>
+<tr><td>No plants, no rocks</td><td class="n">550</td><td class="n">69</td></tr></table>
+<ul><li><b>Plants cost about 600 ms.</b> Plants do not move, but the position hash, the colour map, the food map and the bite step go through all of them every tick.</li>
+<li><b>About 70 ms is there with an empty world.</b> Physics is 15 of it. The rest is not timed yet; clearing and adding up the LOD textures is the likely part.</li></ul>
+<h2>Built: steps 1 to 3</h2>
+<p>Every grass wave (every 8 ticks) rewrote all plants, and plants carried the same <code>MapStatic</code> mark as rocks, so each wave also rebuilt the rock bits and the static density of every level. Besides that, every tick painted all plants into the colour and food maps again.</p>
+<table><tr><th>4096 &times; 4096, 202 creatures, native, ms per tick</th><th>Before</th><th>After</th></tr><tr><td>Whole tick</td><td class="n">1,229</td><td class="n">34</td></tr><tr><td>Colour maps</td><td class="n">802</td><td class="n">5.8</td></tr><tr><td>Food map</td><td class="n">158</td><td class="n">2.8</td></tr><tr><td>Static density of rocks</td><td class="n">81</td><td class="n">0</td></tr><tr><td>Bites</td><td class="n">65</td><td class="n">0.3</td></tr><tr><td>Changed plants and rocks</td><td class="n">58</td><td class="n">3.5</td></tr><tr><td>Physics (code not changed)</td><td class="n">32</td><td class="n">14.5</td></tr><tr><td>Comfort map</td><td class="n">23</td><td class="n">1.9</td></tr></table>
+<p>Both were measured while three other simulations ran on the laptop, so compare them only with each other. &times;1 speed needs less than 33 ms. The browser was not measured at this size.</p>
+<ul><li><b>Still index</b> (<code>maps/src/still.rs</code>): plants by 64 &times; 64 chunk. Their part of the colour, comfort and food maps is kept and redone only in a changed chunk. A tick puts down only what moves.</li>
+<li><b>Rocks</b>: the bits, the static density and the rocks' hash are redone only when a rock changes.</li>
+<li><b>Turns</b>: the chunks take turns to age (every 5 s), seed (every 10 s) and get a new speckle (every 20 s, was 0.27 s). Chunks with the same turn lie far apart.</li>
+<li><b>Soil</b> (<code>world.soil</code>): one Perlin noise for all grass leaves 35 % of the ground bare. It applies to the first plants and to seedlings. <code>seed_chance</code> is a quarter of what it was: algae 0.05, weed 0.05 (was 0.025 at first; weed died back in a 15 minute run).</li></ul>
+<h2>Plan</h2>
+<table><tr><th>Step</th><th>Crate</th><th>Change</th></tr>
+<tr><td>1. Timing</td><td>maps, sim</td><td>Add the missing times (hash, colour, comfort, food, grass), so each step below is checked by numbers.</td></tr>
+<tr><td>2. Plants cost nothing while they rest</td><td>maps, actions</td><td>Keep the plants' part of the hash, colour and food in stored layers by 64 &times; 64 chunk. A chunk is redone only when a plant in it changes or is eaten, or when the LOD window shows it. The bite step looks only at food near this tick's bites.</td></tr>
+<tr><td>3. Growth in slices</td><td>sim, maps</td><td>Each run ages one part of the plants. Only changed chunks are redone, not the whole index. Seeding looks only at cells near the parent, not at the whole world.</td></tr>
+<tr><td>4. Fixed cost</td><td>lod, maps, physics</td><td>Clear and add up only chunks that held something. Set the target after step 1.</td></tr>
+<tr><td>5. Drawing</td><td>game</td><td>Today every static change repaints four full-world pictures: 256 MB at 4096. Instead: a picture of only the visible part at full detail, and one small whole-world picture for far zoom and the corner map, redone a few rows per frame.</td></tr>
+<tr><td>6. LOD follows the camera</td><td>game</td><td>Write the LOD <code>Viewport</code> each frame, so full detail is where the player looks.</td></tr>
+<tr><td>7. The world file</td><td>sim, game</td><td><code>scenarios/world.ron</code> at 4096 &times; 4096, exported as the game's default input. The pond file stays for tests.</td></tr></table>
+<h2>Target and risk</h2>
+<p>&times;1 at 30 FPS or more in the browser on this laptop. Steps 2 and 3 remove most of the 600 ms. Step 4 is the risk: 70 ms must fall to about 15, and it is not yet known how. If it does not, the choices are smaller LOD windows or fewer ticks per second. Each step is measured, and the game's default world changes only at step 7.</p>
+<h2>Tests</h2>
+<p>Guarantees only: the stored layers equal a full rebuild after a plant is added, grows, is eaten or dies; a chunk that comes into view equals a full rebuild; the bite step gives the same food and gain as today.</p>
+<h2>Decisions</h2>
+<ol><li><b>Creatures.</b> 202 animals in this world would almost never meet: about 1 per 83,000 cells. The pond's density would be about 83,000 animals, far too many. Recommended: 1,000 to start, placed in groups near the middle.</li>
+<li><b>Plant cover.</b> Recommended: keep the pond's cover (15 % algae, 10 % weed) and make it fast. A tenth of it is the quick way out, but animals would have to travel far for food.</li></ol>
+</body></html>

@@ -1,6 +1,24 @@
 {
   "format": "littleneeds.input",
   "scenario": {
+    "bacteria": {
+      "enabled": true,
+      "kill_share": 0.1,
+      "check_s": 3.0,
+      "life_s": 3.0,
+      "fps_grace_s": 5.0,
+      "fps": [
+        { "below": 20.0, "power": 0.5 },
+        { "below": 15.0, "power": 0.8 },
+        { "below": 10.0, "power": 1.0 }
+      ],
+      "population": [
+        { "from": 1000, "chance": 0.2, "power": 0.1 },
+        { "from": 2000, "chance": 0.6, "power": 0.2 },
+        { "from": 4000, "chance": 0.8, "power": 0.5 },
+        { "from": 6000, "chance": 1.0, "power": 1.0 }
+      ]
+    },
     "creatures": [
       {
         "count": 120,
@@ -101,7 +119,7 @@
           "regen_per_s": 0.05000000074505806,
           "seed_age_s": 60.0,
           "seed_cap": 0.20000000298023224,
-          "seed_chance": 0.20000000298023224,
+          "seed_chance": 0.05,
           "size": [
             1.0,
             6.0
@@ -150,7 +168,7 @@
           "regen_per_s": 0.0,
           "seed_age_s": 120.0,
           "seed_cap": 0.15000000596046448,
-          "seed_chance": 0.10000000149011612,
+          "seed_chance": 0.05,
           "size": [
             1.0,
             12.0
@@ -186,7 +204,7 @@
       "seconds": 600.0,
       "speed": 4.0,
       "stop_on_extinction": true,
-      "watchdog": null
+      "watchdog": { "min_fps": 30.0, "for_s": 10.0, "grace_s": 5.0 }
     },
     "score_weights": {
       "behaviour": 0.15,
@@ -202,7 +220,7 @@
       "dna_take": 5,
       "grass_age": 150,
       "grass_seed": 300,
-      "grass_wave": 8,
+      "grass_wave": 600,
       "maps_comfort": 15,
       "needs_score": 15,
       "path_check": 10,

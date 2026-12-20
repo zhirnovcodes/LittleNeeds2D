@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use bevy_app::{App, FixedUpdate, Last, PreUpdate};
 use bevy_ecs::schedule::Schedules;
+#[cfg(not(target_arch = "wasm32"))]
+use bevy_ecs::schedule::SingleThreadedExecutor;
 use bevy_platform::time::Instant;
 use bevy_time::TimeUpdateStrategy;
 use ln_core::{SimTick, TICK_HZ};
@@ -24,16 +26,36 @@ use crate::SimPlugin;
 /// One frame at 60 Hz of real time. The speed then sets how many ticks a frame runs.
 pub const FRAME: Duration = Duration::from_micros(16_667);
 
+/// Threads one headless sim uses. The mobile and desktop versions can raise it later.
+pub const SIM_THREADS: usize = 1;
+
 /// Builds the app for a prepared scenario: the plugins, the world, the founders (from `inline` species when given,
-/// else from the creatures' files). Call `run_scenario` to run it.
+/// else from the creatures' files). Call `run_scenario` to run it. A native sim uses SIM_THREADS threads: the task
+/// pool gets SIM_THREADS - 1 workers (the calling thread does the rest) and every schedule runs one system at a time.
 pub fn build_app(s: &Scenario, inline: Option<&Inline>) -> Result<App, SimError> {
     let mut app = App::new();
     app.add_plugins(SimPlugin { scenario: s.clone() });
     spawn_world(app.world_mut(), s)?;
     spawn_founders(app.world_mut(), s, inline)?;
     app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+    one_thread(&mut app);
     Ok(app)
 }
+
+/// Sets the pool and the executors after every plugin and system is in the app (so every schedule has its executor).
+#[cfg(not(target_arch = "wasm32"))]
+fn one_thread(app: &mut App) {
+    bevy_tasks::ComputeTaskPool::get_or_init(|| {
+        bevy_tasks::TaskPoolBuilder::new().num_threads(SIM_THREADS - 1).build()
+    });
+    for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
+        schedule.set_executor(SingleThreadedExecutor::new());
+    }
+}
+
+/// The browser has one thread already.
+#[cfg(target_arch = "wasm32")]
+fn one_thread(_app: &mut App) {}
 
 /// What a run produced: its report and score, the input as used, the run folder (when written), and the lines
 /// (live metrics) and log (deaths, births, new species, extinctions) it printed.

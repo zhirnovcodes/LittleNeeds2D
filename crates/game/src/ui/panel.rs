@@ -1,177 +1,171 @@
-//! The creature panel: click to select (a left press and release with no drag, nearest Stats entity within 1 m),
-//! the text, and the 7 stat bars. A selected creature that dies is cleared by the log system.
+//! What the page shows: the numbers, and the chosen creature (stats, health step, action icons, needs).
+//! The icon names are the keys of the icon table in ui/ui.js.
 
-use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
-use dna::{Age, Species, SpeciesRegistry};
-use ln_core::{Transform2, Vec2};
+use actions::{ids, ActionChain, Gait, Sub};
+use ln_core::{ActionId, LayerGroup, Rgba8};
 use maps::WorldSize;
-use stats::{Bio, Sex, StatKind, Stats};
-use actions::ActionChain;
-use pathfinding::Path;
-use sim::lifecycle::{Generation, Lifespan};
+use needs::{stat_weight, Advertiser, Advertisers, NeedCurves};
+use serde::Serialize;
 use sim::metrics::ACTION_NAMES;
+use stats::{Sex, StatKind, Stats};
 
-use bevy_time::Real;
+/// The six stats shown as bars; Health is an icon.
+pub const BARS: [StatKind; 6] =
+    [StatKind::Satiety, StatKind::Energy, StatKind::Safety, StatKind::Comfort, StatKind::Social, StatKind::Toilet];
 
-use crate::render_cfg::RenderSettings;
-use crate::view::{cursor_to_units, screen_to_world, Drag, View};
+/// The most action icons shown.
+pub const CHAIN_ICONS: usize = 4;
 
-/// The selected creature (a sim entity with Stats), if any.
-#[derive(Resource, Default, Debug, Clone, Copy)]
-pub struct Selected(pub Option<Entity>);
-
-/// The panel's text.
-#[derive(Component)]
-pub struct PanelText;
-
-/// One stat bar's fill; its width is the stat's value in percent.
-#[derive(Component, Clone, Copy)]
-pub struct StatBar(pub usize);
-
-const STAT_NAMES: [&str; 7] = ["satiety", "energy", "safety", "health", "comfort", "social", "toilet"];
-
-pub fn spawn(mut cmd: Commands) {
-    let root = cmd
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(8.0),
-            top: Val::Px(90.0),
-            width: Val::Px(300.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(4.0),
-            padding: UiRect::all(Val::Px(8.0)),
-            ..default()
-        })
-        .insert(BackgroundColor(Color::srgba(0.03, 0.08, 0.08, 0.85)))
-        .id();
-    let text = cmd
-        .spawn((Text::new("Click a creature"), TextFont { font_size: bevy::text::FontSize::Px(14.0), ..default() }, TextColor(Color::srgb(0.9, 0.95, 0.94)), PanelText))
-        .id();
-    let mut kids = vec![text];
-    for (i, name) in STAT_NAMES.iter().enumerate() {
-        let row = cmd.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).id();
-        let label = cmd.spawn((Text::new(*name), TextFont { font_size: bevy::text::FontSize::Px(12.0), ..default() }, TextColor(Color::srgb(0.7, 0.8, 0.78)))).id();
-        let track = cmd
-            .spawn((Node { width: Val::Px(160.0), height: Val::Px(8.0), ..default() }, BackgroundColor(Color::srgb(0.1, 0.18, 0.18))))
-            .id();
-        let fill = cmd
-            .spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.35, 0.8, 0.55)), StatBar(i)))
-            .id();
-        cmd.entity(track).add_child(fill);
-        cmd.entity(row).add_children(&[label, track]);
-        kids.push(row);
-    }
-    cmd.entity(root).add_children(&kids);
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct NeedRow {
+    pub name: &'static str,
+    /// Urgency in percent.
+    pub urgency: u32,
+    /// The colour it looks for; none for Sleep and Toilet.
+    pub color: Option<String>,
+    /// "low" or "high" (the layer pair) with a colour, else the action's own icon.
+    pub icon: &'static str,
 }
 
-/// Left press and release without a drag: the nearest creature within 1 m of the click is selected.
-pub fn click_select(
-    mut drag: ResMut<Drag>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    view: Res<View>,
-    ws: Res<WorldSize>,
-    bodies: Query<(Entity, &Transform2), With<Stats>>,
-    mut selected: ResMut<Selected>,
-) {
-    let Some(c) = drag.click.take() else { return };
-    let Ok(win) = windows.single() else { return };
-    let win_px = Vec2::new(win.width(), win.height());
-    let m = screen_to_world(cursor_to_units(&view, win_px, c), *ws);
-    let mut best: Option<(Entity, f32)> = None;
-    for (e, t) in &bodies {
-        let d = t.pos.distance(m);
-        if d <= 1.0 && best.map(|b| d < b.1).unwrap_or(true) {
-            best = Some((e, d));
-        }
-    }
-    selected.0 = best.map(|b| b.0);
+#[derive(Serialize, Debug, Clone)]
+pub struct CreatureState {
+    pub id: String,
+    /// The creature type its picture comes from, if any.
+    pub kind: Option<String>,
+    pub title: String,
+    pub color: String,
+    pub male: bool,
+    pub age: u32,
+    pub health: usize,
+    pub pregnant: bool,
+    pub stats: [u32; 6],
+    pub chain: Vec<&'static str>,
+    pub needs: Vec<NeedRow>,
 }
 
-fn sex_name(s: Sex) -> &'static str {
+#[derive(Serialize, Debug, Clone)]
+pub struct UiState {
+    pub fps: u32,
+    pub systems: Vec<(&'static str, f32)>,
+    pub paused: bool,
+    pub speed: f64,
+    pub time: u64,
+    pub population: usize,
+    pub births: u64,
+    pub deaths: u64,
+    pub layer: f32,
+    pub world: (u32, u32),
+    pub zoom: (f32, f32),
+    pub creature: Option<CreatureState>,
+}
+
+pub fn world(ws: WorldSize) -> (u32, u32) {
+    (ws.w, ws.h)
+}
+
+/// Health step: 0 great (75 to 100), 1 middle (50), 2 not good (25), 3 almost dead.
+pub fn health_step(v: f32) -> usize {
+    if v >= 75.0 {
+        0
+    } else if v >= 50.0 {
+        1
+    } else if v >= 25.0 {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn is_male(s: Sex) -> bool {
+    matches!(s, Sex::Male)
+}
+
+pub fn hex(c: Rgba8) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+}
+
+fn sub_icon(s: &Sub) -> &'static str {
     match s {
-        Sex::Male => "male",
-        Sex::Female => "female",
+        Sub::MoveTo { gait: Gait::Walk, .. } => "walk",
+        Sub::MoveTo { gait: Gait::Run, .. } => "run",
+        Sub::PathTo { .. } => "path",
+        Sub::Bite { attack: true, .. } => "attack",
+        Sub::Bite { attack: false, .. } => "eat",
+        Sub::Sleep { .. } => "sleep",
+        Sub::Intercourse { .. } => "mate",
+        Sub::DropPoop { .. } => "toilet",
+        Sub::Idle { .. } => "idle",
     }
 }
 
-/// The panel text at about 4 Hz (and the bars with it).
-#[allow(clippy::too_many_arguments)]
-pub fn update_panel(
-    time: Res<Time<Real>>,
-    mut acc: Local<f32>,
-    selected: Res<Selected>,
-    tick: Res<ln_core::SimTick>,
-    settings: Res<RenderSettings>,
-    registry: Res<SpeciesRegistry>,
-    creatures: Query<(&Species, &Sex, &Age, &Stats, &Bio, &ActionChain, Option<&Path>, Option<&Lifespan>, Option<&Generation>)>,
-    mut text: Query<&mut Text, With<PanelText>>,
-    mut bars: Query<(&StatBar, &mut Node)>,
-) {
-    *acc += time.delta_secs();
-    if *acc < 1.0 / settings.ui.text_hz.max(0.1) && !selected.is_changed() {
-        return;
+fn action_icon(a: ActionId) -> &'static str {
+    match a {
+        ActionId::WANDER => "walk",
+        ids::EAT => "eat",
+        ids::ATTACK => "attack",
+        ids::FLEE => "run",
+        ids::REST | ids::SLEEP => "sleep",
+        ids::SOCIALIZE => "mate",
+        ids::TOILET => "toilet",
+        _ => "idle",
     }
-    *acc = 0.0;
-    let Some(e) = selected.0 else {
-        for mut t in &mut text {
-            t.0 = "Click a creature".into();
+}
+
+/// The steps left of the running action (the first one is what it does now), then the queued actions.
+pub fn chain_icons(c: &ActionChain) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = Vec::new();
+    if let Some(r) = &c.current {
+        v.extend(r.steps.iter().skip(r.cursor as usize).map(sub_icon));
+    }
+    v.extend(c.queue.iter().map(|o| action_icon(o.action)));
+    if v.is_empty() {
+        v.push("idle");
+    }
+    v.truncate(CHAIN_ICONS);
+    v
+}
+
+/// A colour inside the range an advertiser looks for. A range over most hues (snail, crayfish: anything dark) is brown.
+fn look_color(a: &Advertiser) -> Option<(String, LayerGroup)> {
+    let l = a.look_for.as_ref()?;
+    let v = (l.color.val_min as f32 + l.color.val_max as f32) / 2.0;
+    let rgb = match l.color.hue {
+        Some(h) if (h.max as i32 - h.min as i32).unsigned_abs() < 1000 => {
+            // A span that passes red (min > max) has its middle on the other side.
+            let (lo, hi) = (h.min as f32, if h.max < h.min { h.max as f32 + 1536.0 } else { h.max as f32 });
+            let x = ((lo + hi) / 2.0 / 256.0) % 6.0;
+            let part = |n: f32| {
+                let k = (n + x) % 6.0;
+                v * (1.0 - 0.75 * k.min(4.0 - k).clamp(0.0, 1.0))
+            };
+            [part(5.0), part(3.0), part(1.0)]
         }
-        return;
+        Some(_) => [74.0, 64.0, 56.0],
+        None => [v, v, v],
     };
-    let Ok((species, sex, age, stats, bio, chain, path, life, generation)) = creatures.get(e) else {
-        for mut t in &mut text {
-            t.0 = "The creature is gone.".into();
-        }
-        return;
-    };
-    let species_name = registry.get(species.0).map(|i| i.name.clone()).unwrap_or_default();
-    let action = match chain.current.as_ref() {
-        Some(r) => {
-            let name = ACTION_NAMES.get(r.order.action.0 as usize).copied().unwrap_or("?");
-            let step = r.steps.get(r.cursor as usize).map(|s| format!("{s:?}")).unwrap_or_default();
-            format!("{name}, step {}/{} {step}", r.cursor as usize + 1, r.steps.len())
-        }
-        None => "idle".into(),
-    };
-    let last = chain.last.map(|(a, o)| format!("{} {:?}", ACTION_NAMES.get(a.0 as usize).copied().unwrap_or("?"), o)).unwrap_or_else(|| "none".into());
-    let path_s = path.map(|p| format!("{:?}, {} nodes", p.status, p.nodes.len())).unwrap_or_else(|| "none".into());
-    let life_s = life
-        .map(|l| format!("in pond since tick {}{}", l.start_tick, if l.founder { ", founder" } else { "" }))
-        .unwrap_or_default();
-    let gen_s = generation.map(|g| g.0.to_string()).unwrap_or_else(|| "?".into());
-    let mut s = format!(
-        "{species_name}, {}\nage {:.0} s   generation {gen_s}\n{life_s}\n",
-        sex_name(*sex),
-        age.0
-    );
-    for (i, k) in [
-        StatKind::Satiety,
-        StatKind::Energy,
-        StatKind::Safety,
-        StatKind::Health,
-        StatKind::Comfort,
-        StatKind::Social,
-        StatKind::Toilet,
-    ]
-    .iter()
-    .enumerate()
-    {
-        s.push_str(&format!("{:<8} {:>5.1}\n", STAT_NAMES[i], stats.get(*k)));
-    }
-    s.push_str(&format!(
-        "\nbio: speed {:.2} m/s, metabolism {:.2}, recovery {:.2}\naction: {action}\nqueue: {}\nlast: {last}\npath: {path_s}\n(tick {})",
-        bio.max_speed,
-        bio.metabolism,
-        bio.recovery,
-        chain.queue.len(),
-        tick.0
-    ));
-    for mut t in &mut text {
-        t.0 = s.clone();
-    }
-    for (bar, mut node) in &mut bars {
-        let v = stats.0.get(bar.0).copied().unwrap_or(0.0).clamp(0.0, 100.0);
-        node.width = Val::Percent(v);
-    }
+    let [r, g, b] = rgb.map(|c| c.round().clamp(0.0, 255.0) as u8);
+    Some((hex(Rgba8::rgb(r, g, b)), l.group))
+}
+
+/// One row per advertiser, the most urgent first. Urgency is needs' own stat weight, without colour and distance.
+pub fn need_rows(ads: &Advertisers, s: &Stats, c: &NeedCurves) -> Vec<NeedRow> {
+    let mut v: Vec<NeedRow> = ads
+        .0
+        .iter()
+        .map(|a| {
+            let look = look_color(a);
+            NeedRow {
+                name: ACTION_NAMES.get(a.action.0 as usize).copied().unwrap_or("?"),
+                urgency: (stat_weight(a, s, c) * 100.0).round().clamp(0.0, 100.0) as u32,
+                icon: match &look {
+                    Some((_, LayerGroup::Lower)) => "low",
+                    Some((_, LayerGroup::Higher)) => "high",
+                    None => action_icon(a.action),
+                },
+                color: look.map(|l| l.0),
+            }
+        })
+        .collect();
+    v.sort_by(|a, b| b.urgency.cmp(&a.urgency));
+    v
 }

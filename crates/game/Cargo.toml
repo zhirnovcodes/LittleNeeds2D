@@ -19,9 +19,12 @@ actions = { path = "../actions" }
 vision = { path = "../vision" }
 pathfinding = { path = "../pathfinding" }
 dna = { path = "../dna" }
+needs = { path = "../needs" }
+physics = { path = "../physics" }
+creatures = { path = "../creatures" }
 need_based_ai = { path = "../need_based_ai" }
 sim = { path = "../sim" }
-bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "default_font", "webgl2", "bevy_gizmos", "bevy_winit", "bevy_window", "bevy_text", "bevy_log", "std"] }
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "webgl2", "bevy_gizmos", "bevy_winit", "bevy_window", "bevy_log", "std"] }
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
@@ -35,6 +38,4 @@ serde_path_to_error = "0.1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "Performance", "console"] }
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-rfd = "0.15"
 

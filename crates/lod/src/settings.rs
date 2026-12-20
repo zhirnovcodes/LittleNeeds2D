@@ -99,10 +99,12 @@ pub fn window_cells(lod: Lod, s: &LodSettings, world: WorldSize) -> UVec2 {
 }
 
 /// The smallest shift s in 0..=3 whose window, window(3 - s), holds the viewport at `zoom`:
-/// screen_px / zoom + 2 chunks per axis. Level 0 is the map, so 3 is the fallback.
+/// screen_px / zoom + 2 chunks per axis, but never more than the map: a map smaller than the screen fits whole, at
+/// level 3. Level 0 is the map, so 3 is the fallback.
 /// The result is at least s.min_shift (capped at 3).
 pub fn shift_of(zoom: f32, s: &LodSettings, world: WorldSize) -> u8 {
-    let need = s.screen_px.as_vec2() / zoom.max(1e-6) + Vec2::splat(2.0 * s.chunk as f32);
+    let map = world_cells(s, world).as_vec2();
+    let need = (s.screen_px.as_vec2() / zoom.max(1e-6) + Vec2::splat(2.0 * s.chunk as f32)).min(map);
     let mut shift = 3u8;
     for k in 0..3u8 {
         let w = window_cells(Lod(3 - k), s, world).as_vec2();

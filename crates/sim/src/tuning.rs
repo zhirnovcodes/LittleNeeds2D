@@ -62,7 +62,7 @@ impl Default for UpdateTimes {
             dna_age: 15,
             grass_age: 150,
             grass_seed: 300,
-            grass_wave: 8,
+            grass_wave: 600,
         }
     }
 }
@@ -234,7 +234,7 @@ impl GrassObj {
             regen_per_s: 0.05,
             comfort: 0.0,
             seed_age_s: 60.0,
-            seed_chance: 0.2,
+            seed_chance: 0.05,
             seed_cap: 0.2,
         }
     }
@@ -255,7 +255,7 @@ impl GrassObj {
             regen_per_s: 0.0,
             comfort: 0.6,
             seed_age_s: 120.0,
-            seed_chance: 0.1,
+            seed_chance: 0.05,
             seed_cap: 0.15,
         }
     }

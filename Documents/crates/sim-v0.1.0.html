@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sim v0.1.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#b84a06,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}td img{background:#3c5a5f;border-radius:4px;display:block}.scale{display:flex;gap:28px;align-items:flex-end;margin:12px 0}.scale div{text-align:center;font-size:13px}.scale i{display:block;margin:0 auto 6px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-20 · rev 3 · built</span>
+<h1>sim v0.1.0: static viewport, one thread, portable build</h1>
+<p class="lead">The sim crate already runs the whole pond without a window. This update gives a headless run a fixed viewport, so it uses the LOD maps as the game will. It also makes one sim use exactly one thread, as in the browser, and can be copied to another computer as a ready-to-run folder.</p>
+<p><b>Rev 2 (your decisions):</b> one cmd window runs one sim, so <code>--jobs</code> is gone; two windows give two sims (section 5). The viewport is on in our scenarios. No creature-type check. New: the portable package (section 6).</p>
+<p><b>Rev 3 (built):</b> measured numbers in sections 3 and 5, and a fix in the lod crate (section 3).</p>
+
+<h2>1. Scope</h2>
+<ul>
+<li><b>In:</b> a <code>lod</code> and a <code>viewport</code> input group, new report fields, one thread per headless sim, safe result files when two sims run at once, a larger example world, a portable package for other Windows computers.</li>
+<li><b>Unchanged:</b> creature rules, system order, world generation, founders, grass, score formulas, watchdog, search, sweep, run folders. See <code>sim.html</code> and <code>sim-grass.html</code>.</li>
+<li><b>Out:</b> the game's camera writing the viewport and drawing sprites (the game step, next). Multithreaded sims for mobile and desktop (later, section 4).</li>
+</ul>
+<p>The game and the headless run share one <code>SimPlugin</code>. Only the host around it differs:</p>
+<table><tr><th></th><th>Browser game</th><th>Headless run</th></tr>
+<tr><td>Viewport</td><td>Follows the camera (next step)</td><td>Set once from the input, never moves</td></tr>
+<tr><td>Threads per sim</td><td>1, all WASM allows in our build</td><td>1 (today: all 8)</td></tr>
+<tr><td>Rules</td><td colspan="2">The same code</td></tr></table>
+
+<h2>2. Input</h2>
+<pre>lod: (
+  enabled: true,
+  zoom_min: 4.0, zoom_max: 8.0,     // px per cell, the game's zoom range
+  screen_px: (1920, 1080),
+),
+viewport: (
+  centre: None,                     // cells; None = the middle of the world, or Some((400.0, 300.0))
+  zoom: 8.0,                        // px per cell, from zoom_min to zoom_max
+),</pre>
+<ul>
+<li>Both groups may be left out. Without <code>lod</code>, LOD is off and the run is at full detail everywhere, so old scenario and <code>input.json</code> files still load and run as before.</li>
+<li>They work like every other group: <code>--set viewport.zoom=4</code>, sweeps, search knobs, and <code>set</code> in a chain case. The report and the saved input include them.</li>
+<li>Errors name the field. The zoom must be inside its range, the centre inside the world, <code>0 &lt; zoom_min ≤ zoom_max</code>, and each screen side from 64 to 8192 px.</li>
+</ul>
+<pre>// scenario.rs
+pub struct LodCfg { pub enabled: bool, pub zoom_min: f32, pub zoom_max: f32, pub screen_px: (u32, u32) }  // default: off, 4, 8, 1920 x 1080
+pub struct ViewCfg { pub centre: Option&lt;(f32, f32)&gt;, pub zoom: f32 }                                       // default: None, 8
+impl Scenario {
+    pub fn lod_settings(&amp;self) -&gt; lod::LodSettings;   // chunk 64, min_shift 0
+    pub fn viewport(&amp;self) -&gt; lod::Viewport;          // centre converted from cells to metres
+}</pre>
+<p><code>SimPlugin</code> passes <code>lod_settings()</code> to <code>MapsPlugin</code> and inserts <code>viewport()</code> before the first tick. No system writes it afterwards. The game will overwrite the same resource every frame. <code>lod</code> moves from a dev-dependency to a dependency of sim.</p>
+
+<h2>3. What the viewport changes in a run</h2>
+<p>Near the viewport the maps are at full detail, and farther out they get coarser. The sizes follow from the lod crate's formula. With the settings above:</p>
+<table><tr><th>World, cells</th><th>Full detail (level 3)</th><th>Level 2</th><th>Coarser</th></tr>
+<tr><td>256 × 160, the default pond</td><td>Everywhere</td><td>–</td><td>–</td></tr>
+<tr><td>1024 × 640, the new <code>lake.ron</code></td><td>384 × 320 around the centre</td><td>768 × 640</td><td>Level 1 for the rest</td></tr></table>
+<p><b>The default pond is smaller than the screen</b>, so the viewport hardly matters there. Only long-range sight changes: it scans coarser maps first, as it will in the game. To see an effect from the viewport you need a bigger world, so I add <code>scenarios/lake.ron</code>: 1024 × 640 cells, 16 times the pond's area, with the default pond's creature counts × 4.</p>
+<p><b>Fixed in the lod crate:</b> in a world smaller than the screen, <code>shift_of</code> put every cell on the coarsest level, because a window capped at the world's size could never hold the screen. The needed size is now capped at the world too. The game would have had the same problem.</p>
+<h3>Measured cost</h3>
+<table><tr><th>World</th><th>LOD off</th><th>Zoom 8</th><th>Zoom 4</th></tr>
+<tr><td>Pond, 300 s, seeds 7, 8, 9: sim seconds per second</td><td>4.0, 3.7, 3.8</td><td>2.3, 2.3, 2.7</td><td>–</td></tr>
+<tr><td>Pond, the same runs: <code>sim_score</code></td><td>61.1, 59.9, 60.6</td><td>61.1, 60.6, 61.4</td><td>–</td></tr>
+<tr><td>Lake, 120 s, seed 7: sim seconds per second</td><td>0.62</td><td>0.54</td><td>0.85</td></tr></table>
+<p>The pond pairs ran in two windows at the same time, the lake cases one after another. In the pond the viewport costs speed and saves nothing, because the coarser levels are filled on top of the full one. In the lake it made actions, pathfinding and vision cheaper, but physics dearer at zoom 8 (7.1 instead of 6.0 ms per tick).</p>
+<p>In a big world, creatures far from the viewport see, push and eat on coarser maps. Their results will differ from a full-detail run. That trade-off is part of the v0.1.0 plan.</p>
+
+<h2>4. One sim, one thread</h2>
+<p>Today a headless sim takes every thread of the computer, because Bevy's task pool does so by default. <code>build_app</code> will set two things:</p>
+<pre>/// Threads one headless sim uses. The mobile and desktop versions can raise it later.
+pub const SIM_THREADS: usize = 1;
+
+ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(SIM_THREADS - 1).build());  // 0 workers: the calling thread does the work
+for (_, schedule) in app.world_mut().resource_mut::&lt;Schedules&gt;().iter_mut() {
+    schedule.set_executor(SingleThreadedExecutor::new());                                       // one system at a time
+}</pre>
+<p>I checked this in the Bevy 0.20.1 source: with no workers, the parallel loops in our crates run as plain loops on the calling thread. No other crate changes. The parallel code stays for the later multithreaded version.</p>
+
+<h2>5. Two sims at once</h2>
+<p>One cmd window runs one sim on one thread. A chain runs its cases one after another, as before. New: <code>loops</code> in the chain file repeats the list (0 = until the window is closed), and the default chain does that with a new seed each run. A run the watchdog stops doesn't end the chain. For two sims, start the cmd twice. Windows puts them on different threads by itself.</p>
+<h3>Measured on this computer</h3>
+<p>i5-1035G1, 4 cores and 8 threads, the unzipped package, default pond with the viewport on, 120 sim seconds, seed 7.</p>
+<table><tr><th>Windows</th><th>Time until all finish</th><th>Average FPS per sim</th><th>Finished work compared with one window</th></tr>
+<tr><td>1</td><td>36.9 and 36.8 s</td><td>50 and 49</td><td>1 ×</td></tr>
+<tr><td><b>2</b></td><td>41.1 s</td><td>44</td><td><b>1.8 ×</b></td></tr>
+<tr><td>4</td><td>59.1 s</td><td>31</td><td>2.5 ×</td></tr></table>
+<p>Each sim used about 30 MB. Before this change, one sim on all 8 threads with LOD off took about 22 s.</p>
+<h3>Shared files</h3>
+<p>All sims add to the same <code>index.csv</code> and <code>catalog.html</code>. Today, two sims finishing at the same moment could lose a row. Every read-change-write of these files now holds a lock on <code>.index.lock</code> in the runs folder (<code>std::fs::File::lock</code>). The second sim waits a moment, and Windows frees the lock if a sim crashes. Run folders are already safe: two runs started in the same second get <code>12_55_28</code> and <code>12_55_28_2</code>.</p>
+<pre>// report.rs
+/// Runs f while this process holds the runs folder's lock. Never nested.
+pub fn with_index_lock&lt;T&gt;(runs_dir: &amp;Path, f: impl FnOnce() -&gt; Result&lt;T, SimError&gt;) -&gt; Result&lt;T, SimError&gt;;
+// append_index and write_catalog each take it once; read_index and write_index do not</pre>
+<p><b>FPS and the watchdog:</b> two sims slow each other a little, which lowers the performance part of the score. The watchdog is on whenever a file leaves the key out (before, a <code>run</code> group without it turned it off). By default it stops a run that stays below 30 FPS for 10 s; <code>pond.ron</code> uses 10 FPS and <code>lake.ron</code> 3. To compare runs, use <code>sim_score</code>, which leaves performance out.</p>
+
+<h2>6. Portable package</h2>
+<p><code>scripts/package_sim.ps1</code> builds the exe and makes <code>dist/LittleNeedsSim.zip</code>. Unzip it on any 64-bit Windows 10 or 11 computer and double-click <code>run_sim.cmd</code>. Nothing has to be installed: no Rust, no repository, no internet.</p>
+<pre>LittleNeedsSim/
+  run_sim.cmd          double-click: sim after sim (chains\pond.ron); or drop a chain file on it
+  sim_chain.exe        the same build as here
+  vcruntime140.dll     Microsoft's C runtime, which a fresh Windows may not have
+  INSTRUCTIONS.txt     how to run, change settings, run two sims, send results back
+  chains/  scenarios/  searches/  assets/species/
+  runs/                made by the first run</pre>
+<p>Today the exe has this computer's folder built in for its default chain and results. New rule:</p>
+<pre>/// The exe's own folder when it has a chains/ folder next to it (the package), else crates/sim in the repository.
+pub fn data_dir() -&gt; PathBuf;
+/// Package: runs/ next to the exe. Repository: runs/user.
+pub fn default_runs_dir() -&gt; PathBuf;</pre>
+
+<h2>7. Report</h2>
+<table><tr><th>New field</th><th>Meaning</th></tr>
+<tr><td><code>threads</code></td><td>Threads of this sim: 1. Older runs read 0: they used all threads, so their performance scores don't compare with new ones.</td></tr>
+<tr><td><code>lod.shift</code></td><td>How many levels the zoom coarsens everything</td></tr>
+<tr><td><code>lod.cells</code></td><td>Number of world cells whose finest level is 0, 1, 2 and 3</td></tr>
+<tr><td><code>lod.map_mb</code></td><td>Map memory per level</td></tr>
+<tr><td><code>lod.static_overflow</code>, <code>lod.dna_overflow</code>, <code>lod.dna_lost</code></td><td>Entries that did not fit their map slot, and DNA samples that were dropped. <code>params.actions.spray_chance</code> (default 0.1) keeps this near 0: in 300 s pond runs (seeds 7, 8) it lost 337k/307k entries at chance 1, 107k/105k at 0.5, 25k/24k at 0.25 and none at 0.1. Births were 1285/1396, 958/1349, 767/878 and 497/687.</td></tr></table>
+<p>All of them also become <code>index.csv</code> columns. New input keys change the <code>config_id</code>, so new runs are not grouped with older runs of the same set-up.</p>
+
+<h3>Bacteria</h3>
+<p>New module <code>src/bacteria.rs</code> and scenario group <code>bacteria</code> (on by default, also in the browser game). At most one bacteria lives at a time. When it appears it removes the DNA of 10% × power of the creatures, at random, then lives 3 sim s more. Until it dies nothing starts another. A creature without DNA dies within 10 sim s.</p>
+<table><tr><th>Cause</th><th>Condition</th><th>Chance</th><th>Power</th></tr>
+<tr><td rowspan="3">FPS, each wall second after a 5 s grace</td><td>below 20</td><td>100%</td><td>0.5</td></tr>
+<tr><td>below 15</td><td>100%</td><td>0.8</td></tr><tr><td>below 10</td><td>100%</td><td>1</td></tr>
+<tr><td rowspan="4">Population, every 3 sim s</td><td>1000 or more</td><td>20%</td><td>0.1</td></tr>
+<tr><td>2000 or more</td><td>60%</td><td>0.2</td></tr><tr><td>4000 or more</td><td>80%</td><td>0.5</td></tr><tr><td>6000 or more</td><td>100%</td><td>1</td></tr></table>
+<p>If both causes hold, FPS counts. A gap of over 2 s between frames (a hidden browser tab) gives no FPS reading. <code>lake.ron</code> turns the FPS cause off, because it always runs below 20 FPS. Report block <code>bacteria</code>: <code>killed_fps</code>, <code>killed_population</code>, <code>events_fps</code>, <code>events_population</code>, <code>max_fps</code>, <code>max_population</code>. Tests: I24.</p>
+
+<h2>8. Files</h2>
+<pre>crates/sim/  Cargo.toml              lod, bevy_tasks
+             src/scenario.rs         LodCfg, ViewCfg, checks
+             src/lib.rs              settings and viewport into the app
+             src/runner.rs           one thread
+             src/report.rs, html.rs  new fields, the index lock, data_dir
+             src/catalog.rs          takes the lock
+crates/lod/  src/settings.rs         shift_of for worlds smaller than the screen; test O13
+             examples/*.rs           default files from data_dir
+             scenarios/pond.ron      lod and viewport on
+             scenarios/lake.ron      new
+             chains/pond.ron         new: the pond again and again, the default of both cmd files
+             chains/viewport.ron     new: the lake with LOD off, zoom 8 and zoom 4
+             README.md, tests/i18_i23.rs
+sim_chain.cmd                        default chain is chains/pond.ron
+scripts/package_sim.ps1              new; scripts/package/run_sim.cmd, INSTRUCTIONS.txt
+.gitignore                           /dist</pre>
+<p>No testbed page: the LOD tab already shows viewport zones, and the game is the browser view of the sim.</p>
+
+<h2>9. Tests</h2>
+<p>Guarantees only, at most 3 frames, no timing.</p>
+<table><tr><th>Id</th><th>Passes when</th><th>How</th></tr>
+<tr><td>I18</td><td>Input groups are checked</td><td>Pure. A zoom out of range, a centre outside the world and an unknown key each give an error naming the field. A file without the groups loads with LOD off.</td></tr>
+<tr><td>I19</td><td>The viewport reaches the maps and stays</td><td>3 ticks on a 1024 × 640 world without creatures. <code>LodState</code> has the zones for the given centre, and <code>Viewport</code> is unchanged at the end.</td></tr>
+<tr><td>I20</td><td>The report has the new keys</td><td>A 0.1 s run. The <code>lod</code> keys and <code>threads</code> are in the report and the index row, and every cell of the pond is at level 3. This is I8 of the v0.1.0 page.</td></tr>
+<tr><td>I21</td><td>A headless sim stays on one thread</td><td>1 frame. A test system run through <code>par_iter</code> records thread ids: only the caller's is seen.</td></tr>
+<tr><td>I22</td><td>Two sims lose no index rows</td><td>0 frames. 4 threads each add 5 rows to one runs folder: the index has all 20.</td></tr>
+<tr><td>I23</td><td>The package finds its own files</td><td>Pure. A folder with <code>chains/</code> is its own data folder, and its results go to its <code>runs/</code>. One without falls back to the repository.</td></tr></table>
+<p>O13, in lod: a map smaller than the screen has level 3 everywhere at both ends of the zoom range. All existing sim tests stay.</p>
+
+<h2>10. Decisions</h2>
+<ul>
+<li><b>S-D1 The viewport is on in our scenarios.</b> Older files without it stay at full detail. Agreed.</li>
+<li><b>S-D2 One cmd, one sim.</b> As you said. Two sims are two windows.</li>
+<li><b>S-D3 No creature-type check in sim.</b> Agreed.</li>
+</ul>
+
+<h2>11. Definition of done</h2>
+<ul>
+<li><code>cargo test --workspace --release</code> passes, including I18 to I23.</li>
+<li>An <code>input.json</code> from before this change runs, with LOD off.</li>
+<li><code>chains/viewport.ron</code> runs into <code>runs/examples</code>: every case has its folder, its index row and its line in <code>chain.json</code>.</li>
+<li>The unzipped package runs from a folder outside the repository, two windows at once, with its own <code>vcruntime140.dll</code>, and writes only inside its folder.</li>
+<li>The table in section 5 is measured again with the new build, and you get the pond's score before and after.</li>
+</ul>
+</body>
+</html>

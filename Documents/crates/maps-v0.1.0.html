@@ -45,7 +45,8 @@ window(3) = round_up_chunk(screen_px / zoom_max + 2 × chunk)       // cells, pe
 window(k) = min(window(3) × 2^(3−k), map)   for k = 2, 1;   window(0) = map
 texels(k) = window(k) / cpt(k)
 shift     = levels the viewport no longer fits: the smallest s with
-            screen_px / zoom + 2 × chunk ≤ window(3 − s)</pre>
+            min(screen_px / zoom + 2 × chunk, map) ≤ window(3 − s)
+            // capped at the map (2026-12-20): a map smaller than the screen stays at level 3</pre>
 <p>Zooming out by 2 doubles the viewport, so with the default range of ×2 the shift is 0 or 1. Level 3 is used from <code>zoom_max</code> down to <code>zoom_max</code> / 2, and level 2 below that. The game copies <code>zoom_min</code> and <code>zoom_max</code> from <code>render.ron</code> (its zoom steps are clipped to that range, default [4, 8]). Headless runs and tests use the defaults. Each cell has every level from its finest (<code>hi_at</code>, = max(0, 3 − zone − shift)) down to 0; systems read with a local index 0..=3 resolved to round(local × hi / 3) (<code>resolve</code>, <code>get_local</code>), or a clamped global level (<code>sample</code>). See lod.html rev 4. The zone of a cell is now just the finest window that holds it.</p>
 <table><tr><th>Texels per level</th><th>L3</th><th>L2</th><th>L1</th><th>L0</th><th>All</th></tr>
 <tr><td>map 1024², zoom_max 8</td><td>384 × 320</td><td>384 × 320</td><td>256 × 256 (map)</td><td>128 × 128</td><td>327 k</td></tr>

@@ -1,6 +1,7 @@
 //! sim: the headless pond. SimPlugin puts every crate together in one pinned order, reads a scenario file, builds
 //! the world and the founders, runs it, and writes a run report. No window, no rendering. See README.md.
 
+pub mod bacteria;
 pub mod best;
 pub mod catalog;
 pub mod chain;
@@ -15,6 +16,7 @@ pub mod runner;
 pub mod scenario;
 pub mod score;
 pub mod search;
+pub mod soil;
 pub mod tuning;
 pub mod watchdog;
 pub mod world_gen;
@@ -33,6 +35,7 @@ use vision::VisionPlugin;
 use actions::ActionsPlugin;
 use dna::DnaPlugin;
 
+use bacteria::{bacteria_system, fps_meter_system, Bacteria, FpsMeter};
 use grass::{GrassPlugin, GrassSet};
 use lifecycle::{birth_system, corpse_system, decay_system, poop_system, pregnancy_system, SimSettings};
 use metrics::{action_tally, frame_end, frame_start, record_tick, species_born_system, FrameLog, Recorder};
@@ -58,12 +61,15 @@ impl Plugin for SimPlugin {
     fn build(&self, app: &mut App) {
         let s = &self.scenario;
         let ut = &s.update_times;
+        // The viewport is set once, before the maps: LodPlugin only fills in a Viewport that is not there yet.
         app.add_plugins(TimePlugin)
             .add_plugins(CorePlugin { seed: s.seed() })
+            .insert_resource(s.viewport())
             .add_plugins(MapsPlugin {
                 size: WorldSize { w: s.world.w, h: s.world.h },
                 comfort_every: ut.maps_comfort,
                 comfort_offset: 0,
+                lod: s.lod_settings(),
                 ..MapsPlugin::default()
             })
             .add_plugins(PhysicsPlugin { config: s.params.physics })
@@ -83,6 +89,8 @@ impl Plugin for SimPlugin {
         let recorder = Recorder { sample_every: (s.run.sample_every_ticks as u64).max(1), ..Default::default() };
         app.insert_resource(SimSettings { objects: s.params.objects.clone(), speed: s.run.speed })
             .insert_resource(recorder)
+            .insert_resource(Bacteria::new(s.bacteria.clone(), s.seed()))
+            .init_resource::<FpsMeter>()
             .init_resource::<FrameLog>();
 
         // The one edge between crates that core and the crates do not give: pathing after the AI bridge.
@@ -94,14 +102,14 @@ impl Plugin for SimPlugin {
             .configure_sets(FixedUpdate, GrassSet::Run.after(decay_system).in_set(SimSet::Lifecycle))
             .add_systems(
                 FixedUpdate,
-                (birth_system, pregnancy_system, corpse_system, poop_system, decay_system)
+                (birth_system, pregnancy_system, corpse_system, poop_system, decay_system, bacteria_system)
                     .chain()
                     .in_set(SimSet::Lifecycle),
             )
             .add_systems(FixedUpdate, (action_tally, species_born_system, record_tick).chain().in_set(SimSet::Record))
             .add_systems(PreUpdate, apply_speed.after(apply_controls))
             .add_systems(First, frame_start)
-            .add_systems(Last, frame_end.after(measure_speed));
+            .add_systems(Last, (frame_end, fps_meter_system).chain().after(measure_speed));
     }
 }
 

@@ -15,15 +15,13 @@ pub mod raster;
 pub mod rocks;
 pub mod shape;
 pub mod statics;
+pub mod still;
 pub mod tiles;
 pub mod write;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use color_map::{
-    color_add_system, color_downsample_system, grass_on, grass_pass_system, rock_on, rock_pass_system, ColorMap, ColourHide,
-    ColourItem, ColourPasses, GrassHide,
-};
+pub use color_map::{color_fill_system, ColorMap, ColourHide, ColourItem, ColourPasses, GrassHide};
 pub use comfort::{comfort_map_fill_system, ComfortMap, ComfortSource};
 pub use cover::{cover_hit, TexelCover};
 pub use density::{collision_of, CollisionLayer, CollisionMask, DensityMap, PushOutMap};
@@ -34,10 +32,8 @@ pub use position_hash::{position_hash_system, HashEntry, LayerHash, PositionHash
 pub use presence::Presence32;
 pub use rocks::{perlin2, rock_bits_system, rock_bucket, RockBits, RockColour};
 pub use shape::{blob_depth, BlobShape};
-pub use statics::{
-    base_version_changed, statics_changed, static_index_system, static_raster_system, MapStatic, RasterJobs, StaticBase,
-    StaticEntry, StaticIndex,
-};
+pub use statics::{static_index_system, static_raster_system, MapStatic, RasterJobs, StaticBase, StaticEntry, StaticIndex};
+pub use still::{StillEntry, StillIndex, StillMaps, Touched};
 pub use tiles::{run_fill, FillMode, TileBins, TileId, TileWriter};
 
 pub mod prelude {
@@ -53,5 +49,6 @@ pub mod prelude {
     pub use crate::rocks::*;
     pub use crate::shape::*;
     pub use crate::statics::*;
+    pub use crate::still::*;
     pub use crate::tiles::*;
 }

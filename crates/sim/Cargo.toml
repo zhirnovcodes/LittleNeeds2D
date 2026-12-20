@@ -19,6 +19,9 @@ bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", features = ["serialize"] }
+# Threads of one headless sim: the task pool is set to SIM_THREADS (native only, see runner.rs).
+bevy_tasks = { version = "0.20.1", default-features = false, features = ["multi_threaded"] }
+lod = { path = "../lod" }
 # Instant works in the browser (performance.now()), so the same clock code runs in the testbed.
 bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 serde = { version = "1", features = ["derive"] }
@@ -31,7 +34,6 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
 
 [dev-dependencies]
-lod = { path = "../lod" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Process memory for the run report. Not available in the browser (WASM memory is reported instead).

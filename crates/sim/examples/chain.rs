@@ -1,13 +1,13 @@
 //! Runs a chain file (spec 12.1): cases one after another, each with its own input or search. JSON lines only: one
-//! line per case as it ends, then a last line with the chain folder. A failing case is logged and the chain goes on.
+//! line per case as it ends, then a last line with the chain folder. `loops: 0` in the file repeats until it is closed. A failing case is logged and the chain goes on.
 //! Output: runs/user/<date>/<time>/ for the chain (chain.json) and one such folder per case run.
 //!
-//! cargo run -p sim --release --example chain -- crates/sim/chains/example.ron [--runs-dir DIR]
+//! cargo run -p sim --release --example chain -- crates/sim/chains/pond.ron [--runs-dir DIR]
 
 use std::path::PathBuf;
 
 use sim::chain::{load_chain, run_chain};
-use sim::report::default_runs_dir;
+use sim::report::{data_dir, default_runs_dir};
 use sim::scenario::SimError;
 
 fn main() {
@@ -36,14 +36,14 @@ fn real_main() -> Result<(), SimError> {
             other => return Err(SimError(format!("unknown argument {other}"))),
         }
     }
-    // No file: the sample chain (crates/sim/chains/example.ron), so the program runs on a double-click.
-    let file = file.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chains").join("example.ron"));
+    // No file: the default chain (chains/pond.ron in the data folder), so the program runs on a double-click.
+    let file = file.unwrap_or_else(|| data_dir().join("chains").join("pond.ron"));
     let chain = load_chain(&file)?;
     let dir = file.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
 
     // The plan first, then a progress line every 30 sim seconds of the running case, then one line per finished case.
     let names: Vec<&str> = chain.cases.iter().map(|c| c.name.as_str()).collect();
-    println!("{}", serde_json::json!({ "chain": chain.name, "cases": names, "runs_dir": runs_dir.display().to_string() }));
+    println!("{}", serde_json::json!({ "chain": chain.name, "cases": names, "loops": chain.loops, "runs_dir": runs_dir.display().to_string() }));
     let mut quiet = |line: &str| {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
         let Some(t) = v.get("t").and_then(|t| t.as_f64()) else { return };

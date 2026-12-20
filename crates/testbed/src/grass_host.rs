@@ -113,7 +113,7 @@ fn spawn_world(world: &mut World, cfg: &GrassConfig) {
     let mut rng = SimRng::from_seed(cfg.seed ^ GRASS_SALT);
     let defaults = ScenarioWorld::default();
     let rock = RockObj::default();
-    for (pos, size) in scatter(ws.w, ws.h, &Scatter { spread: cfg.rock_spread, size: defaults.rocks.size }, &mut rng) {
+    for (pos, size) in scatter(ws.w, ws.h, &Scatter { spread: cfg.rock_spread, size: defaults.rocks.size }, &mut rng, |_| true) {
         world.spawn((Transform2 { pos, size, layer: Layer::Ground, rot: 0.0 }, Render::new(rock.colour), MapStatic));
     }
     let kinds = [
@@ -121,7 +121,7 @@ fn spawn_world(world: &mut World, cfg: &GrassConfig) {
         (GrassKind::Weed, cfg.weed_spread, defaults.weed.size, &cfg.weed),
     ];
     for (kind, spread, sizes, o) in kinds {
-        for (pos, size) in scatter(ws.w, ws.h, &Scatter { spread, size: sizes }, &mut rng) {
+        for (pos, size) in scatter(ws.w, ws.h, &Scatter { spread, size: sizes }, &mut rng, |_| true) {
             let side = size.clamp(o.size.0, o.size.1);
             let age = rng.range_f32(0.0, o.max_age_s * 0.5);
             let seed = rng.next_u32();
@@ -210,7 +210,7 @@ impl GrassHost {
                 "seed_blocked": m.seed_blocked,
                 "died_old": m.died_old,
                 "eaten": m.eaten,
-                "waves": m.waves,
+                "waved": m.waved,
                 "bake_ms": s.mean(),
             }
         })

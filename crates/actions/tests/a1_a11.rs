@@ -854,11 +854,12 @@ fn a1_stat_costs() {
 
 /// D6, actions half: Intercourse sends one Dna request every spray_every s while Social >= spray_social.
 /// Below the threshold, or with spray_social 0 (females), it sends none. The sub-action never checks sex.
-/// spray_every is one frame here, so 3 frames give 3 sprays.
+/// spray_every is one frame here, so 3 frames give 3 tries: 3 sprays at spray_chance 1, none at 0.
 #[test]
 fn d6_actions_spray_requests_follow_social_and_rates() {
-    fn sprays_after_3_frames(social: f32, spray_social: f32) -> (Vec<SpawnRequest>, Entity, App) {
+    fn sprays_after_3_frames(social: f32, spray_social: f32, spray_chance: f32) -> (Vec<SpawnRequest>, Entity, App) {
         let mut app = crate::app();
+        app.world_mut().resource_mut::<ActionsConfig>().spray_chance = spray_chance;
         let here = Vec2::new(3.0, 3.0);
         let c = creature(&mut app, (3.0, 3.0), 1.0, G, [50.0, 50.0, 50.0, 100.0, 50.0, social, 0.0], 1.0, false);
         app.world_mut().entity_mut(c).insert(ActionRates { spray_social, spray_every: DT, ..quiet_actions() });
@@ -868,13 +869,15 @@ fn d6_actions_spray_requests_follow_social_and_rates() {
         (v, c, app)
     }
     // Male at Social 60, spraying from 50: one request per frame, his own, on his layer.
-    let (v, male, _) = sprays_after_3_frames(60.0, 50.0);
+    let (v, male, _) = sprays_after_3_frames(60.0, 50.0, 1.0);
     assert_eq!(v.len(), 3, "one spray per frame");
     assert!(v.iter().all(|s| s.parent == male && s.layer == G));
+    // The same male with spray_chance 0: none.
+    assert!(sprays_after_3_frames(60.0, 50.0, 0.0).0.is_empty(), "spray_chance 0: no spray");
     // Social 40, below spray_social 50: none.
-    assert!(sprays_after_3_frames(40.0, 50.0).0.is_empty(), "below spray_social: no spray");
+    assert!(sprays_after_3_frames(40.0, 50.0, 1.0).0.is_empty(), "below spray_social: no spray");
     // Female (spray_social 0) at Social 60: none, and she still gains Social.
-    let (v, female, app) = sprays_after_3_frames(60.0, 0.0);
+    let (v, female, app) = sprays_after_3_frames(60.0, 0.0, 1.0);
     assert!(v.is_empty(), "female never sprays");
     assert!(stat(&app, female, StatKind::Social) > 60.0, "she still socialises");
 }

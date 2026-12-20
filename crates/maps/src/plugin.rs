@@ -4,20 +4,20 @@ use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::prelude::{Res, ResMut};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition, SystemSet};
-use ln_core::{every_ticks, Lod, TickSet, WorldSize};
+use ln_core::{every_ticks, Lod, TickSet, Transform2, WorldSize};
 use lod::{lod_init_system, LodPlugin, LodSettings, LodState, LodTex, LodValue};
 
-use crate::color_map::{
-    color_add_system, color_downsample_system, grass_on, grass_pass_system, rock_on, rock_pass_system, ColorMap, ColourPasses,
-    GrassHide,
-};
-use crate::comfort::{comfort_map_fill_system, ComfortMap};
+use crate::color_map::{color_fill_system, ColorMap, ColourPasses, GrassHide};
+use crate::comfort::{comfort_map_fill_system, ComfortMap, ComfortSource};
 use crate::density::{DensityMap, PushOutMap};
-use crate::nutrition::{nutrition_map_fill_system, NutritionMap};
+use crate::nutrition::{nutrition_map_fill_system, Edible, NutritionMap};
 use crate::position_hash::{position_hash_system, PositionHash};
 use crate::presence::Presence32;
 use crate::rocks::{rock_bits_system, RockBits, RockColour};
-use crate::statics::{base_version_changed, static_index_system, static_raster_system, statics_changed, RasterJobs, StaticBase, StaticIndex};
+use crate::statics::{static_index_system, static_raster_system, MapStatic, RasterJobs, StaticBase, StaticIndex};
+use crate::still::{
+    on_static_removed, on_still_removed, still_index_system, still_look_changed, still_todo_system, StillIndex, StillMaps,
+};
 use crate::tiles::FillMode;
 
 /// Size, comfort cadence, LOD settings. Default: 256 x 160 texels, comfort every 15 ticks (0.5 sim s), offset 0, LOD
@@ -80,7 +80,7 @@ pub struct MapsMetrics {
     pub raster_chunks: u64,
     /// Statics that did not fit their texel's inline slots (kept in the overflow list).
     pub static_overflow: u32,
-    /// Colour texels written by the grass cut pass in the last tick.
+    /// Colour texels written by grass in the last tick (only in chunks where the grass changed).
     pub grass_texels: u64,
     /// Cells with rock (both layers), set when the rock bits are redone.
     pub rock_cells: u64,
@@ -187,6 +187,8 @@ impl Plugin for MapsPlugin {
             .insert_resource(PositionHash::new(ws))
             .insert_resource(StaticBase::new(&st))
             .insert_resource(StaticIndex::new(ws, self.static_slots))
+            .insert_resource(StillIndex::new(ws, st.chunk))
+            .insert_resource(StillMaps::new(&st))
             .insert_resource(GrassHide(self.grass_hide))
             .insert_resource(RockBits::new(ws))
             .insert_resource(self.rock_colour)
@@ -196,6 +198,11 @@ impl Plugin for MapsPlugin {
             .init_resource::<MapsMetrics>()
             .configure_sets(FixedUpdate, (MapsSet::Bake, MapsSet::Hash).chain().in_set(TickSet::Physics))
             .configure_sets(FixedUpdate, (MapsSet::Color, MapsSet::Comfort, MapsSet::Nutrition).chain().in_set(TickSet::Behaviour))
+            .add_observer(on_static_removed)
+            .add_observer(on_still_removed::<Transform2>)
+            .add_observer(on_still_removed::<MapStatic>)
+            .add_observer(on_still_removed::<Edible>)
+            .add_observer(on_still_removed::<ComfortSource>)
             .add_systems(Startup, maps_ensure_system.after(lod_init_system))
             .add_systems(
                 FixedUpdate,
@@ -203,22 +210,14 @@ impl Plugin for MapsPlugin {
                     maps_ensure_system.in_set(MapsSet::Bake),
                     static_index_system
                         .in_set(MapsSet::Bake)
-                        .after(maps_ensure_system)
-                        .run_if(statics_changed),
+                        .after(maps_ensure_system),
                     rock_bits_system.in_set(MapsSet::Bake).after(static_index_system),
                     static_raster_system.in_set(MapsSet::Bake).after(rock_bits_system),
                     position_hash_system.in_set(MapsSet::Hash),
-                    (
-                        color_add_system,
-                        grass_pass_system.run_if(grass_on),
-                        rock_pass_system.run_if(rock_on),
-                        color_downsample_system,
-                    )
-                        .chain()
-                        .in_set(MapsSet::Color),
+                    (still_index_system, still_todo_system).chain().in_set(MapsSet::Bake).after(static_raster_system),
+                    color_fill_system.in_set(MapsSet::Color),
                     comfort_map_fill_system.in_set(MapsSet::Comfort).run_if(
-                        // or_eager evaluates both, so base_version_changed sees every tick.
-                        every_ticks(self.comfort_every as u64, self.comfort_offset as u64).or_eager(base_version_changed),
+                        every_ticks(self.comfort_every as u64, self.comfort_offset as u64).or_eager(still_look_changed),
                     ),
                     nutrition_map_fill_system.in_set(MapsSet::Nutrition),
                 ),

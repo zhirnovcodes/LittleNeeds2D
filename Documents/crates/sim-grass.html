@@ -19,6 +19,7 @@ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td
 <h1>sim: grass growth</h1>
 <p class="lead">Grass plants age, grow and spread. Each plant has <b>static settings</b> (per kind, set in the scenario's params) and <b>dynamic state</b> (age, height, colour, size). As a plant grows taller, it moves up from the lower grass layer to the higher one. Aging and reproduction run rarely. Waving runs often: it changes which texels of each plant are painted, so a plant is a speckle of pixels instead of a solid square, on both grass layers. Algae and weed become the two grass kinds.</p>
 
+<p><b>Changed on 20.12.2026</b>: grass updates in turns by chunk, the wave is every 600 ticks, seeding is four times rarer, and bare soil has no grass. See <a href="world-4096-v0.1.0.html">world-4096-v0.1.0.html</a>, "Built".</p>
 <h2>1. Scope</h2>
 <p><b>In:</b> a <code>Grass</code> state component; the <code>GrassObj</code> static settings that replace <code>AlgaeObj</code>/<code>WeedObj</code>; the aging, reproduction and waving systems; a texel mask (<code>TexelCover</code>) in maps that paint() respects; grass metrics; a testbed grass view.</p>
 <p><b>Out:</b> rendering in the game; creatures trampling grass; seasons; grass on rocks.</p>
@@ -70,7 +71,7 @@ pub struct GrassObj {
 <tr><td>cover</td><td>0.7</td><td>0.6</td></tr>
 <tr><td>nutrition_per_texel, regen_per_s</td><td>2.0, 0.05</td><td>0, 0</td></tr>
 <tr><td>comfort</td><td>0</td><td>0.6</td></tr>
-<tr><td>seed_age_s, seed_chance, seed_cap</td><td>60, 0.2, 0.2</td><td>120, 0.1, 0.15</td></tr>
+<tr><td>seed_age_s, seed_chance, seed_cap</td><td>60, 0.05, 0.2</td><td>120, 0.05, 0.15</td></tr>
 </table>
 <p>Validation (I8 style, the error names the field): size.0 ≤ size.1 and both &gt; 0; height.0 ≤ height.1; cover, seed_chance and seed_cap in [0, 1]; max_age_s &gt; 0; every rate ≥ 0.</p>
 <p><b>Update times</b> (new keys in <code>update_times</code>, in ticks): <code>grass_age</code> 150 (5 s), <code>grass_seed</code> 300 (10 s), <code>grass_wave</code> 8 (~4 waves per sim second). <code>sim_regrow</code> is removed.</p>

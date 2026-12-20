@@ -440,3 +440,80 @@ fn l11_lower_levels_mix_a_quarter_of_each_finer_texel() {
         }
     }
 }
+
+/// L12: the kept grass and rock maps stay equal to a fresh app's, on every level, after a plant and a rock are added,
+/// changed or removed, and after the camera moves. The first app lives through the changes; the second starts with them.
+#[test]
+fn l12_kept_maps_equal_a_fresh_fill() {
+    let ws = WorldSize { w: 2048, h: 2048 };
+    // Near the camera (full detail), across a chunk border, and far away (level 0).
+    let spots = [(100.05, 100.05), (102.35, 102.35), (195.05, 195.05), (30.05, 160.05)];
+    let plant = |app: &mut App, p: (f32, f32), size: f32, colour: Rgba8, food: f32| {
+        let e = spawn_static(app, p, size, Layer::LowerGrass, colour);
+        app.world_mut().entity_mut(e).insert((Edible { nutrition: food }, ComfortSource::new(0.5)));
+        e
+    };
+    let common = |app: &mut App| {
+        for p in spots {
+            spawn(app, (p.0 + 0.3, p.1 + 0.2), 3.0, Layer::Ground, RED);
+            spawn_static(app, (p.0 + 1.0, p.1), 5.0, Layer::Ground, ROCK);
+        }
+    };
+    let mut lived = lod_app(ws);
+    common(&mut lived);
+    let mut kept = Vec::new();
+    for p in spots {
+        let eaten = plant(&mut lived, p, 6.0, GREEN, 9.0);
+        let grown = plant(&mut lived, (p.0 - 0.5, p.1), 3.0, GREEN, 4.0);
+        let rock = spawn_static(&mut lived, (p.0, p.1 + 0.6), 4.0, Layer::Ground, ROCK);
+        kept.push((eaten, grown, rock));
+    }
+    run(&mut lived, 1);
+    for (eaten, grown, rock) in kept {
+        lived.world_mut().despawn(eaten);
+        lived.world_mut().despawn(rock);
+        lived.world_mut().get_mut::<Transform2>(grown).unwrap().size = 7.0;
+        lived.world_mut().get_mut::<Edible>(grown).unwrap().nutrition = 6.5;
+        *lived.world_mut().get_mut::<Render>(grown).unwrap() = Render::new(BLUE);
+    }
+    let moved = Viewport { centre: Vec2::new(CAMERA + 6.4, CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
+    for p in spots {
+        plant(&mut lived, (p.0, p.1 - 0.9), 2.0, SILVER, 3.0);
+    }
+    lived.insert_resource(moved);
+    run(&mut lived, 1);
+
+    let mut fresh = lod_app(ws);
+    fresh.insert_resource(moved);
+    common(&mut fresh);
+    for p in spots {
+        plant(&mut fresh, (p.0 - 0.5, p.1), 7.0, BLUE, 6.5);
+        plant(&mut fresh, (p.0, p.1 - 0.9), 2.0, SILVER, 3.0);
+    }
+    run(&mut fresh, 2);
+
+    let s = st(&lived);
+    assert!(s.levels == st(&fresh).levels, "both cameras are at the same place");
+    let (a, b) = (lived.world(), fresh.world());
+    let mut seen = [0; 4];
+    for p in spots {
+        let c = IVec2::new((p.0 * 10.0) as i32, (p.1 * 10.0) as i32);
+        for y in c.y - 24..c.y + 24 {
+            for x in c.x - 24..c.x + 24 {
+                let cell = IVec2::new(x, y);
+                for k in Lod::ALL.into_iter().filter(|&k| s.has(k, cell)) {
+                    for g in 0..2 {
+                        let colour = |w: &bevy_ecs::world::World| w.resource::<ColorMap>().layers[g].get(&s, k, cell).unwrap();
+                        assert_eq!(colour(a), colour(b), "colour, group {g}, {k:?}, {cell}");
+                        let food = |w: &bevy_ecs::world::World| w.resource::<NutritionMap>().layers[g].get(&s, k, cell).unwrap();
+                        assert!((food(a) - food(b)).abs() < 1e-4, "food, group {g}, {k:?}, {cell}");
+                        let comfort = |w: &bevy_ecs::world::World| w.resource::<maps::ComfortMap>().layers[g].get(&s, k, cell).unwrap();
+                        assert!((comfort(a) - comfort(b)).abs() < 1e-4, "comfort, group {g}, {k:?}, {cell}");
+                        seen[k.0 as usize] += (food(a) > 0.0) as u32;
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 0), "food was compared on every level: {seen:?}");
+}

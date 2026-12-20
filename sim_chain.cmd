@@ -1,6 +1,6 @@
 @echo off
 rem Headless chain run of the sim. Runs the ready-built sim_chain.exe next to this file: no compiling.
-rem   Double-click:              runs crates\sim\chains\example.ron
+rem   Double-click:              runs crates\sim\chains\pond.ron
 rem   Drop a chain file on it,   or: sim_chain.cmd my_chain.ron [--runs-dir DIR]
 rem   sim_chain.cmd --rebuild    recompiles sim_chain.exe (only needed after the sim's code changed, ~2 min)
 rem Results go to runs\user\<date>\<time>\ ; runs\user\catalog.html opens when the chain ends.
@@ -28,7 +28,7 @@ if /i "%~1"=="--rebuild" (
 
 :run
 set "CHAIN=%~1"
-if "%CHAIN%"=="" set "CHAIN=crates\sim\chains\example.ron"
+if "%CHAIN%"=="" set "CHAIN=crates\sim\chains\pond.ron"
 if not exist "%CHAIN%" (
   echo Chain file not found: %CHAIN%
   pause
@@ -36,9 +36,9 @@ if not exist "%CHAIN%" (
 )
 echo Running chain %CHAIN%
 echo Each case prints a progress line every 30 sim seconds and a line when it ends.
-echo Closing this window stops the chain.
+echo The default chain runs sim after sim until you close this window. Finished runs are saved.
 echo.
-sim_chain.exe "%CHAIN%" %2 %3
+"%~dp0sim_chain.exe" "%CHAIN%" %2 %3
 set "CODE=%ERRORLEVEL%"
 echo.
 if not "%CODE%"=="0" (

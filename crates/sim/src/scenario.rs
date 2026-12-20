@@ -53,20 +53,25 @@ pub struct Run {
     pub curve_nodes: u32,
     /// Ticks between two curve samples.
     pub sample_every_ticks: u32,
-    /// The FPS watchdog (spec 12.4). None: the run is never stopped for being slow.
-    #[serde(default, deserialize_with = "plain_option")]
+    /// The FPS watchdog (spec 12.4). Left out: on, with its defaults. None: the run is never stopped for being slow.
+    #[serde(default = "watchdog_on", deserialize_with = "plain_option")]
     pub watchdog: Option<WatchdogCfg>,
+}
+
+/// A run group without a `watchdog` key has the watchdog on, like a file without a run group.
+fn watchdog_on() -> Option<WatchdogCfg> {
+    Some(WatchdogCfg::default())
 }
 
 impl Default for Run {
     fn default() -> Self {
         Self {
-            seconds: 600.0,
+            seconds: 3600.0,
             speed: 4.0,
             stop_on_extinction: true,
             curve_nodes: 64,
             sample_every_ticks: 30,
-            watchdog: Some(WatchdogCfg::default()),
+            watchdog: watchdog_on(),
         }
     }
 }
@@ -88,6 +93,44 @@ pub struct World {
     pub rocks: Scatter,
     pub algae: Scatter,
     pub weed: Scatter,
+    /// Where grass can grow.
+    pub soil: SoilCfg,
+    /// Where the first creatures start. None: anywhere in the world.
+    #[serde(default, deserialize_with = "plain_option")]
+    pub spawn: Option<SpawnCfg>,
+}
+
+/// The first creatures start together in a few square chunks, so they meet in a large world. One chunk is in the middle
+/// of the world, the god seed picks the others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpawnCfg {
+    /// Side of a chunk in cells.
+    pub chunk: u32,
+    /// How many chunks. A small world uses as many as fit.
+    pub chunks: u32,
+}
+
+impl Default for SpawnCfg {
+    fn default() -> Self {
+        Self { chunk: 128, chunks: 4 }
+    }
+}
+
+/// Bare ground: areas where no grass grows, the same for every kind of grass. Perlin noise draws them (see soil.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SoilCfg {
+    /// Share of the world that is bare, 0 to 0.9.
+    pub bare: f32,
+    /// Cells per noise period: a bare area is about this wide.
+    pub scale: f32,
+}
+
+impl Default for SoilCfg {
+    fn default() -> Self {
+        Self { bare: 0.35, scale: 64.0 }
+    }
 }
 
 impl Default for World {
@@ -98,9 +141,50 @@ impl Default for World {
             rocks: Scatter { spread: 0.04, size: (6.0, 20.0) },
             algae: Scatter { spread: 0.15, size: (2.0, 6.0) },
             weed: Scatter { spread: 0.10, size: (4.0, 12.0) },
+            soil: SoilCfg::default(),
+            spawn: None,
         }
     }
 }
+
+/// Level of detail (see the lod crate): the maps are at full detail near the viewport and coarser farther out.
+/// Off by default, so a file without `lod` runs at full detail everywhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LodCfg {
+    pub enabled: bool,
+    /// Px per cell at the game's furthest zoom.
+    pub zoom_min: f32,
+    /// Px per cell at the game's closest zoom.
+    pub zoom_max: f32,
+    /// The game's fixed screen, in px (each side 64 to 8192).
+    pub screen_px: (u32, u32),
+}
+
+impl Default for LodCfg {
+    fn default() -> Self {
+        Self { enabled: false, zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080) }
+    }
+}
+
+/// Where the viewport is, for the whole run (it never moves). `centre` is in cells (0..=w, 0..=h); None is the middle
+/// of the world. `zoom` is px per cell, from lod.zoom_min to lod.zoom_max.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ViewCfg {
+    #[serde(default, deserialize_with = "plain_option")]
+    pub centre: Option<(f32, f32)>,
+    pub zoom: f32,
+}
+
+impl Default for ViewCfg {
+    fn default() -> Self {
+        Self { centre: None, zoom: 8.0 }
+    }
+}
+
+/// Cells per metre: a cell is 0.1 m.
+const CELLS_PER_M: f32 = 10.0;
 
 /// One founder group: a mother and a father species file (paths as written, or absolute after loading).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,9 +212,15 @@ pub struct Scenario {
     pub run: Run,
     #[serde(default)]
     pub world: World,
+    #[serde(default)]
+    pub lod: LodCfg,
+    #[serde(default)]
+    pub viewport: ViewCfg,
     pub creatures: Vec<Creature>,
     #[serde(default)]
     pub update_times: UpdateTimes,
+    #[serde(default)]
+    pub bacteria: crate::bacteria::BacteriaCfg,
     #[serde(default)]
     pub params: Params,
     #[serde(default)]
@@ -241,6 +331,50 @@ impl Scenario {
                 return err(format!("{name}.size: needs 0 < min <= max (got ({lo}, {hi}))"));
             }
         }
+        if !(0.0..=0.9).contains(&w.soil.bare) {
+            return err(format!("world.soil.bare: must be between 0 and 0.9 (got {})", w.soil.bare));
+        }
+        if !(w.soil.scale.is_finite() && w.soil.scale >= 4.0) {
+            return err(format!("world.soil.scale: must be 4 or more (got {})", w.soil.scale));
+        }
+        if let Some(sp) = &w.spawn {
+            if !(16..=4096).contains(&sp.chunk) {
+                return err(format!("world.spawn.chunk: must be from 16 to 4096 cells (got {})", sp.chunk));
+            }
+            if sp.chunks < 1 {
+                return err("world.spawn.chunks: must be at least 1");
+            }
+        }
+        let l = &self.lod;
+        if !(l.zoom_min.is_finite() && l.zoom_min > 0.0) {
+            return err(format!("lod.zoom_min: must be above 0 (got {})", l.zoom_min));
+        }
+        if !(l.zoom_max.is_finite() && l.zoom_max >= l.zoom_min) {
+            return err(format!("lod.zoom_max: must be at least lod.zoom_min {} (got {})", l.zoom_min, l.zoom_max));
+        }
+        let (sx, sy) = l.screen_px;
+        if !(64..=8192).contains(&sx) || !(64..=8192).contains(&sy) {
+            return err(format!("lod.screen_px: each side must be from 64 to 8192 px (got ({sx}, {sy}))"));
+        }
+        let v = &self.viewport;
+        if !(v.zoom.is_finite() && v.zoom >= l.zoom_min && v.zoom <= l.zoom_max) {
+            return err(format!(
+                "viewport.zoom: must be between lod.zoom_min {} and lod.zoom_max {} (got {})",
+                l.zoom_min, l.zoom_max, v.zoom
+            ));
+        }
+        if let Some((x, y)) = v.centre {
+            let inside = x.is_finite()
+                && y.is_finite()
+                && (0.0..=w.w as f32).contains(&x)
+                && (0.0..=w.h as f32).contains(&y);
+            if !inside {
+                return err(format!(
+                    "viewport.centre: must be inside the world, 0..={} and 0..={} cells (got ({x}, {y}))",
+                    w.w, w.h
+                ));
+            }
+        }
         if self.creatures.is_empty() {
             return err("creatures: at least one creature group is needed");
         }
@@ -261,6 +395,11 @@ impl Scenario {
             if v == 0 {
                 return err(format!("update_times.{name}: must be at least 1 tick"));
             }
+        }
+        self.bacteria.validate().map_err(SimError)?;
+        let sc = self.params.actions.spray_chance;
+        if !(0.0..=1.0).contains(&sc) {
+            return err(format!("params.actions.spray_chance: must be between 0 and 1 (got {sc})"));
         }
         self.params.objects.algae.validate("params.objects.algae")?;
         self.params.objects.weed.validate("params.objects.weed")?;
@@ -284,6 +423,33 @@ impl Scenario {
 
     pub fn seed(&self) -> u64 {
         self.god_seed.unwrap_or(0)
+    }
+
+    /// The LOD settings the maps get: the lod group, with the chunk size and shift at their defaults.
+    pub fn lod_settings(&self) -> lod::LodSettings {
+        let d = lod::LodSettings::default();
+        let (sx, sy) = self.lod.screen_px;
+        lod::LodSettings {
+            enabled: self.lod.enabled,
+            zoom_min: self.lod.zoom_min,
+            zoom_max: self.lod.zoom_max,
+            screen_px: bevy_math::UVec2::new(sx, sy),
+            chunk: d.chunk,
+            min_shift: d.min_shift,
+        }
+    }
+
+    /// The viewport in metres (cells / 10). The centre defaults to the middle of the world; the size is the screen
+    /// at the zoom.
+    pub fn viewport(&self) -> lod::Viewport {
+        let (cx, cy) = self.viewport.centre.unwrap_or((self.world.w as f32 / 2.0, self.world.h as f32 / 2.0));
+        let (sx, sy) = self.lod.screen_px;
+        let zoom = self.viewport.zoom;
+        lod::Viewport {
+            centre: bevy_math::Vec2::new(cx, cy) / CELLS_PER_M,
+            size_m: bevy_math::Vec2::new(sx as f32, sy as f32) / zoom / CELLS_PER_M,
+            zoom,
+        }
     }
 }
 

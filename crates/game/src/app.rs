@@ -15,29 +15,27 @@ use sim::world_gen::spawn_world;
 use sim::SimPlugin;
 
 use crate::control::press_speed;
-use crate::input::{CurrentInput, InputSource};
-use crate::overlay::{draw_gizmos, overlay_repaint, setup_overlay, Overlay};
+use crate::input::CurrentInput;
 use crate::render_cfg::RenderSettings;
-use crate::sprites::{attach_sprites, interpolate_sprites, store_prev};
-use crate::statics::{create_layer_textures, repaint_statics, water_colour};
-use crate::ui::{log, panel, top_bar};
+use crate::shapes::{draw_grass, Shapes};
+use crate::sprites::{attach_sprites, interpolate_sprites, store_prev, LookCache};
+use crate::statics::{create_layer_textures, note_plants, repaint_statics, water_colour, PlantChanges};
+use crate::ui::{bridge, minimap, select};
 use crate::perf::{perf_line, PerfState};
-use crate::view::{camera_apply, camera_input, setup_camera, Drag, View};
+use crate::view::{camera_apply, setup_camera, View, ViewTarget};
 
 /// Live values the UI changes. Starts from RenderSettings; nothing is written back to the file.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct GameSettings {
-    pub texel_px: f32,
     pub lower_dim: f32,
     pub weed_alpha: f32,
     /// Layer slider, -1 to 1. Below 0 the upper layers fade; above 0 a solid cover hides the lower layers.
     pub layer_view: f32,
-    pub overlay: Overlay,
 }
 
 impl GameSettings {
     pub fn from_render(r: &RenderSettings) -> Self {
-        Self { texel_px: r.view.texel_px, lower_dim: r.colours.lower_dim, weed_alpha: r.colours.weed_alpha, layer_view: 0.0, overlay: Overlay::None }
+        Self { lower_dim: r.colours.lower_dim, weed_alpha: r.colours.weed_alpha, layer_view: 0.0 }
     }
 }
 
@@ -49,59 +47,49 @@ pub struct LayerSprite(pub Layer);
 #[derive(Component)]
 pub struct LayerCover;
 
-/// The panel's "new seed" toggle.
-#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NewSeed(pub bool);
-
 /// The game for one input. `input` holds the prepared scenario (so a Restart keeps the seed) and the species.
 pub struct GamePlugin {
     pub input: Input,
-    pub source: InputSource,
     pub render: RenderSettings,
 }
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         let ws = WorldSize { w: self.input.scenario.world.w, h: self.input.scenario.world.h };
+        let view = View { centre: Vec2::new(ws.w as f32, ws.h as f32) / 2.0, texel_px: self.render.view.texel_px };
         app.add_plugins(SimPlugin { scenario: self.input.scenario.clone() })
-            .insert_resource(CurrentInput { input: self.input.clone(), source: self.source.clone() })
+            .insert_resource(CurrentInput { input: self.input.clone() })
             .insert_resource(GameSettings::from_render(&self.render))
             .insert_resource(self.render.clone())
-            .insert_resource(View {
-                centre: Vec2::new(ws.w as f32, ws.h as f32) / 2.0,
-                texel_px: self.render.view.texel_px,
-            })
-            .insert_resource(self.source.clone())
-            .insert_resource(NewSeed::default())
-            .init_resource::<Drag>()
-            .init_resource::<panel::Selected>()
-            .init_resource::<log::GameLog>()
+            .insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(view)
+            .insert_resource(ViewTarget(view))
+            .init_resource::<LookCache>()
+            .init_resource::<Shapes>()
+            .init_resource::<PlantChanges>()
+            .init_resource::<select::Selected>()
+            .init_resource::<bridge::SendNow>()
             .init_resource::<PerfState>()
-            .init_resource::<top_bar::UiClock>()
-            .init_resource::<top_bar::PendingLoad>()
-            .add_systems(
-                Startup,
-                (setup_scene, setup_camera, setup_overlay, top_bar::spawn, panel::spawn, log::spawn, start_speed).chain(),
-            )
-            .add_systems(PreUpdate, top_bar::buttons.before(apply_controls))
+            .add_plugins(crate::perf::TimesPlugin)
+            .add_systems(Startup, (setup_scene, setup_camera, start_speed).chain())
+            .add_systems(PreUpdate, bridge::commands.before(apply_controls))
+            .add_systems(FixedUpdate, note_plants.after(maps::MapsSet::Color).before(maps::MapsSet::Comfort))
             .add_systems(FixedFirst, store_prev.before(count_tick))
-            .add_systems(PostUpdate, interpolate_sprites.before(TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                (interpolate_sprites, select::draw_frame).chain().before(TransformSystems::Propagate),
+            )
             .add_systems(
                 Update,
                 (
-                    camera_input,
                     camera_apply,
-                    panel::click_select,
                     attach_sprites,
                     repaint_statics,
-                    overlay_repaint,
+                    draw_grass,
                     apply_visual_settings,
-                    draw_gizmos,
-                    log::log_system,
-                    top_bar::poll_load,
-                    top_bar::readouts,
-                    panel::update_panel,
-                    log::update_log_text,
+                    bridge::send_view,
+                    bridge::send_state,
+                    minimap::send_map,
                 )
                     .chain(),
             )
@@ -187,7 +175,7 @@ pub fn build_headless(input: &Input, frame: std::time::Duration) -> Result<App, 
 
 /// The windowed game: DefaultPlugins with Bevy's TimePlugin disabled (SimPlugin adds it), then GamePlugin, then the
 /// world and the founders.
-pub fn build_game_app(input: &Input, source: InputSource, render: RenderSettings) -> Result<App, String> {
+pub fn build_game_app(input: &Input, render: RenderSettings) -> Result<App, String> {
     let s = input.scenario.prepare();
     s.validate().map_err(|e| e.0)?;
     let inline = species_for(input).map_err(|e| e.0)?;
@@ -196,13 +184,13 @@ pub fn build_game_app(input: &Input, source: InputSource, render: RenderSettings
         primary_window: Some(Window {
             title: "Little Needs 2D".into(),
             fit_canvas_to_parent: true,       // fill the page in the browser
-            prevent_default_event_handling: true, // keep the wheel and right-drag for the camera
+            prevent_default_event_handling: false, // the page (ui/ui.js) reads the input
             ..default()
         }),
         ..default()
     }));
     let prepared = Input { scenario: s.clone(), species: input.species.clone() };
-    app.add_plugins(GamePlugin { input: prepared, source, render });
+    app.add_plugins(GamePlugin { input: prepared, render });
     spawn_world(app.world_mut(), &s).map_err(|e| e.0)?;
     spawn_founders(app.world_mut(), &s, Some(&inline)).map_err(|e| e.0)?;
     Ok(app)

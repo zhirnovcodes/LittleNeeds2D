@@ -5,6 +5,7 @@ use ln_core::TickSet;
 use lod::LodState;
 use maps::MapsSet;
 
+use crate::busy::{busy_system, BusyChunks};
 use crate::config::PhysicsConfig;
 use crate::density::{density_fill_system, density_raster_system, density_sum_system, physics_ensure_system, MovingDensity};
 use crate::motion::{dynamics_system, move_system};
@@ -37,6 +38,8 @@ pub struct PhysicsMetrics {
     pub bodies_per_level: [u32; 4],
     /// Static raster jobs (64 x 64 cell chunks) redone this tick.
     pub raster_jobs: u32,
+    /// Chunks whose density and push were redone this tick.
+    pub busy_chunks: u32,
     /// Bytes of the moving density, per level (both layers).
     pub bytes_moving: [usize; 4],
     pub max_density: f32,
@@ -57,6 +60,7 @@ impl Plugin for PhysicsPlugin {
         app.insert_resource(self.config)
             .insert_resource(MovingDensity::new(&LodState::default()))
             .init_resource::<PhysicsMetrics>()
+            .init_resource::<BusyChunks>()
             .configure_sets(
                 FixedUpdate,
                 (
@@ -76,6 +80,7 @@ impl Plugin for PhysicsPlugin {
                 (
                     physics_ensure_system.in_set(PhysicsSet::Bake),
                     density_raster_system.in_set(PhysicsSet::Bake).after(physics_ensure_system),
+                    busy_system.in_set(PhysicsSet::Density).before(density_fill_system),
                     density_fill_system.in_set(PhysicsSet::Density),
                     density_sum_system.in_set(PhysicsSet::Density).after(density_fill_system),
                     push_out_system.in_set(PhysicsSet::PushOut),

@@ -420,3 +420,18 @@ fn o12_min_shift_sets_the_finest_level_everywhere() {
         assert_eq!(st.has_rect(want), whole, "min_shift {min_shift}");
     }
 }
+
+/// O13: a map smaller than the screen is at full detail. With the default settings (1920 x 1080), a 256 x 160 map has
+/// shift 0 at both ends of the zoom range, and every corner has level 3.
+#[test]
+fn o13_a_map_smaller_than_the_screen_keeps_level_3() {
+    let world = WorldSize { w: 256, h: 160 };
+    let s = LodSettings { enabled: true, ..LodSettings::default() };
+    for zoom in [s.zoom_min, s.zoom_max] {
+        assert_eq!(shift_of(zoom, &s, world), 0, "zoom {zoom}");
+        let st = LodState::build(&s, world, &viewport(128.0, 80.0, zoom));
+        for cell in [IVec2::new(0, 0), IVec2::new(255, 0), IVec2::new(0, 159), IVec2::new(255, 159)] {
+            assert_eq!(st.hi_at(cell), Lod::L3, "zoom {zoom} cell {cell}");
+        }
+    }
+}

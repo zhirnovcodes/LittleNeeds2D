@@ -2,6 +2,7 @@
 //! density on maps' RasterJobs, moves bodies toward MoveIntent, keeps them inside the world. See Documents/crates/
 //! physics-pathfinding-vision-stats-v0.1.0.html for the spec.
 
+pub mod busy;
 pub mod components;
 pub mod config;
 pub mod density;

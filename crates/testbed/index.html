@@ -909,7 +909,7 @@ function drawGrass(s) {
     `count     algae ${g.count.algae}   weed ${g.count.weed}\n` +
     `cover     algae ${(g.cover.algae * 100).toFixed(1)} %   weed ${(g.cover.weed * 100).toFixed(1)} %\n` +
     `seeded ${g.seeded}   blocked ${g.seed_blocked}   old-age deaths ${g.died_old}   eaten ${g.eaten}\n` +
-    `waves ${g.waves}   bake ${g.bake_ms === null ? '-' : g.bake_ms.toFixed(3) + ' ms'} (rolling 30)`;
+    `waved ${g.waved}   bake ${g.bake_ms === null ? '-' : g.bake_ms.toFixed(3) + ' ms'} (rolling 30)`;
 }
 
 // ---- status, log, loop ----

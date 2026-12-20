@@ -1,14 +1,23 @@
-//! Creatures, corpses and poop as plain coloured rect sprites on their sim entities. The drawn position is
+//! Creatures with their picture (from the creatures crate) tinted in their own colour; poop with a ragged shape
+//! (shapes.rs); corpses, and creatures too small on screen for a picture, as plain coloured squares. The drawn position is
 //! lerped between the start and end of the last tick, so motion is smooth between the 30 Hz ticks.
 
+use std::collections::HashMap;
+use std::f32::consts::FRAC_PI_2;
+
 use bevy::prelude::*;
-use bevy_time::Fixed;
-use ln_core::{footprint_side, Layer, Render, Transform2, Vec2};
+use bevy_time::{Fixed, Real};
+use dna::{Species, SpeciesId, SpeciesRegistry};
+use ln_core::{footprint_side, Layer, Lod, Render, Transform2, Vec2};
+use stats::Stats;
 use maps::{MapStatic, WorldSize};
 
+use sim::lifecycle::Poop;
+
 use crate::app::GameSettings;
+use crate::shapes::Shapes;
 use crate::statics::tint;
-use crate::view::world_to_screen;
+use crate::view::{ease, world_to_screen, View};
 
 /// Position at the start of the current tick (set in FixedFirst, before count_tick).
 #[derive(Component, Clone, Copy, Debug)]
@@ -17,6 +26,46 @@ pub struct PrevPos(pub Vec2);
 /// Tag on sim entities that got a sprite.
 #[derive(Component)]
 pub struct GameSprite;
+
+/// A creature's pictures: 32 and 16 px.
+#[derive(Component, Clone)]
+pub struct Look([Handle<Image>; 2]);
+
+/// The pictures made so far, by creature type.
+#[derive(Resource, Default)]
+pub struct LookCache(HashMap<String, Option<Look>>);
+
+/// Below this many screen px a creature is a plain square.
+const SQUARE_PX: f32 = 12.0;
+/// Below this many screen px the 16 px picture is used.
+const SMALL_PX: f32 = 24.0;
+/// How fast a picture turns to the creature's facing (rate of an exponential, per real second).
+const TURN: f32 = 10.0;
+
+/// The creature type whose picture a species uses: its own name, or for a species born in the pond its first ancestor's.
+pub fn creature_type(reg: &SpeciesRegistry, mut id: SpeciesId) -> Option<&str> {
+    for _ in 0..=reg.len() {
+        let info = reg.get(id)?;
+        match info.parents {
+            Some((mother, _)) => id = mother,
+            None => return Some(&info.name),
+        }
+    }
+    None
+}
+
+fn load_look(name: &str, images: &mut Assets<Image>) -> Option<Look> {
+    let mut get = |lod: Lod| -> Option<Handle<Image>> {
+        let s = creatures::at_lod(name, 0, lod)?;
+        Some(images.add(crate::statics::new_image(WorldSize { w: s.side, h: s.side }, s.px.concat())))
+    };
+    Some(Look([get(Lod(2))?, get(Lod(1))?]))
+}
+
+/// The picture is drawn facing up; a body facing 0 looks along +x, and cell space has y down.
+fn turn_of(rot: f32) -> Quat {
+    Quat::from_rotation_z(-rot - FRAC_PI_2)
+}
 
 /// Position between two ticks: alpha 0 gives prev, 1 gives cur.
 pub fn lerp_pos(prev: Vec2, cur: Vec2, alpha: f32) -> Vec2 {
@@ -48,16 +97,29 @@ pub fn attach_sprites(
     mut cmd: Commands,
     game: Res<GameSettings>,
     settings: Res<crate::render_cfg::RenderSettings>,
-    q: Query<(Entity, &Transform2, &Render), (Added<Transform2>, Without<MapStatic>, Without<GameSprite>)>,
+    registry: Res<SpeciesRegistry>,
+    mut cache: ResMut<LookCache>,
+    mut images: ResMut<Assets<Image>>,
+    shapes: Res<Shapes>,
+    q: Query<(Entity, &Transform2, &Render, Option<&Species>, Has<Stats>, Has<Poop>), (Added<Transform2>, Without<MapStatic>, Without<GameSprite>)>,
 ) {
-    for (e, t, r) in &q {
+    for (e, t, r, species, alive, poop) in &q {
         let side = footprint_side(t.size) as f32;
-        let sprite = Sprite {
+        let mut sprite = Sprite {
             color: sprite_colour(r, t.layer, &game, settings.colours.layer_min_alpha),
             custom_size: Some(Vec2::splat(side)),
             ..default()
         };
-        cmd.entity(e).insert((sprite, Transform::default(), PrevPos(t.pos), GameSprite));
+        let turn = if poop { shapes.poop(&mut sprite, e) } else { turn_of(t.rot) };
+        let start = Transform::from_rotation(turn);
+        cmd.entity(e).insert((sprite, start, PrevPos(t.pos), GameSprite));
+        let Some(name) = species.filter(|_| alive).and_then(|s| creature_type(&registry, s.0)) else { continue };
+        if !cache.0.contains_key(name) {
+            cache.0.insert(name.to_string(), load_look(name, &mut images));
+        }
+        if let Some(Some(look)) = cache.0.get(name) {
+            cmd.entity(e).insert(look.clone());
+        }
     }
 }
 
@@ -68,20 +130,39 @@ pub fn store_prev(mut q: Query<(&Transform2, &mut PrevPos), With<GameSprite>>) {
     }
 }
 
-/// PostUpdate, before transform propagation: moves each sprite to its lerped position and sets its colour when
+/// PostUpdate, before transform propagation: moves and turns each sprite, picks its picture for the zoom, and sets its colour when
 /// Render, the layer or the render settings changed.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn interpolate_sprites(
+    real: Res<Time<Real>>,
+    view: Res<View>,
     fixed: Res<Time<Fixed>>,
     ws: Res<WorldSize>,
     game: Res<GameSettings>,
     settings: Res<crate::render_cfg::RenderSettings>,
-    mut q: Query<(&Transform2, &PrevPos, Ref<Render>, &mut Transform, &mut Sprite), With<GameSprite>>,
+    mut q: Query<(&Transform2, &PrevPos, Ref<Render>, &mut Transform, &mut Sprite, Option<&Look>), With<GameSprite>>,
 ) {
+    let turn = ease(TURN, real.delta_secs());
+    let plain = Handle::<Image>::default();
     let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
     let settings_changed = game.is_changed();
-    for (t, prev, r, mut tr, mut sprite) in &mut q {
+    for (t, prev, r, mut tr, mut sprite, look) in &mut q {
         let p = world_to_screen(lerp_pos(prev.0, t.pos, alpha), *ws);
         tr.translation = Vec3::new(p.x, p.y, sprite_z(t.layer, r.order()));
+        if let Some(Look([big, small])) = look {
+            let px = footprint_side(t.size) as f32 * view.texel_px;
+            let image = if px < SQUARE_PX {
+                &plain
+            } else if px < SMALL_PX {
+                small
+            } else {
+                big
+            };
+            if sprite.image != *image {
+                sprite.image = image.clone();
+            }
+            tr.rotation = if px < SQUARE_PX { turn_of(0.0) } else { tr.rotation.slerp(turn_of(t.rot), turn) };
+        }
         if r.is_changed() || settings_changed || r.is_added() {
             sprite.color = sprite_colour(&r, t.layer, &game, settings.colours.layer_min_alpha);
         }

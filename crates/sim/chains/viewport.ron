@@ -1,0 +1,10 @@
+// The viewport check: the lake (1024 x 640) with LOD off, then at zoom 8 and zoom 4, 120 sim seconds each. Paths are relative to this file.
+//   cargo run -p sim --release --example chain -- crates/sim/chains/viewport.ron
+(
+  name: "viewport",
+  cases: [
+    (name: "lod_off", input: "../scenarios/lake.ron", set: ["run.seconds=120", "lod.enabled=false"]),
+    (name: "zoom_8",  input: "../scenarios/lake.ron", set: ["run.seconds=120", "viewport.zoom=8"]),
+    (name: "zoom_4",  input: "../scenarios/lake.ron", set: ["run.seconds=120", "viewport.zoom=4"]),
+  ],
+)
