@@ -184,10 +184,9 @@ fn random_actions(rng: &mut SimRng) -> ActionRates {
     }
 }
 
-/// Falling stats use the square curve; Toilet a rising one.
+/// Every stat, Toilet included, uses the falling square curve (100 = satisfied).
 fn curves() -> NeedCurves {
-    let rising = Curve::new(&[(0.0, 0.0), (25.0, 0.0625), (50.0, 0.25), (75.0, 0.5625), (100.0, 1.0)]).expect("curve");
-    NeedCurves([Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), rising])
+    NeedCurves([Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square()])
 }
 
 fn adv(look: Option<(ColorRange, LayerGroup)>, action: ActionId, deltas: &[(StatKind, f32)], atten: f32, full: u16, force: Option<f32>) -> Advertiser {
@@ -211,13 +210,13 @@ fn advertisers(species: u8, rng: &mut SimRng) -> Advertisers {
         list.push(adv(Some((blue_range(), LayerGroup::Lower)), ATTACK, &[(StatKind::Satiety, j(40.0))], 6.0, 4, None));
     } else {
         let own = if species == 1 { yellow_range() } else { blue_range() };
-        list.push(adv(Some((algae_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(5.0))], 3.0, 4, None));
+        list.push(adv(Some((algae_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(-5.0))], 3.0, 4, None));
         list.push(adv(Some((red_range(), LayerGroup::Higher)), FLEE, &[(StatKind::Safety, j(60.0))], 4.0, 4, Some(0.8)));
         list.push(adv(Some((own, LayerGroup::Lower)), SOCIALIZE, &[(StatKind::Social, j(40.0))], 3.0, 4, None));
         list.push(adv(Some((log_range(), LayerGroup::Lower)), REST, &[(StatKind::Energy, j(50.0))], 4.0, 12, None));
     }
     list.push(adv(None, SLEEP, &[(StatKind::Energy, j(60.0))], 0.0, 0, Some(0.9)));
-    list.push(adv(None, TOILET, &[(StatKind::Toilet, -100.0)], 0.0, 0, Some(0.95)));
+    list.push(adv(None, TOILET, &[(StatKind::Toilet, 100.0)], 0.0, 0, Some(0.95)));
     Advertisers(list.into_iter().collect())
 }
 
@@ -731,7 +730,7 @@ fn spawn_creatures(world: &mut World, n: u32, seed: u64, per_creature: bool) {
             100.0,
             100.0,
             if species == 0 { 100.0 } else { rng.range_f32(40.0, 100.0) },
-            0.0,
+            100.0,
         ]);
         let range = rng.range_u32(15, 41) as u16;
         let mut actions = random_actions(&mut rng);

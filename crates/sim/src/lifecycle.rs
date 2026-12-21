@@ -33,6 +33,11 @@ pub struct Generation(pub u32);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Corpse;
 
+/// On a corpse: the species of the creature it was, so the game draws it with that creature's picture. Not a Species
+/// component, so queries for living creatures never see it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remains(pub dna::SpeciesId);
+
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Poop;
 
@@ -109,10 +114,12 @@ pub fn corpse_system(
         let nutrition = t.size * t.size * objects.objects.corpse.nutrition_per_texel;
         let life_ticks = (objects.objects.corpse.life_s * TICK_HZ as f32).round().max(1.0) as u64;
         commands.spawn((
-            Transform2 { pos: t.pos, size: t.size, layer: Layer::Ground, rot: 0.0 },
+            // Facing the way the creature died, so it is drawn like the creature it was (Remains).
+            Transform2 { pos: t.pos, size: t.size, layer: Layer::Ground, rot: t.rot },
             Render::new(darkened(render.color())).with_order(ln_core::draw_order::CORPSE),
             Edible { nutrition },
             Corpse,
+            Remains(species.0),
             Decay { start_tick: now, life_ticks, initial: nutrition },
         ));
         rec.food.spawned += nutrition as f64;

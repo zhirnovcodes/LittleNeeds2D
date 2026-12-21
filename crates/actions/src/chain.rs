@@ -17,6 +17,7 @@ use crate::ids::template;
 use crate::plugin::ActionsConfig;
 use crate::rates::ActionRates;
 use crate::sub::{Sub, SUB_KINDS};
+use crate::subs::drift::Drift;
 
 pub const MAX_STEPS: usize = 4;
 pub const MAX_QUEUE: usize = 4;
@@ -50,7 +51,7 @@ pub struct Running {
 
 #[derive(Component, Default, Debug)]
 pub struct ActionChain {
-    /// None: idle, standing still.
+    /// None: idle, milling about where it stopped (see `drift`).
     pub current: Option<Running>,
     pub queue: ArrayVec<Order, MAX_QUEUE>,
     /// A forced order, started the tick the running action stops (or at once when idle).
@@ -63,6 +64,8 @@ pub struct ActionChain {
     pub last: Option<(ActionId, Outcome)>,
     /// This tick's own bite, so Apply can skip self-damage.
     pub my_bite: Option<Bite>,
+    /// The milling of an empty chain: anchored where the chain ran dry, None while an action runs.
+    pub drift: Option<Drift>,
 }
 
 impl ActionChain {
@@ -345,8 +348,24 @@ pub fn advance(chain: &mut ActionChain, ctx: &Ctx, rng: &mut SimRng, out: &mut E
     update_current(chain, ctx, rng, out);
     start_if_idle(chain, ctx, rng, out);
 
-    // An empty chain stands still and pays the Idle cost. Every running sub-action pays its own.
+    // An empty chain mills about where it ran dry (Drift, like Idle) and pays the Idle cost while it stands. Every
+    // running sub-action pays its own.
     if chain.current.is_none() {
-        crate::io::add_idle_cost(&mut out.stat_rate, ctx.rates);
+        let i = ctx.input(None, 0.0, false, false);
+        let drift = match chain.drift.as_mut() {
+            Some(d) => d,
+            None => {
+                let mut d = Drift::NEW;
+                out.merge(&d.enable(&i, rng));
+                chain.drift.insert(d)
+            }
+        };
+        let o = drift.step(&i, rng);
+        if o.move_to.is_none_or(|m| m.speed == 0.0) {
+            crate::io::add_idle_cost(&mut out.stat_rate, ctx.rates);
+        }
+        out.merge(&o);
+    } else {
+        chain.drift = None;
     }
 }

@@ -29,7 +29,7 @@ use dna::genes::{
     NeedAiGene, NeedCurveGene, PoopGene, RenderGene, StarveCurveGene, StartStatsGene, StatRatesGene, VisionGene,
 };
 use dna::mix::{match_score, mix};
-use dna::repro::{Born, Fertile, Fetus, Pregnant};
+use dna::repro::{birth_pos, Born, Fertile, Fetus, Pregnant};
 use dna::species::{load_species, parse_species, SpeciesBorn, SpeciesId, SpeciesRegistry};
 use dna::world::DnaMap;
 use lod::{LodSettings, LodState, Viewport};
@@ -589,8 +589,12 @@ fn d13_pregnancy_and_birth() {
     assert!(app.world().get::<Fetus>(fetus).is_none(), "the fetus is now the child's Dna");
     assert_eq!(read_back(app.world(), child), fetus_dna, "the child's Dna is the fetus's");
     assert!(app.world().get::<Age>(child).unwrap().0 < 1.0, "born at age 0");
-    let mp = app.world().get::<Transform2>(mother).unwrap().pos;
-    assert!(app.world().get::<Transform2>(child).unwrap().pos.distance(mp) < 1e-4);
+    // Born in the cell behind the mother, not on her centre.
+    let mt = *app.world().get::<Transform2>(mother).unwrap();
+    let want = birth_pos(&mt, app.world().resource::<LodState>().world);
+    let cp = app.world().get::<Transform2>(child).unwrap().pos;
+    assert!(cp.distance(want) < 1e-4, "child at {cp:?}, want {want:?}");
+    assert!(ln_core::to_texel(cp) != ln_core::to_texel(mt.pos), "not the mother's own cell");
     assert!(app.world().get::<Fertile>(mother).expect("cooldown").ready_in > 0.0);
 }
 

@@ -14,7 +14,7 @@ use ln_core::{
 };
 use maps::{MapsPlugin, WorldSize};
 use needs::{
-    decide, find_hit, score, stat_weight, urgency, Advertiser, Advertisers, LookFor, NeedCurves, Seen,
+    decide, find_hit, score, stat_weight, urgency, wander_score, Advertiser, Advertisers, LookFor, NeedCurves, Seen,
     NeedsConfig, NeedsMetrics, NeedsPlugin, NeedsState,
 };
 use stats::{StatKind, Stats};
@@ -49,22 +49,14 @@ fn brown() -> ColorRange {
 }
 
 /// Falling stats use the square curve; Toilet a rising one (approximately (v/100)^2, 100 -> 1).
+/// Every stat, Toilet included, falls: the square curve (100 = satisfied).
 fn curves() -> NeedCurves {
-    let rising = Curve::new(&[(0.0, 0.0), (25.0, 0.0625), (50.0, 0.25), (75.0, 0.5625), (100.0, 1.0)]).expect("curve");
-    NeedCurves([
-        Curve::square(),
-        Curve::square(),
-        Curve::square(),
-        Curve::square(),
-        Curve::square(),
-        Curve::square(),
-        rising,
-    ])
+    NeedCurves(std::array::from_fn(|_| Curve::square()))
 }
 
 /// Satiety, Energy, Safety, Health, Comfort, Social, Toilet.
 fn content() -> [f32; 7] {
-    [100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 0.0]
+    [100.0; 7]
 }
 
 fn with(mut v: [f32; 7], k: StatKind, x: f32) -> [f32; 7] {
@@ -246,7 +238,7 @@ fn n3_content_wanders_at_own_position() {
         adv(Some((blue(), LayerGroup::Lower)), SOCIALIZE, &[(StatKind::Social, 40.0)], 10.0, 12, None),
         adv(Some((brown(), LayerGroup::Lower)), REST, &[(StatKind::Energy, 50.0)], 10.0, 12, None),
         adv(None, SLEEP, &[(StatKind::Energy, 60.0)], 0.0, 0, Some(0.9)),
-        adv(None, ActionId(6), &[(StatKind::Toilet, -100.0)], 0.0, 0, Some(0.95)),
+        adv(None, ActionId(6), &[(StatKind::Toilet, 100.0)], 0.0, 0, Some(0.95)),
     ];
     let ads = ads(list);
     let t = targets(&[(green(), LayerGroup::Lower), (blue(), LayerGroup::Lower), (brown(), LayerGroup::Lower)]);
@@ -260,6 +252,33 @@ fn n3_content_wanders_at_own_position() {
     let d = decide(&ads, &t, sn(&v), &s, &c, ActionId::WANDER, pos, &cfg());
     assert_eq!(d.action, ActionId::WANDER, "decision: {d:?}");
     assert_eq!(d.target, pos);
+}
+
+// ---- N12 Wander advertises every need a little ----------------------------------------------------------
+
+/// N12: Wander scores wander_share × the highest urgency of the seven stats (0 for a content creature). Pure.
+#[test]
+fn n12_wander_scores_share_of_the_top_urgency() {
+    let c = curves();
+    assert_eq!(wander_score(&Stats(content()), &c, 0.1), 0.0, "content");
+    let s = Stats(with(with(content(), StatKind::Social, 0.0), StatKind::Satiety, 50.0));
+    let want = 0.1 * urgency(&c, StatKind::Social, 0.0);
+    assert!((wander_score(&s, &c, 0.1) - want).abs() < 1e-6);
+    assert_eq!(wander_score(&s, &c, 0.0), 0.0, "share 0 turns it off");
+}
+
+/// N12: a needy creature that sees nothing for its need wanders, with Wander's score as the decision's score. Pure.
+#[test]
+fn n12_needy_with_nothing_in_sight_wanders_with_its_score() {
+    let c = curves();
+    let s = Stats(with(content(), StatKind::Social, 0.0));
+    let soc = adv(Some((blue(), LayerGroup::Lower)), SOCIALIZE, &[(StatKind::Social, 40.0)], 10.0, 12, None);
+    let list = ads(vec![soc]);
+    let t = targets(&[(blue(), LayerGroup::Lower)]);
+    let v = seen(&[hit(0, f32::INFINITY)]);
+    let d = decide(&list, &t, sn(&v), &s, &c, SOCIALIZE, Vec2::ZERO, &cfg());
+    assert_eq!(d.action, ActionId::WANDER, "decision: {d:?}");
+    assert!((d.score - wander_score(&s, &c, cfg().wander_share)).abs() < 1e-6);
 }
 
 // ---- N4 Out of reach ------------------------------------------------------------------------------

@@ -36,7 +36,7 @@ pub struct Advertiser {
 pub struct Advertisers(pub ArrayVec<Advertiser, MAX_ADVERTISERS>);
 
 /// Stat value 0..=100 -> urgency 0..=1, one curve per StatKind (index order).
-/// Falling stats use a falling curve (Satiety: square, 0 -> 1); Toilet uses a rising one (100 -> 1).
+/// Every stat, Toilet included, uses a falling curve: 0 -> urgency 1, 100 -> 0 (Satiety: square).
 #[derive(Component, Clone, Debug)]
 pub struct NeedCurves(pub [Curve; 7]);
 

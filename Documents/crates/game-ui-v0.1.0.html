@@ -31,7 +31,7 @@
 <li><b>Needs</b>: one row per advertiser, the most urgent first. Urgency is the needs crate's own <code>stat_weight</code>, without what the creature sees.</li>
 <li><b>FPS panel</b>: ms per frame, averaged. Sim rows add up the ticks of the frame. Rendering is the CPU time of Bevy's render world.</li>
 <li><b>New Run</b> takes a random seed, <b>Restart</b> the same one. Both ask first and reload the page.</li>
-<li><b>Creatures</b>: the picture from the creatures crate in the creature's colour, turned to its facing. Below 12 screen px a plain square. Corpses and poop stay plain squares.</li>
+<li><b>Creatures</b>: the picture from the creatures crate in the creature's colour, turned to its facing. Below 12 screen px the 4 px picture (in the middle of an 8 px frame, so it covers half the body). A corpse is drawn with the picture of the creature it was, in its darker colour, facing the way it died. Poop keeps its ragged shape.</li>
 <li><b>Small screens</b> (under 1180 px wide or 620 px high) get the mobile layout; its buttons are at least 44 px.</li>
 </ul>
 <h2>Removed from the game</h2>

@@ -11,7 +11,7 @@ use dna::mix::mix_founder;
 use dna::species::{file_to_dna, load_species, SpeciesFile, SpeciesId, SpeciesRegistry};
 use ln_core::{SimRng, Vec2};
 use maps::WorldSize;
-use stats::{Sex, StatKind, Stats};
+use stats::{Sex, Stats};
 
 use crate::input::Inline;
 use crate::lifecycle::{Generation, Lifespan};
@@ -20,16 +20,13 @@ use crate::scenario::{Creature, Scenario, SimError, SpawnCfg};
 const FOUNDER_SALT: u64 = 0xF0_0D;
 
 /// A founder's starting stats: each is drawn in START_FILL ± START_SPREAD of full (100), so the first generation
-/// does not start content. "Full" is 100 for every stat but Toilet, where full is 0 (an empty bowel).
+/// does not start content. "Full" is 100 for every stat, Toilet included (an empty bowel).
 pub const START_FILL: f32 = 0.75;
 pub const START_SPREAD: f32 = 0.15;
 
-/// The seven stats of a founder, drawn as START_FILL ± START_SPREAD of full (Toilet mirrored).
+/// The seven stats of a founder, drawn as START_FILL ± START_SPREAD of full.
 pub fn founder_stats(rng: &mut SimRng) -> [f32; 7] {
-    std::array::from_fn(|k| {
-        let fill = rng.range_f32(START_FILL - START_SPREAD, START_FILL + START_SPREAD).clamp(0.0, 1.0) * 100.0;
-        if k == StatKind::Toilet.index() { 100.0 - fill } else { fill }
-    })
+    std::array::from_fn(|_| rng.range_f32(START_FILL - START_SPREAD, START_FILL + START_SPREAD).clamp(0.0, 1.0) * 100.0)
 }
 
 /// Reads a species file into a Dna. The message names the creature and the file.

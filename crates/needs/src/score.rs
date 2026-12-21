@@ -46,6 +46,15 @@ pub fn dist_weight(a: &Advertiser, hit: Option<&VisionHit>) -> f32 {
     }
 }
 
+/// Wander's score: share × the highest urgency of the seven stats, 0..=share. 0 for share <= 0.
+pub fn wander_score(s: &Stats, c: &NeedCurves, share: f32) -> f32 {
+    if share <= 0.0 {
+        return 0.0;
+    }
+    let top = (0..7).map(|k| c.0[k].sample(s.0[k].clamp(0.0, 100.0))).fold(0.0f32, f32::max);
+    share * top.clamp(0.0, 1.0)
+}
+
 /// W = colorW × statW × distW.
 pub fn score(a: &Advertiser, hit: Option<&VisionHit>, s: &Stats, c: &NeedCurves) -> f32 {
     color_weight(a, hit) * stat_weight(a, s, c) * dist_weight(a, hit)
@@ -92,6 +101,7 @@ pub struct Choice {
 /// 1. Forced: an advertiser whose first-delta stat has urgency >= force_at (and, if it looks for a colour, a
 ///    match with a position) wins outright; the highest urgency first, then the lower index.
 /// 2. Otherwise the highest score, the current action's score multiplied by 1 + stickiness; ties to the lower index.
+///    Wander takes part as a self-advertiser for every need a little (wander_score); it wins ties.
 /// 3. Wander when the best raw score is below idle_threshold (or nothing is eligible).
 ///
 /// The near hit wins over the long one (N-D1); the long one is used only when the near one has no position.
@@ -128,8 +138,11 @@ pub fn choose(
         }
     }
 
+    let wander = wander_score(s, c, cfg.wander_share);
+    let wander_adj = if current == ActionId::WANDER { wander * (1.0 + cfg.stickiness) } else { wander };
     let (chosen, is_forced) = match (forced, best) {
         (Some((i, _)), _) => (Some(i), true),
+        (None, Some((_, b))) if wander_adj >= b => (None, false),
         (None, Some((i, _))) if best_raw >= cfg.idle_threshold => (Some(i), false),
         _ => (None, false),
     };
@@ -140,7 +153,7 @@ pub fn choose(
                 target: pos,
                 target_layer: Layer::Ground,
                 target_mask: ColorMask::EMPTY,
-                score: best_raw.clamp(0.0, 1.0),
+                score: wander.max(best_raw).clamp(0.0, 1.0),
                 finished: false,
                 forced: false,
             },

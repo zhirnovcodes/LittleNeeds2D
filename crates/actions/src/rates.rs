@@ -16,7 +16,7 @@ pub struct ActionRates {
     pub idle_energy: f32,
     /// Sleep: Satiety lost per s.
     pub sleep_satiety: f32,
-    /// Bite: Energy lost and Toilet gained per bite.
+    /// Bite: Energy and Toilet lost per bite.
     pub bite_energy: f32,
     pub bite_toilet: f32,
     /// DropPoop: Energy lost once, at the drop.
@@ -47,7 +47,7 @@ impl Default for ActionRates {
             idle_energy: 0.01,
             sleep_satiety: 0.03,
             bite_energy: 0.3,
-            bite_toilet: 2.0,
+            bite_toilet: 0.5,
             poop_energy: 1.0,
             sleep_gain: 12.0,
             social_gain: 6.0,

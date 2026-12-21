@@ -29,11 +29,14 @@ pub struct NeedsConfig {
     pub stickiness: f32,
     /// Safety fall since the last score that forces a re-score.
     pub safety_drop: f32,
+    /// Wander is a built-in self-advertiser for every need a little: it scores wander_share × the highest urgency of
+    /// the seven stats, so a needy creature that sees nothing better goes looking. 0: Wander only when nothing scores.
+    pub wander_share: f32,
 }
 
 impl Default for NeedsConfig {
     fn default() -> Self {
-        Self { every: 15, idle_threshold: 0.05, stickiness: 0.15, safety_drop: 15.0 }
+        Self { every: 15, idle_threshold: 0.05, stickiness: 0.15, safety_drop: 15.0, wander_share: 0.1 }
     }
 }
 

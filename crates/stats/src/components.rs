@@ -49,10 +49,10 @@ impl Stats {
     }
 }
 
-/// Eating one bite: Satiety += food, Toilet += rates.toilet_per_bite × bio.metabolism.
+/// Eating one bite: Satiety += food, Toilet -= rates.toilet_per_bite × bio.metabolism (100 = empty bowel, 0 = must go).
 pub fn on_bite(s: &mut Stats, r: &StatRates, b: &Bio, food: f32) {
     s.add(StatKind::Satiety, food);
-    s.add(StatKind::Toilet, r.toilet_per_bite * b.metabolism);
+    s.add(StatKind::Toilet, -r.toilet_per_bite * b.metabolism);
 }
 
 /// The entity that holds this creature's DNA. Set when the creature is built, never changed.
@@ -66,7 +66,7 @@ pub struct StatRates {
     pub safety_recover: f32,
     /// Per s, always (0 for solitary species).
     pub social_decay: f32,
-    /// Per s.
+    /// Per s: how fast Toilet falls (like the other stats, 100 = satisfied, 0 = must go).
     pub toilet_fill: f32,
     pub toilet_per_bite: f32,
     /// Per s while Satiety and Energy > 50.
@@ -86,7 +86,7 @@ pub struct StatRates {
 pub struct Bio {
     /// m/s.
     pub max_speed: f32,
-    /// Multiplies toilet fill and bite toilet gain.
+    /// Multiplies the Toilet fall per s and per bite.
     pub metabolism: f32,
     /// Multiplies health regen.
     pub recovery: f32,

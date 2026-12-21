@@ -93,7 +93,7 @@ pub struct ActionOutput {
     pub path_goal: Option<Vec2>,
     /// Per sim s, indexed by StatKind. Multiplied by DT by the runner.
     pub stat_rate: [f32; 7],
-    /// Applied once (Toilet -100 for a drop).
+    /// Applied once (Toilet +100 for a drop).
     pub stat_once: [f32; 7],
     /// A signal, never a write to another entity.
     pub bite: Option<Bite>,

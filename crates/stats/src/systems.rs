@@ -130,7 +130,7 @@ pub fn toilet_system(
         if !in_slice(e.index_u32(), n, now) {
             return;
         }
-        s.add(StatKind::Toilet, rules::toilet_gain(rates, bio, dt));
+        s.add(StatKind::Toilet, -rules::toilet_gain(rates, bio, dt));
         touched.fetch_add(1, Ordering::Relaxed);
     });
     m.updated += touched.into_inner();

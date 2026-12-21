@@ -1,4 +1,4 @@
-//! World generation: rocks, algae and weed scattered by spread and size. Uniform random placement, overlap allowed,
+//! World generation: rocks (some two layers high), algae and weed scattered by spread and size. Uniform random placement, overlap allowed,
 //! items added until the sum of size² reaches spread × w × h. Grass goes only where the soil lets it grow. Grass starts at a random age in [0, max_age_s / 2].
 //! Driven by the god seed, single-threaded.
 
@@ -47,15 +47,24 @@ pub fn spawn_world(world: &mut World, s: &Scenario) -> Result<(), SimError> {
     let soil = Soil::new(&s.world.soil, WorldSize { w, h }, s.seed());
     world.insert_resource(soil);
 
+    // A low rock is one Ground static. A tall rock adds the same rock (same outline) on Crowd: each copy blocks its own
+    // collision layer and is painted in its own layer's colour map and picture.
+    let rough = (objects.rock.roughness.clamp(0.0, 1.0) * 255.0).round() as u8;
     for (pos, size) in scatter(w, h, &s.world.rocks, &mut rng, |_| true) {
-        world.spawn((
-            Transform2 { pos, size, layer: Layer::Ground, rot: 0.0 },
-            Render::new(objects.rock.colour),
-            RigidBody { density: objects.rock.density, layers: CollisionMask::BOTH },
-            MapStatic,
-            Rock,
-            BlobShape { seed: rng.next_u32(), rough: (objects.rock.roughness.clamp(0.0, 1.0) * 255.0).round() as u8 },
-        ));
+        let shape = BlobShape { seed: rng.next_u32(), rough };
+        let tall = rng.next_f32() < objects.rock.tall_share;
+        let layers: &[(Layer, CollisionMask)] =
+            if tall { &[(Layer::Ground, CollisionMask::GROUND), (Layer::Crowd, CollisionMask::CROWD)] } else { &[(Layer::Ground, CollisionMask::GROUND)] };
+        for &(layer, mask) in layers {
+            world.spawn((
+                Transform2 { pos, size, layer, rot: 0.0 },
+                Render::new(objects.rock.colour),
+                RigidBody { density: objects.rock.density, layers: mask },
+                MapStatic,
+                Rock,
+                shape,
+            ));
+        }
     }
     for (kind, sc, o) in [
         (GrassKind::Algae, &s.world.algae, &objects.algae),

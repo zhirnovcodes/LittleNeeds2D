@@ -12,7 +12,7 @@ use bevy_ecs::prelude::{Commands, Local, Query, Res, ResMut, With, Without};
 use bevy_math::Vec2;
 use bevy_platform::time::Instant;
 use bevy_utils::Parallel;
-use ln_core::{in_slice, SimRng, SimTick, Transform2};
+use ln_core::{in_slice, texel_centre, to_texel, SimRng, SimTick, Transform2, TEXELS_PER_METRE};
 use lod::LodState;
 use maps::grid::footprint;
 use maps::collision_of;
@@ -189,7 +189,16 @@ pub fn take_system(
     metrics.ms += t0.elapsed().as_secs_f64() * 1000.0;
 }
 
-/// Single thread: each pregnant mother whose fetus is at age 0 or more becomes a mother of a child at her position.
+/// Where a child is born: the centre of the cell just behind its mother's tail (half her body plus one cell back from
+/// her centre, against her facing), kept inside the world. Not on her centre, so the newborn is not pushed out of her.
+pub fn birth_pos(mother: &Transform2, ws: maps::WorldSize) -> Vec2 {
+    let back = -Vec2::from_angle(mother.rot) * (mother.size * 0.5 + 1.0) / TEXELS_PER_METRE;
+    let cell = to_texel(mother.pos + back).clamp(ln_core::IVec2::ZERO, ln_core::IVec2::new(ws.w as i32 - 1, ws.h as i32 - 1));
+    texel_centre(cell)
+}
+
+/// Single thread: each pregnant mother whose fetus is at age 0 or more becomes a mother of a child in the cell behind
+/// her (birth_pos).
 /// A fetus with no Dna (or no entity) ends the pregnancy at once. A mother without DNA when the birth is due fails it:
 /// the fetus is despawned. Both failures count in failed_births. The child gets the DNA's components, and the fetus
 /// entity becomes the child's Dna (its DnaRef). The mother loses Pregnant and gets her cooldown.
@@ -202,6 +211,7 @@ pub fn birth_system(
     fetuses: Query<(&Age, &Dna, &Sex, &ChildOf), With<Fetus>>,
     refs: Query<&DnaRef>,
     dnas: Query<&Dna>,
+    st: Res<LodState>,
 ) {
     let t0 = Instant::now();
     for (mother, pregnant, t) in &mothers {
@@ -224,12 +234,13 @@ pub fn birth_system(
             continue;
         };
         let child = commands.spawn_empty().id();
-        build_parts(&mut commands, child, dna, *sex, t.pos, 0.0);
+        let pos = birth_pos(t, st.world);
+        build_parts(&mut commands, child, dna, *sex, pos, 0.0);
         commands.entity(child).insert(DnaRef(fetus));
         commands.entity(fetus).remove::<(Fetus, Age, Sex)>().insert(ChildOf(child));
         let cooldown = FemaleGene::from_mat(&mother_dna.mat(ChainKind::Female, 0)).cooldown;
         commands.entity(mother).remove::<Pregnant>().insert(Fertile { ready_in: cooldown });
-        born.write(Born { mother, child, pos: t.pos });
+        born.write(Born { mother, child, pos });
         metrics.births += 1;
     }
     metrics.ms += t0.elapsed().as_secs_f64() * 1000.0;

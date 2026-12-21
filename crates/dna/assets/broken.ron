@@ -8,14 +8,14 @@
     stat_rates: (
         safety_recover: 2.0,
         social_decay: 0.2,
-        toilet_fill: 0.5,
-        toilet_per_bite: 2.0,
+        toilet_fill: 0.1,
+        toilet_per_bite: 0.5,
         health_regen: 1.0,
         starve_below: 10.0,
         lonely_below: 20.0,
         lonely_health_loss: 0.5,
     ),
-    start_stats: (satiety: 70.0, energy: 80.0, safety: 60.0, health: 100.0, comfort: 50.0, social: 50.0, toilet: 20.0),
+    start_stats: (satiety: 70.0, energy: 80.0, safety: 60.0, health: 100.0, comfort: 50.0, social: 50.0, toilet: 80.0),
     starve_curve: [(0.0, 1.0), (10.0, 0.0)],
     need_curves: [
         [(0.0, 1.0), (50.0, 0.5), (100.0, 0.0)],
@@ -24,7 +24,7 @@
         [(0.0, 1.0), (100.0, 0.0)],
         [(0.0, 1.0), (100.0, 0.0)],
         [(0.0, 1.0), (100.0, 0.0)],
-        [(0.0, 0.0), (100.0, 1.0)],
+        [(0.0, 1.0), (100.0, 0.0)],
     ],
     action_rates: (
         walk_frac: 0.4,
@@ -39,7 +39,7 @@
         bite_size: 1,
         bite_interval: 0.5,
         bite_energy: 0.3,
-        bite_toilet: 2.0,
+        bite_toilet: 0.5,
         poop_energy: 1.0,
     ),
     advertisers: [
@@ -50,7 +50,7 @@
         // Sleep: self-advertised.
         (action: 8, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Energy, 40.0)], atten: 1.0, full_count: 1, force_at: None)),
         // Toilet: self-advertised, resets Toilet.
-        (action: 7, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Toilet, -100.0)], atten: 1.0, full_count: 1, force_at: Some(0.95))),
+        (action: 7, gene: (hue: None, val_min: 0, val_max: 0, grey: false, group: None, deltas: [(Toilet, 100.0)], atten: 1.0, full_count: 1, force_at: Some(0.95))),
     ],
     dangers: [
         // A pike (orange) on the lower layer.

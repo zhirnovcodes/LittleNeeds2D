@@ -84,9 +84,8 @@ struct LongCells(u16);
 #[derive(Resource)]
 struct Rng(SimRng);
 
-/// Falling stats: square; Toilet: rising.
+/// Every stat, Toilet included: square, falling.
 fn curves() -> NeedCurves {
-    let rising = Curve::new(&[(0.0, 0.0), (25.0, 0.0625), (50.0, 0.25), (75.0, 0.5625), (100.0, 1.0)]).expect("curve");
     NeedCurves([
         Curve::square(),
         Curve::square(),
@@ -94,7 +93,7 @@ fn curves() -> NeedCurves {
         Curve::square(),
         Curve::square(),
         Curve::square(),
-        rising,
+        Curve::square(),
     ])
 }
 
@@ -110,7 +109,7 @@ fn advertisers(rng: &mut SimRng) -> Advertisers {
         Advertiser {
             look_for: look(hue(400, 620), LayerGroup::Lower),
             action: EAT,
-            deltas: [(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(5.0))].into_iter().collect(),
+            deltas: [(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(-5.0))].into_iter().collect(),
             atten: 10.0,
             full_count: 12,
             force_at: None,
@@ -142,7 +141,7 @@ fn advertisers(rng: &mut SimRng) -> Advertisers {
         Advertiser {
             look_for: None,
             action: TOILET,
-            deltas: [(StatKind::Toilet, -100.0)].into_iter().collect(),
+            deltas: [(StatKind::Toilet, 100.0)].into_iter().collect(),
             atten: 0.0,
             full_count: 0,
             force_at: Some(0.95),

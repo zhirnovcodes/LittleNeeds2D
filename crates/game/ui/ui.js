@@ -58,7 +58,7 @@ window.lnState=j=>{state=JSON.parse(j);[Z0,Z1]=state.zoom;layer=state.layer;if(!
 
 const small=matchMedia('(max-width:1179px),(max-height:619px)');small.addEventListener('change',()=>{if(state)build()});
 const put=(el,html)=>{if(el&&el._h!==html){el._h=html;el.innerHTML=html}};
-const lvl=(v,inv)=>{const a=inv?100-v:v;return a<30?'l':a<55?'m':''};
+const lvl=v=>v<30?'l':v<55?'m':'';
 
 function build(){
  const mob=small.matches,el=document.createElement('div');document.querySelector('.g')?.remove();el.className='g '+(mob?'mob':'desk');document.body.append(el);
@@ -87,7 +87,7 @@ function build(){
   $('[data-age]').textContent=s.age;
   put($('.hp'),`<div class="bx h${s.health}">${icon('h'+s.health,'Health: '+HN[s.health])}</div><div class="bx ${s.pregnant?'':'off'}">${icon('eggs',s.pregnant?'Pregnant':'Not pregnant')}</div>`);
   put($('.ac'),s.chain.map((a,i)=>`<div class="bx ${i?'':'now'}">${icon(a,(ACT[a]||a)+(i?'':' (now)'))}</div>`).join(''));
-  c.querySelectorAll('.st .bar').forEach((b,i)=>{b.className='bar '+lvl(s.stats[i],STAT[i]==='toilet');b.firstChild.style.width=s.stats[i]+'%'});
+  c.querySelectorAll('.st .bar').forEach((b,i)=>{b.className='bar '+lvl(s.stats[i]);b.firstChild.style.width=s.stats[i]+'%'});
   put($('.nd'),needs(s.needs));c.querySelectorAll('.nd .ur i').forEach((b,i)=>{const u=s.needs[i].urgency+'%';b.style.height=u;b.style.setProperty('--v',u);b.parentNode.title='Urgency '+u})}
  const row=([n,v])=>`<dt>${n}</dt><dd class="num">${v}</dd>`;
  function show(){const s=state,b=$('[data-a=play]');put(b,icon(s.paused?'play':'pause'));b.setAttribute('aria-label',s.paused?'Play':'Pause');$('.pb output').textContent='\u00d7'+s.speed;

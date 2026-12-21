@@ -108,12 +108,12 @@ fn s1_rates_equal_rate_times_time_for_every_n() {
         let mut app = build_app(cfg);
         let rates = StatRates { social_decay: RATE, toilet_fill: RATE, health_regen: RATE, ..base_rates() };
         // Satiety and Energy above 50 so regen runs.
-        let e = spawn(&mut app, Vec2::ZERO, Layer::Ground, full([100.0, 100.0, 100.0, HEALTH0, 50.0, SOCIAL0, 0.0]), rates, bio(), Sex::Female);
+        let e = spawn(&mut app, Vec2::ZERO, Layer::Ground, full([100.0, 100.0, 100.0, HEALTH0, 50.0, SOCIAL0, 100.0]), rates, bio(), Sex::Female);
         run_ticks(&mut app, 3);
         let s = stats_of(&app, e);
         let (social, toilet, health) = (s.get(StatKind::Social), s.get(StatKind::Toilet), s.get(StatKind::Health));
         assert!((social - (SOCIAL0 - RATE * t)).abs() <= 1e-4, "social, n {n}: {social}");
-        assert!((toilet - RATE * t).abs() <= 1e-4, "toilet, n {n}: {toilet}");
+        assert!((toilet - (100.0 - RATE * t)).abs() <= 1e-4, "toilet, n {n}: {toilet}");
         assert!((health - (HEALTH0 + RATE * t)).abs() <= 1e-4, "health, n {n}: {health}");
     }
 }
@@ -328,17 +328,18 @@ fn s6_lonely_males_lose_health_and_females_and_social_males_do_not() {
 // ---- S7 Toilet ------------------------------------------------------------------------------------
 
 #[test]
-fn s7_toilet_fills_by_bites_stops_at_100_and_sends_nothing() {
+fn s7_toilet_falls_by_bites_stops_at_0_and_sends_nothing() {
     let mut app = build_app(every_tick());
     let rates = StatRates { toilet_fill: 0.5, toilet_per_bite: 3.0, health_regen: 0.0, ..base_rates() };
     let b = Bio { max_speed: 1.0, metabolism: 2.0, recovery: 1.0 };
-    let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.0]), rates.clone(), b, Sex::Female);
+    let e = spawn(&mut app, Vec2::new(1.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 100.0]), rates.clone(), b, Sex::Female);
     run_ticks(&mut app, 3);
-    let want = 0.5 * 2.0 * 3.0 * DT;
+    // Toilet falls like the other stats: 100 is an empty bowel.
+    let want = 100.0 - 0.5 * 2.0 * 3.0 * DT;
     let got = stats_of(&app, e).get(StatKind::Toilet);
     assert!((got - want).abs() <= 1e-4, "fill: got {got}, want {want}");
 
-    // One bite: Toilet += toilet_per_bite × metabolism = 6.
+    // One bite: Toilet -= toilet_per_bite × metabolism = 6.
     {
         let world = app.world_mut();
         let mut s = *world.get::<Stats>(e).unwrap();
@@ -346,16 +347,16 @@ fn s7_toilet_fills_by_bites_stops_at_100_and_sends_nothing() {
         *world.get_mut::<Stats>(e).unwrap() = s;
     }
     let got = stats_of(&app, e).get(StatKind::Toilet);
-    assert!((got - (want + 6.0)).abs() <= 1e-4, "bite: got {got}");
+    assert!((got - (want - 6.0)).abs() <= 1e-4, "bite: got {got}");
     run_ticks(&mut app, 3);
     let got = stats_of(&app, e).get(StatKind::Toilet);
-    assert!((got - (want + 6.0 + want)).abs() <= 1e-4, "after the bite and 3 more ticks: got {got}");
+    assert!((got - (want - 6.0 - (100.0 - want))).abs() <= 1e-4, "after the bite and 3 more ticks: got {got}");
 
-    // At the top it stops at 100 and sends nothing.
+    // At the bottom it stops at 0 and sends nothing.
     let rates1 = StatRates { toilet_fill: 1.0, ..base_rates() };
-    let top = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 99.99]), rates1, bio(), Sex::Female);
+    let top = spawn(&mut app, Vec2::new(2.0, 1.0), Layer::Ground, full([100.0, 100.0, 100.0, 50.0, 50.0, 100.0, 0.01]), rates1, bio(), Sex::Female);
     run_ticks(&mut app, 1);
-    assert_eq!(stats_of(&app, top).get(StatKind::Toilet), 100.0);
+    assert_eq!(stats_of(&app, top).get(StatKind::Toilet), 0.0);
     assert!(app.world().resource::<Recorder>().0.is_empty(), "toilet sent a message");
 }
 

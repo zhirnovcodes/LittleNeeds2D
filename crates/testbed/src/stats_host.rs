@@ -52,7 +52,7 @@ const KIN_GAIN: f32 = 5.0;
 /// Stand-in food: a bite gives this much Satiety, to creatures within 1 m of the drop.
 const FOOD_BITE: f32 = 25.0;
 const BITE_RANGE: f32 = 1.0;
-/// Stand-in poop: at Toilet 100 a brown dot (comfort -0.6) for 20 s.
+/// Stand-in poop: at Toilet 0 a brown dot (comfort -0.6) for 20 s.
 const DOT_TICKS: u64 = 600;
 const DOT_COMFORT: f32 = -0.6;
 /// Corpse drawn grey for 2 s, then despawned.
@@ -256,12 +256,12 @@ fn kin_system(mut q: Query<(&Transform2, &mut Stats), Without<Dead>>) {
     }
 }
 
-/// Toilet at 100: a brown dot on the creature's layer, Toilet back to 0.
+/// Toilet at 0: a brown dot on the creature's layer, Toilet back to 100.
 fn poop_system(mut commands: Commands, tick: Res<SimTick>, mut q: Query<(&Transform2, &mut Stats), Without<Dead>>) {
     let now = tick.0;
     for (t, mut s) in &mut q {
-        if s.get(StatKind::Toilet) >= 100.0 {
-            s.set(StatKind::Toilet, 0.0);
+        if s.get(StatKind::Toilet) <= 0.0 {
+            s.set(StatKind::Toilet, 100.0);
             commands.spawn((
                 Transform2 { pos: t.pos, size: 1.0, layer: t.layer, rot: 0.0 },
                 Render::new(BROWN),

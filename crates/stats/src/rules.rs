@@ -95,7 +95,7 @@ pub fn regen_gain(s: &Stats, rates: &StatRates, bio: &Bio, dt: f32) -> f32 {
     }
 }
 
-/// Toilet gained this step from fill over time.
+/// Toilet lost this step as the bowel fills over time (a positive amount, subtracted by the caller).
 pub fn toilet_gain(rates: &StatRates, bio: &Bio, dt: f32) -> f32 {
     rates.toilet_fill * bio.metabolism * dt
 }

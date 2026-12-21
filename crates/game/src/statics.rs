@@ -28,8 +28,20 @@ pub fn tint(c: Rgba8, layer: Layer, lower_dim: f32) -> [u8; 4] {
     }
 }
 
-/// Paints the rocks of one layer into its picture. A rock with a BlobShape paints only the cells inside its outline. A
-/// higher draw order paints last (on top).
+/// The grey of one rock cell: the rock colour's mean, times 0.6..1.4 from two octaves of Perlin noise of the cell (broad
+/// patches every 24 cells, a fine grain every 4), so every rock is mottled and no two look alike. Fixed by position:
+/// painted once with the picture. The top of a tall rock (Crowd) is a third lighter than its foot.
+pub fn rock_shade(c: Rgba8, layer: Layer, x: i32, y: i32) -> Rgba8 {
+    let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+    let n = 0.7 * maps::perlin2(p / 24.0) + 0.3 * maps::perlin2(p / 4.0 + Vec2::splat(31.7));
+    let top = if layer == Layer::Crowd { 1.3 } else { 1.0 };
+    let k = (1.0 + 0.6 * n).clamp(0.6, 1.4) * top;
+    let g = ((c.r as f32 + c.g as f32 + c.b as f32) / 3.0 * k).round().clamp(0.0, 255.0) as u8;
+    Rgba8::new(g, g, g, c.a)
+}
+
+/// Paints the rocks of one layer into its picture, in greys by position (rock_shade). A rock with a BlobShape paints
+/// only the cells inside its outline. A higher draw order paints last (on top).
 fn paint_rocks<'a>(
     buf: &mut Buffer,
     items: impl Iterator<Item = (&'a Transform2, &'a Render, Option<&'a BlobShape>)>,
@@ -40,10 +52,9 @@ fn paint_rocks<'a>(
     let mut items: Vec<_> = items.collect();
     items.sort_by_key(|(_, r, _)| r.order());
     for (t, r, shape) in items {
-        let px = tint(r.color(), t.layer, lower_dim);
         for (x, y) in footprint_raw(t.pos, t.size).clip(ws).cells() {
             if maps::blob_depth(shape.copied(), t.pos, t.size, x, y).is_some() {
-                buf[y as usize * ws.w as usize + x as usize] = px;
+                buf[y as usize * ws.w as usize + x as usize] = tint(rock_shade(r.color(), t.layer, x, y), t.layer, lower_dim);
             }
         }
     }

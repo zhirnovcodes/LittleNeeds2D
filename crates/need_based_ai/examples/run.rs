@@ -55,10 +55,10 @@ fn adv(look: Option<ColorRange>, action: ActionId, deltas: &[(StatKind, f32)], a
 fn advertisers() -> Advertisers {
     Advertisers(
         [
-            adv(Some(algae_range()), EAT, &[(StatKind::Satiety, 40.0), (StatKind::Toilet, 5.0)], 4.0, None),
+            adv(Some(algae_range()), EAT, &[(StatKind::Satiety, 40.0), (StatKind::Toilet, -5.0)], 4.0, None),
             adv(Some(grazer_range()), SOCIALIZE, &[(StatKind::Social, 40.0)], 4.0, None),
             adv(None, SLEEP, &[(StatKind::Energy, 60.0)], 0.0, Some(0.9)),
-            adv(None, TOILET, &[(StatKind::Toilet, -100.0)], 0.0, Some(0.95)),
+            adv(None, TOILET, &[(StatKind::Toilet, 100.0)], 0.0, Some(0.95)),
         ]
         .into_iter()
         .collect(),
@@ -66,8 +66,7 @@ fn advertisers() -> Advertisers {
 }
 
 fn curves() -> NeedCurves {
-    let rising = Curve::new(&[(0.0, 0.0), (25.0, 0.0625), (50.0, 0.25), (75.0, 0.5625), (100.0, 1.0)]).expect("curve");
-    NeedCurves([Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), rising])
+    NeedCurves([Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square(), Curve::square()])
 }
 
 fn parse_args() -> (u32, u64) {

@@ -120,7 +120,8 @@ impl Default for Objects {
     }
 }
 
-/// Rocks are static, density-50 bodies on both collision layers.
+/// Rocks are static, density-50 bodies. A low rock is on Ground and blocks only the Ground collision layer; a tall
+/// one (tall_share of them) also has a copy on Crowd, so it blocks both layers and shows in the higher colour map.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RockObj {
@@ -128,11 +129,13 @@ pub struct RockObj {
     pub density: f32,
     /// 0 to 1: how uneven a rock's round outline is (0 a circle; 1 dips to the centre in places).
     pub roughness: f32,
+    /// 0 to 1: the share of rocks that are two layers high (Ground and Crowd).
+    pub tall_share: f32,
 }
 
 impl Default for RockObj {
     fn default() -> Self {
-        Self { colour: Rgba8::new(90, 90, 96, 255), density: 50.0, roughness: 0.35 }
+        Self { colour: Rgba8::new(90, 90, 96, 255), density: 50.0, roughness: 0.35, tall_share: 0.3 }
     }
 }
 

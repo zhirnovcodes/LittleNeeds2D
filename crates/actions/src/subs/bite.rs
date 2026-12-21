@@ -106,7 +106,7 @@ pub fn update(bites_left: &mut u8, done: &mut u8, next_in: &mut f32, attack: boo
         let hurt = hurt_of(i, &t, attack);
         out.bite = Some(Bite { cell, layer: cl, size: i.rates.bite_size, power: i.rates.bite_power, hurt });
         out.stat_once[StatKind::Energy.index()] -= i.rates.bite_energy;
-        out.stat_once[StatKind::Toilet.index()] += i.rates.bite_toilet;
+        out.stat_once[StatKind::Toilet.index()] -= i.rates.bite_toilet;
     }
     out
 }

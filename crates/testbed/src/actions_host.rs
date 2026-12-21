@@ -930,7 +930,7 @@ fn spawn_creatures(world: &mut World, n: u32, seed: u64, cfg: &Cfg) {
             rng.range_f32(40.0, 100.0),
             rng.range_f32(40.0, 100.0),
             rng.range_f32(40.0, 100.0),
-            rng.range_f32(0.0, 60.0),
+            rng.range_f32(40.0, 100.0),
         ]);
         let bio = Bio {
             max_speed: rng.range_f32(0.4, 1.2),

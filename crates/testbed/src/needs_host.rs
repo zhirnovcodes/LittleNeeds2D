@@ -181,9 +181,8 @@ fn random_rates(rng: &mut SimRng) -> StatRates {
     }
 }
 
-/// Falling stats use the square curve; Toilet a rising one.
+/// Every stat, Toilet included, uses the falling square curve (100 = satisfied).
 fn curves() -> NeedCurves {
-    let rising = Curve::new(&[(0.0, 0.0), (25.0, 0.0625), (50.0, 0.25), (75.0, 0.5625), (100.0, 1.0)]).expect("curve");
     NeedCurves([
         Curve::square(),
         Curve::square(),
@@ -191,7 +190,7 @@ fn curves() -> NeedCurves {
         Curve::square(),
         Curve::square(),
         Curve::square(),
-        rising,
+        Curve::square(),
     ])
 }
 
@@ -212,17 +211,17 @@ fn advertisers(species: u8, rng: &mut SimRng) -> Advertisers {
     let mut j = |v: f32| v * rng.range_f32(0.8, 1.2);
     let mut list: Vec<Advertiser> = Vec::new();
     if species == 0 {
-        list.push(adv(Some((yellow_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(5.0))], 3.0, 4, None));
-        list.push(adv(Some((blue_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(5.0))], 3.0, 4, None));
+        list.push(adv(Some((yellow_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(-5.0))], 3.0, 4, None));
+        list.push(adv(Some((blue_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(-5.0))], 3.0, 4, None));
     } else {
         let own = if species == 1 { yellow_range() } else { blue_range() };
-        list.push(adv(Some((algae_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(5.0))], 3.0, 4, None));
+        list.push(adv(Some((algae_range(), LayerGroup::Lower)), EAT, &[(StatKind::Satiety, j(40.0)), (StatKind::Toilet, j(-5.0))], 3.0, 4, None));
         list.push(adv(Some((red_range(), LayerGroup::Higher)), FLEE, &[(StatKind::Safety, j(60.0))], 4.0, 4, None));
         list.push(adv(Some((own, LayerGroup::Lower)), SOCIALIZE, &[(StatKind::Social, j(40.0))], 3.0, 4, None));
         list.push(adv(Some((log_range(), LayerGroup::Lower)), REST, &[(StatKind::Energy, j(50.0))], 4.0, 12, None));
     }
     list.push(adv(None, SLEEP, &[(StatKind::Energy, j(60.0))], 0.0, 0, Some(0.9)));
-    list.push(adv(None, TOILET, &[(StatKind::Toilet, -100.0)], 0.0, 0, Some(0.95)));
+    list.push(adv(None, TOILET, &[(StatKind::Toilet, 100.0)], 0.0, 0, Some(0.95)));
     Advertisers(list.into_iter().collect())
 }
 
@@ -343,7 +342,7 @@ fn act_system(
                 }
             }
             TOILET => {
-                s.set(StatKind::Toilet, 0.0);
+                s.set(StatKind::Toilet, 100.0);
                 commands.spawn((
                     Transform2 { pos, size: 1.0, layer: Layer::Ground, rot: 0.0 },
                     Render::new(POOP),
@@ -576,6 +575,7 @@ impl NeedsHost {
             idle_threshold: idle.clamp(0.0, 1.0),
             stickiness: stickiness.clamp(0.0, 1.0),
             safety_drop: safety_drop.clamp(1.0, 100.0),
+            ..NeedsConfig::default()
         };
         w.resource_mut::<FoodRate>().0 = food.clamp(0.0, 30.0);
     }
@@ -782,7 +782,7 @@ fn spawn_creatures(world: &mut World, n: u32, seed: u64) {
             100.0,
             100.0,
             if species == 0 { 100.0 } else { rng.range_f32(40.0, 100.0) },
-            0.0,
+            100.0,
         ]);
         let range = rng.range_u32(15, 41) as u16;
         let ads = advertisers(species, &mut rng);

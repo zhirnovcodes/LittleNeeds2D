@@ -448,7 +448,7 @@ fn a1_sleep_intercourse_drop_idle() {
     let social_full = Fx::new([50.0, 50.0, 50.0, 50.0, 50.0, 95.0, 0.0]);
     assert_eq!(h.update(&social_full.input(&path, p, None, DT), &mut SimRng::from_seed(0)).state, StepState::Success);
 
-    // DropPoop: Running for 29 updates, then one Poop request at the position and Toilet -100.
+    // DropPoop: Running for 29 updates, then one Poop request at the position and Toilet +100 (back to satisfied).
     let mut d = Sub::DropPoop { left: 1.0 };
     for k in 0..30 {
         let o = d.update(&fx.input(&path, p, None, k as f32 * DT), &mut SimRng::from_seed(0));
@@ -460,7 +460,7 @@ fn a1_sleep_intercourse_drop_idle() {
             let sp = o.spawn.expect("poop");
             assert_eq!((sp.kind, sp.pos, sp.layer), (SpawnKind::Poop, p, Layer::Ground));
             assert_eq!(sp.parent, Entity::from_raw_u32(1).unwrap());
-            assert_eq!(o.stat_once[StatKind::Toilet.index()], -100.0);
+            assert_eq!(o.stat_once[StatKind::Toilet.index()], 100.0);
         }
     }
 
@@ -701,7 +701,7 @@ fn a9_forced_toilet_drops_one_poop() {
     assert!(ch.queue.is_empty(), "queue cleared");
     assert_eq!(ch.last, Some((EAT, Outcome::Canceled)));
 
-    // Frame 3: the drop is due (its timer cut to one frame): one Poop at the creature, Toilet back to 0.
+    // Frame 3: the drop is due (its timer cut to one frame): one Poop at the creature, Toilet back to 100.
     if let Some(Sub::DropPoop { left }) = app.world_mut().get_mut::<ActionChain>(c).unwrap().current.as_mut().map(|r| &mut r.steps[0]) {
         *left = DT;
     }
@@ -711,7 +711,7 @@ fn a9_forced_toilet_drops_one_poop() {
     assert_eq!(spawns[0].kind, SpawnKind::Poop);
     assert_eq!(spawns[0].layer, G);
     assert!(spawns[0].pos.distance(at) < 0.3);
-    assert_eq!(stat(&app, c, StatKind::Toilet), 0.0);
+    assert_eq!(stat(&app, c, StatKind::Toilet), 100.0);
 }
 
 #[test]
@@ -821,13 +821,13 @@ fn a1_stat_costs() {
     let o = pt.update(&fx.input(&path, Vec2::new(2.0, 2.0), Some(goal), DT), &mut SimRng::from_seed(0));
     assert_eq!((o.stat_rate[sat], o.stat_rate[en]), (0.0, 0.0));
 
-    // Bite: each bite costs Energy and adds Toilet, once.
+    // Bite: each bite costs Energy and Toilet, once.
     *fx.food.layers[0].texel_mut(ln_core::Lod::L3, IVec2::new(5, 5)) = 100.0;
     let cell = Vec2::new(0.55, 0.55);
     let mut b = Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: false };
     let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT), &mut SimRng::from_seed(0));
     assert!(o.bite.is_some());
-    assert!(close(o.stat_once[en], -r.bite_energy) && close(o.stat_once[toi], r.bite_toilet));
+    assert!(close(o.stat_once[en], -r.bite_energy) && close(o.stat_once[toi], -r.bite_toilet));
     let o = b.update(&fx.input(&path, Vec2::new(0.6, 0.6), Some(cell), DT), &mut SimRng::from_seed(0));
     assert!(o.bite.is_none() && o.stat_once[en] == 0.0 && o.stat_once[toi] == 0.0, "no bite, no cost");
 
