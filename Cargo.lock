@@ -3618,6 +3618,7 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "bevy_math",
+ "bevy_platform",
  "bevy_tasks",
  "bevy_time",
  "ln_core",

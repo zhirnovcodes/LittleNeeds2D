@@ -1,9 +1,17 @@
 //! Where the pond comes from (spec 5): sessionStorage (after Restart or New Run), else the embedded default.
-//! A reload writes the input to sessionStorage and reloads the page. Browser only.
+//! A reload writes the input to sessionStorage and reloads the page. Browser only. The stored input is tagged with the
+//! embedded one it came from (embedded_tag): after a build with another default, the stored copy is dropped.
 
 use sim::input::{parse_input, species_for, Input, FORMAT, VERSION};
 
 pub const EMBEDDED_INPUT: &str = include_str!("../assets/pond.input.json");
+
+/// A tag of the embedded input: FNV-1a of its text, as hex. Stored next to a saved input, so a build whose default
+/// input changed starts from the new default instead of an old saved copy.
+pub fn embedded_tag() -> String {
+    let h = EMBEDDED_INPUT.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    format!("{h:016x}")
+}
 
 /// The current input, as loaded. Restart reloads it; a new seed clears god_seed first.
 #[derive(bevy::prelude::Resource, Clone)]
@@ -37,6 +45,7 @@ fn reload_browser(text: &str) -> Result<(), String> {
     let w = web_sys::window().ok_or("no window")?;
     let storage = w.session_storage().map_err(js_err)?.ok_or("no sessionStorage")?;
     storage.set_item("ln.input", text).map_err(js_err)?;
+    storage.set_item("ln.input.base", &embedded_tag()).map_err(js_err)?;
     w.location().reload().map_err(js_err)
 }
 
@@ -58,10 +67,12 @@ pub fn session_get(key: &str) -> Option<String> {
     s.get_item(key).ok().flatten()
 }
 
-/// Browser start: sessionStorage["ln.input"] if set and readable, else the embedded default.
+/// Browser start: sessionStorage["ln.input"] if set, readable and saved from this build's embedded input (its tag),
+/// else the embedded default.
 #[cfg(target_arch = "wasm32")]
 pub fn startup_browser() -> Result<Input, String> {
-    if let Some(text) = session_get("ln.input") {
+    let same_base = session_get("ln.input.base").is_some_and(|t| t == embedded_tag());
+    if let Some(text) = session_get("ln.input").filter(|_| same_base) {
         match load_text(&text) {
             Ok(i) => return Ok(i),
             Err(e) => crate::perf::emit(&serde_json::json!({ "stored_input": e }).to_string()),

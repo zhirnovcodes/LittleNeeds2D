@@ -4,7 +4,7 @@ use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::prelude::{Res, ResMut};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition, SystemSet};
-use ln_core::{every_ticks, Lod, TickSet, Transform2, WorldSize};
+use ln_core::{every_speed_ticks, every_ticks, Lod, TickSet, Transform2, WorldSize};
 use lod::{lod_init_system, LodPlugin, LodSettings, LodState, LodTex, LodValue};
 
 use crate::color_map::{color_fill_system, ColorMap, ColourPasses, GrassHide};
@@ -214,12 +214,17 @@ impl Plugin for MapsPlugin {
                     rock_bits_system.in_set(MapsSet::Bake).after(static_index_system),
                     static_raster_system.in_set(MapsSet::Bake).after(rock_bits_system),
                     position_hash_system.in_set(MapsSet::Hash),
-                    (still_index_system, still_todo_system).chain().in_set(MapsSet::Bake).after(static_raster_system),
-                    color_fill_system.in_set(MapsSet::Color),
-                    comfort_map_fill_system.in_set(MapsSet::Comfort).run_if(
+                    // At x2 and above the still maps, the colour, comfort and food are redone every `speed` ticks; the
+                    // changed chunks pile up in the still index meanwhile.
+                    (still_index_system, still_todo_system.run_if(every_speed_ticks(1.0)))
+                        .chain()
+                        .in_set(MapsSet::Bake)
+                        .after(static_raster_system),
+                    color_fill_system.in_set(MapsSet::Color).run_if(every_speed_ticks(1.0)),
+                    comfort_map_fill_system.in_set(MapsSet::Comfort).run_if(every_speed_ticks(1.0)).run_if(
                         every_ticks(self.comfort_every as u64, self.comfort_offset as u64).or_eager(still_look_changed),
                     ),
-                    nutrition_map_fill_system.in_set(MapsSet::Nutrition),
+                    nutrition_map_fill_system.in_set(MapsSet::Nutrition).run_if(every_speed_ticks(1.0)),
                 ),
             );
     }

@@ -6,11 +6,12 @@
       "kill_share": 0.1,
       "check_s": 3.0,
       "life_s": 3.0,
+      "start_grace_s": 10.0,
       "fps_grace_s": 5.0,
       "fps": [
-        { "below": 20.0, "power": 0.5 },
-        { "below": 15.0, "power": 0.8 },
-        { "below": 10.0, "power": 1.0 }
+        { "below": 20.0, "power": 0.5, "chance": 0.15 },
+        { "below": 15.0, "power": 0.8, "chance": 0.3 },
+        { "below": 10.0, "power": 1.0, "chance": 0.6 }
       ],
       "population": [
         { "from": 1000, "chance": 0.2, "power": 0.1 },
@@ -21,35 +22,35 @@
     },
     "creatures": [
       {
-        "count": 120,
+        "count": 590,
         "father": "minnow_father.ron",
         "mother": "minnow_mother.ron",
         "name": "minnow",
         "sex_ratio": null
       },
       {
-        "count": 4,
+        "count": 20,
         "father": "pike_father.ron",
         "mother": "pike_mother.ron",
         "name": "pike",
         "sex_ratio": null
       },
       {
-        "count": 30,
+        "count": 150,
         "father": "carp_father.ron",
         "mother": "carp_mother.ron",
         "name": "carp",
         "sex_ratio": null
       },
       {
-        "count": 40,
+        "count": 200,
         "father": "snail_father.ron",
         "mother": "snail_mother.ron",
         "name": "snail",
         "sex_ratio": null
       },
       {
-        "count": 8,
+        "count": 40,
         "father": "crayfish_father.ron",
         "mother": "crayfish_mother.ron",
         "name": "crayfish",
@@ -249,7 +250,7 @@
       "stats_toilet": 15,
       "vision_scan": 15
     },
-    "lod": { "enabled": true, "zoom_min": 4.0, "zoom_max": 8.0, "screen_px": [1920, 1080] },
+    "lod": { "enabled": true, "zoom_min": 4.0, "zoom_max": 8.0, "screen_px": [1920, 1080], "shift_settle_s": 0.3 },
     "viewport": { "centre": null, "zoom": 4.0 },
     "world": {
       "algae": {
@@ -262,8 +263,8 @@
       "h": 1024,
       "rocks": {
         "size": [
-          6.0,
-          20.0
+          12.0,
+          40.0
         ],
         "spread": 0.03999999910593033
       },

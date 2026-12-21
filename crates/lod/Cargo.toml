@@ -12,10 +12,12 @@ bevy_math = { version = "0.20.1", features = ["serialize"] }
 # Parallel downsample on ComputeTaskPool (single-threaded on wasm, same code).
 bevy_tasks = { version = "0.20.1", default-features = false, features = ["multi_threaded"] }
 serde = { version = "1", features = ["derive"] }
+# Real-time clock for the shift settle delay. "web" gives Instant a performance.now() backend for the browser.
+bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
+# The sim clock's speed, for the speed shift.
+bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-# The clock for tests and the example.
-bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 serde_json = "1"
 
 [[example]]

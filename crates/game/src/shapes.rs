@@ -1,15 +1,18 @@
 //! The pictures of plants and poop. A plant is drawn as scattered 2 x 2 spots and a poop as a ragged blob with notches and
 //! a hole, instead of the full square the simulation uses. Each thing keeps its own random shape: one of 64 pictures, in
 //! one of 8 turns and flips. Only the drawing uses this; the simulation never sees it.
+//!
+//! Close up, the plants of each 64 x 64-cell chunk in view are painted into one picture per grass layer, so the screen
+//! draws two sprites per chunk instead of one per plant: each sprite is a draw call, and WebGL pays for every one.
 
 use bevy::prelude::*;
-use ln_core::{Layer, Render, SimRng};
+use ln_core::{IVec2, Layer, Render, SimRng};
 use maps::cover::fmix32;
 use maps::{BlobShape, StillIndex, TexRect, WorldSize};
 
 use crate::app::{GameSettings, LayerSprite};
 use crate::render_cfg::RenderSettings;
-use crate::statics::{new_image, tint};
+use crate::statics::{grass_shade, new_image, tint};
 use crate::view::View;
 
 /// Pixels per picture side.
@@ -19,8 +22,8 @@ const COUNT: usize = ROW * ROW;
 const ROW: usize = 8;
 /// A picture in the sheet has an empty border of 1 px, so its neighbours never show.
 const CELL: usize = PX + 2;
-/// From this zoom (screen px per cell) plants are drawn one by one; below it they are too small, and the layer textures
-/// show them.
+/// From this zoom (screen px per cell) plants are drawn in their shapes, chunk by chunk; below it they are too small,
+/// and the layer textures show them.
 pub const GRASS_ZOOM: f32 = 2.5;
 
 /// One picture: true where it is painted, row 0 at the top.
@@ -85,11 +88,10 @@ pub fn pick(e: Entity) -> (usize, u32) {
     (h as usize % COUNT, h >> 29)
 }
 
-/// The sheets, and how much of a picture's sixteenths the layer textures need.
+/// The grass pictures, the poop sheet, and how much of a picture's sixteenths the layer textures need.
 #[derive(Resource)]
 pub struct Shapes {
     grass: Vec<Mask>,
-    grass_sheet: Handle<Image>,
     poop_sheet: Handle<Image>,
 }
 
@@ -114,8 +116,7 @@ impl FromWorld for Shapes {
         let mut images = world.resource_mut::<Assets<Image>>();
         let grass: Vec<Mask> = (0..COUNT as u64).map(grass_mask).collect();
         let poop: Vec<Mask> = (0..COUNT as u64).map(poop_mask).collect();
-        let grass_sheet = sheet(&grass, &mut images);
-        Self { grass, grass_sheet, poop_sheet: sheet(&poop, &mut images) }
+        Self { poop_sheet: sheet(&poop, &mut images), grass }
     }
 }
 
@@ -153,15 +154,96 @@ impl Shapes {
     }
 }
 
-/// One of the sprites that show the plants near the view. They are reused for other plants as the view moves.
+/// The sprite of one grass layer of one chunk.
 #[derive(Component)]
 pub struct GrassSprite;
 
-/// What the grass sprites were last set for: the chunks in view, and the index's look_version.
-type Shown = ((i32, i32, i32, i32), u64);
+/// The chunks whose plants look different since their pictures were painted (note_plants adds them every tick).
+#[derive(Resource, Default)]
+pub struct GrassChanged(pub std::collections::HashSet<u32>);
 
-/// Update, after the camera: shows the plants of the chunks in view as sprites when the zoom is close enough, and the
-/// grass layer textures when it is not. Sprites are touched only when the chunks in view or a plant changed.
+/// Cells around a chunk that its pictures also cover: plants whose centre is in the chunk reach this far out.
+const MARGIN: i32 = 8;
+
+/// The two pictures and sprites of a chunk, [LowerGrass, HigherGrass], and the detail (px per cell) they were painted at.
+struct ChunkPic {
+    images: [Handle<Image>; 2],
+    sprites: [Entity; 2],
+    px: u32,
+}
+
+/// Chunk pictures painted per frame at most. A zoom across a detail step or a look change repaints the chunks in view a
+/// few per frame, the old pictures showing until then, instead of all in one frame.
+const PAINTS_PER_FRAME: usize = 3;
+
+/// What the grass sprites show: the pictures of each chunk in view, the spare ones, the picture detail (px per cell) and
+/// the look they were painted with.
+#[derive(Default)]
+pub struct GrassShown {
+    chunks: std::collections::HashMap<u32, ChunkPic>,
+    spare: Vec<ChunkPic>,
+    /// Shown chunks whose plants or look changed since they were painted: repainted within the budget.
+    stale: std::collections::HashSet<u32>,
+    px: u32,
+    look: Option<(f32, f32, f32)>,
+}
+
+/// Picture detail for a zoom: 4 px per cell, 8 from zoom 6. Capped at 8: closer in, the pixel art is only stretched, and a
+/// 16 px picture is four times the painting.
+fn detail(zoom: f32) -> u32 {
+    if zoom < 6.0 { 4 } else { 8 }
+}
+
+impl Shapes {
+    /// Paints a plant's picture over `fp` (cells) into a chunk picture of `side` px whose corner is the cell `at`, with
+    /// `px` px per cell. Its turn and flips come from the entity, as for every shape. Each cell's colour is `shade(cell)`.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_grass(&self, buf: &mut [[u8; 4]], side: usize, at: IVec2, px: u32, e: Entity, fp: TexRect, shade: impl Fn(i32, i32) -> [u8; 4]) {
+        let (pic, turn) = pick(e);
+        let m = &self.grass[pic];
+        let n = fp.w().max(1) as usize * px as usize;
+        let (x0, y0) = ((fp.x0 - at.x) * px as i32, (fp.y0 - at.y) * px as i32);
+        // The colour of the last cell asked for: shade() runs once per cell, not once per pixel.
+        let mut last: Option<((i32, i32), [u8; 4])> = None;
+        for dy in 0..n {
+            let y = y0 + dy as i32;
+            if y < 0 || y >= side as i32 {
+                continue;
+            }
+            for dx in 0..n {
+                let x = x0 + dx as i32;
+                if x < 0 || x >= side as i32 {
+                    continue;
+                }
+                let (mut u, mut v) = (dx * PX / n, dy * PX / n);
+                if turn & 4 != 0 {
+                    (u, v) = (v, PX - 1 - u);
+                }
+                if turn & 1 != 0 {
+                    u = PX - 1 - u;
+                }
+                if turn & 2 != 0 {
+                    v = PX - 1 - v;
+                }
+                if m[v][u] {
+                    let cell = (at.x + x / px as i32, at.y + y / px as i32);
+                    let colour = match last {
+                        Some((c, col)) if c == cell => col,
+                        _ => {
+                            let col = shade(cell.0, cell.1);
+                            last = Some((cell, col));
+                            col
+                        }
+                    };
+                    buf[y as usize * side + x as usize] = colour;
+                }
+            }
+        }
+    }
+}
+
+/// Update, after the camera: close up, shows the plants of the chunks in view as one picture per chunk and grass layer;
+/// from afar, the grass layer textures. A chunk's pictures are painted when it comes into view or a plant in it changed.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn draw_grass(
     mut cmd: Commands,
@@ -173,10 +255,11 @@ pub fn draw_grass(
     settings: Res<RenderSettings>,
     windows: Query<&Window>,
     plants: Query<&Render>,
+    mut images: ResMut<Assets<Image>>,
+    mut changed: ResMut<GrassChanged>,
     mut textures: Query<(&LayerSprite, &mut Visibility), Without<GrassSprite>>,
     mut pool: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<GrassSprite>>,
-    mut ids: Local<Vec<Entity>>,
-    mut last: Local<Option<Shown>>,
+    mut shown: Local<GrassShown>,
 ) {
     let close = view.texel_px >= GRASS_ZOOM;
     for (l, mut v) in &mut textures {
@@ -184,53 +267,129 @@ pub fn draw_grass(
             v.set_if_neq(if close { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
-    let mut used = 0;
-    if close {
-        let Ok(win) = windows.single() else { return };
-        let half = view.size_units(win.resolution.size()) / 2.0;
-        let h = ws.h as f32;
-        let chunk = |v: f32| (v / 64.0).floor() as i32;
-        let (x0, x1) = (chunk(view.centre.x - half.x), chunk(view.centre.x + half.x));
-        let (y0, y1) = (chunk(h - view.centre.y - half.y), chunk(h - view.centre.y + half.y));
-        let now = ((x0, y0, x1, y1), index.look_version);
-        if *last == Some(now) && !game.is_changed() {
-            return;
+    let changed = std::mem::take(&mut changed.0);
+    let hide = |shown: &mut GrassShown, c: u32, pool: &mut Query<(&mut Sprite, &mut Transform, &mut Visibility), With<GrassSprite>>| {
+        if let Some(pic) = shown.chunks.remove(&c) {
+            for id in pic.sprites {
+                if let Ok((_, _, mut v)) = pool.get_mut(id) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+            }
+            shown.spare.push(pic);
         }
-        *last = Some(now);
-        let (upper, _) = crate::control::layer_alphas(game.layer_view, settings.colours.layer_min_alpha);
-        let rect = TexRect { x0: x0 * 64, y0: y0 * 64, x1: (x1 + 1) * 64, y1: (y1 + 1) * 64 };
-        for e in index.chunks_in(rect).flat_map(|c| index.at_home(c)).filter(|e| e.layer.is_grass()) {
-            let Ok(r) = plants.get(e.entity) else { continue };
-            let [red, green, blue, a] = tint(r.color(), e.layer, game.lower_dim);
-            let fade = if e.layer == Layer::HigherGrass { game.weed_alpha * upper } else { 1.0 };
-            let mut sprite = Sprite {
-                color: Color::srgba_u8(red, green, blue, (a as f32 * fade).round() as u8),
-                custom_size: Some(Vec2::splat(e.fp_raw.w() as f32)),
-                ..default()
+    };
+    let Some(win) = windows.single().ok().filter(|_| close) else {
+        for c in shown.chunks.keys().copied().collect::<Vec<_>>() {
+            hide(&mut shown, c, &mut pool);
+        }
+        return;
+    };
+    let px = detail(view.texel_px);
+    if px != shown.px {
+        // Another detail: the shown pictures stay until they are repainted (stale); spares of the old size go.
+        for pic in std::mem::take(&mut shown.spare) {
+            if pic.px == px {
+                shown.spare.push(pic);
+            } else {
+                pic.sprites.into_iter().for_each(|id| cmd.entity(id).despawn());
+            }
+        }
+        shown.px = px;
+    }
+    let half = view.size_units(win.resolution.size()) / 2.0;
+    let h = ws.h as f32;
+    let cells = |a: f32, b: f32| (a.floor() as i32 - MARGIN, b.ceil() as i32 + MARGIN);
+    let (x0, x1) = cells(view.centre.x - half.x, view.centre.x + half.x);
+    let (y0, y1) = cells(h - view.centre.y - half.y, h - view.centre.y + half.y);
+    let in_view: std::collections::HashSet<u32> = index.chunks_in(TexRect { x0, y0, x1, y1 }).collect();
+    let (upper, _) = crate::control::layer_alphas(game.layer_view, settings.colours.layer_min_alpha);
+    let look = (game.lower_dim, game.weed_alpha, upper);
+    let all = shown.look != Some(look);
+    shown.look = Some(look);
+    let gone: Vec<u32> = shown.chunks.keys().copied().filter(|c| !in_view.contains(c)).collect();
+    for c in gone {
+        hide(&mut shown, c, &mut pool);
+        shown.stale.remove(&c);
+    }
+    let restale: Vec<u32> =
+        shown.chunks.iter().filter(|(c, pic)| all || pic.px != px || changed.contains(c)).map(|(c, _)| *c).collect();
+    shown.stale.extend(restale);
+    // Chunks that came into view first (they show nothing yet), then stale ones; at most PAINTS_PER_FRAME.
+    let mut todo_chunks: Vec<u32> = in_view.iter().copied().filter(|c| !shown.chunks.contains_key(c)).collect();
+    todo_chunks.sort_unstable();
+    let mut stale: Vec<u32> = shown.stale.iter().copied().collect();
+    stale.sort_unstable();
+    todo_chunks.extend(stale);
+    todo_chunks.truncate(PAINTS_PER_FRAME);
+    for c in todo_chunks {
+        shown.stale.remove(&c);
+        let area = index.rect(c).expand(MARGIN);
+        let side = area.w() as usize * px as usize;
+        let mut bufs = [vec![[0u8; 4]; side * side], vec![[0u8; 4]; side * side]];
+        let mut todo: Vec<_> = index
+            .at_home(c)
+            .filter(|e| e.layer.is_grass())
+            .filter_map(|e| Some((e, plants.get(e.entity).ok()?)))
+            .map(|(e, r)| (r.order(), pick(e.entity).0, e))
+            .collect();
+        todo.sort_by_key(|(order, pic, ..)| (*order, *pic));
+        for (_, _, e) in todo {
+            let i = (e.layer == Layer::HigherGrass) as usize;
+            let (layer, dim) = (e.layer, game.lower_dim);
+            let shade = |x: i32, y: i32| {
+                let mut c = tint(grass_shade(layer, x, y), layer, dim);
+                c[3] = 255;
+                c
             };
-            let rotation = dress(&mut sprite, &shapes.grass_sheet, e.entity);
-            let f = e.fp_raw;
-            // Between the layer texture (z = its index) and the moving sprites (+0.5), each plant at its own height.
-            let z = e.layer.index() as f32 + 0.05 + (pick(e.entity).0 as f32 + r.order() as f32 * COUNT as f32) / 41_000.0;
-            let place = Transform { translation: Vec3::new((f.x0 + f.x1) as f32 / 2.0, h - (f.y0 + f.y1) as f32 / 2.0, z), rotation, ..default() };
-            match ids.get(used) {
-                Some(&id) => {
-                    if let Ok((mut s, mut t, mut v)) = pool.get_mut(id) {
-                        *s = sprite;
-                        *t = place;
+            shapes.paint_grass(&mut bufs[i], side, IVec2::new(area.x0, area.y0), px, e.entity, e.fp_raw, shade);
+        }
+        let place = |i: usize| {
+            let z = [Layer::LowerGrass, Layer::HigherGrass][i].index() as f32 + 0.05;
+            Transform::from_xyz((area.x0 + area.x1) as f32 / 2.0, h - (area.y0 + area.y1) as f32 / 2.0, z)
+        };
+        let alpha = [1.0, game.weed_alpha * upper];
+        let size = WorldSize { w: side as u32, h: side as u32 };
+        // Its own picture when it has one (repainted in place), else a spare; a picture of another size gets new images.
+        let mut reuse = shown.chunks.remove(&c).or_else(|| shown.spare.pop());
+        if let Some(pic) = reuse.as_mut().filter(|pic| pic.px != px) {
+            pic.images = [0, 1].map(|i| images.add(new_image(size, bufs[i].as_flattened().to_vec())));
+            pic.px = px;
+            for i in 0..2 {
+                if let Ok((mut s, _, _)) = pool.get_mut(pic.sprites[i]) {
+                    s.image = pic.images[i].clone();
+                }
+            }
+        }
+        let pic = match reuse {
+            Some(pic) => {
+                for i in 0..2 {
+                    if let Some(mut img) = images.get_mut(&pic.images[i]) {
+                        img.data = Some(bufs[i].as_flattened().to_vec());
+                    }
+                    if let Ok((mut s, mut t, mut v)) = pool.get_mut(pic.sprites[i]) {
+                        *t = place(i);
+                        if s.color.alpha() != alpha[i] {
+                            s.color = Color::srgba(1.0, 1.0, 1.0, alpha[i]);
+                        }
                         v.set_if_neq(Visibility::Inherited);
                     }
                 }
-                None => ids.push(cmd.spawn((sprite, place, Visibility::Inherited, GrassSprite)).id()),
+                pic
             }
-            used += 1;
-        }
-    } else if last.take().is_none() {
-        return; // already hidden
-    }
-    for &id in &ids[used..] {
-        if let Ok((_, _, mut v)) = pool.get_mut(id) {
-            v.set_if_neq(Visibility::Hidden);
-        }
+            None => {
+                let images = [0, 1].map(|i| images.add(new_image(size, bufs[i].as_flattened().to_vec())));
+                let sprites = [0, 1].map(|i| {
+                    let sprite = Sprite {
+                        image: images[i].clone(),
+                        color: Color::srgba(1.0, 1.0, 1.0, alpha[i]),
+                        custom_size: Some(Vec2::splat(area.w() as f32)),
+                        ..default()
+                    };
+                    cmd.spawn((sprite, place(i), Visibility::Inherited, GrassSprite)).id()
+                });
+                ChunkPic { images, sprites, px }
+            }
+        };
+        shown.chunks.insert(c, pic);
     }
 }

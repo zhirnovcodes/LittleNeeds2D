@@ -1,5 +1,6 @@
-//! Grass: algae (lower-layer food) and weed (higher-layer comfort) as one kind of plant. A plant ages, grows taller
-//! (moving up to HigherGrass when it is tall enough), dies at max_age_s, regrows its nutrition, reproduces onto free
+//! Grass: algae (lower-layer food) and weed (higher-layer comfort) as one kind of plant. A plant ages and grows taller:
+//! it always stands on LowerGrass, and once it is tall enough it also reaches up into HigherGrass (a GrassTop child with
+//! the same outline, colour and comfort, no food). It dies at max_age_s, regrows its nutrition, reproduces onto free
 //! ground next to itself where the soil lets it (soil.rs), and waves: a new TexelCover seed now and then, so its colour is a
 //! speckle. Plants never all update at once: the 64 x 64-cell chunks take turns (chunks_now).
 //! See Documents/crates/sim-grass.html.
@@ -10,9 +11,11 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::bundle::Bundle;
 use bevy_ecs::component::Component;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::lifecycle::Remove;
 use bevy_ecs::observer::On;
-use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Query, Res, ResMut, SystemSet, With};
+use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Query, Res, ResMut, SystemSet, With, Without};
 use bevy_ecs::system::EntityCommands;
 use bevy_ecs::world::EntityWorldMut;
 
@@ -97,10 +100,19 @@ pub fn stage_colour(o: &GrassObj, age_s: f32) -> Rgba8 {
     Rgba8::new(lerp(y.r, d.r), lerp(y.g, d.g), lerp(y.b, d.b), lerp(y.a, d.a))
 }
 
-/// The layer for a height: HigherGrass at or above high_at, else LowerGrass.
-pub fn layer_of(o: &GrassObj, height: f32) -> Layer {
-    if height >= o.high_at { Layer::HigherGrass } else { Layer::LowerGrass }
+/// Whether a plant of this height reaches up into HigherGrass (at or above high_at). Its own entity stays on LowerGrass.
+pub fn is_tall(o: &GrassObj, height: f32) -> bool {
+    height >= o.high_at
 }
+
+/// The part of a tall plant on HigherGrass: a child of the plant (despawned with it) with the plant's footprint, colour,
+/// speckle and comfort, and no food. grass_age keeps it in step with the plant.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct GrassTop;
+
+/// On a plant: its GrassTop, while it has one.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct GrassTopRef(pub Entity);
 
 /// The TexelCover share for a cover fraction (0 to 1), rounded to 0 to 255.
 pub fn cover_share(cover: f32) -> u8 {
@@ -108,12 +120,12 @@ pub fn cover_share(cover: f32) -> u8 {
 }
 
 /// A plant of `kind` at `pos` with footprint side `side` (texels), `age_s` old, its cover seeded with `seed`.
-/// Height and colour follow from the age; the layer from the height. Add `grass_extras` for Edible and ComfortSource
-/// (a bundle cannot hold optional components).
+/// Height and colour follow from the age; it stands on LowerGrass (grass_age adds the top of a tall one). Add
+/// `grass_extras` for Edible and ComfortSource (a bundle cannot hold optional components).
 pub fn grass_bundle(kind: GrassKind, o: &GrassObj, pos: Vec2, side: f32, age_s: f32, seed: u32) -> impl Bundle {
     let height = (o.height.0 + o.height_per_s * age_s).min(o.height.1);
     (
-        Transform2 { pos, size: side, layer: layer_of(o, height), rot: 0.0 },
+        Transform2 { pos, size: side, layer: Layer::LowerGrass, rot: 0.0 },
         Render::new(stage_colour(o, age_s)),
         MapStatic,
         Grass { kind, age_s, height },
@@ -198,11 +210,12 @@ pub fn grass_age(
     tick: Res<SimTick>,
     index: Res<StillIndex>,
     mut m: ResMut<GrassMetrics>,
-    mut plants: Query<(&mut Grass, &mut Transform2, &mut Render, Option<&mut Edible>)>,
+    mut plants: Query<(&mut Grass, &mut Transform2, &mut Render, Option<&mut Edible>, &TexelCover, Option<&ComfortSource>, Option<&GrassTopRef>)>,
+    mut tops: Query<(&mut Transform2, &mut Render, &mut TexelCover), (With<GrassTop>, Without<Grass>)>,
 ) {
     let dt = settings.age_every as f32 / TICK_HZ as f32;
     for e in chunks_now(&index, settings.age_every, tick.0).flat_map(|c| index.at_home(c)) {
-        let Ok((mut g, mut t, mut r, edible)) = plants.get_mut(e.entity) else { continue };
+        let Ok((mut g, mut t, mut r, edible, cover, comfort, top)) = plants.get_mut(e.entity) else { continue };
         let o = &settings.kinds[g.kind.index()];
         let age = g.age_s + dt;
         if age >= o.max_age_s {
@@ -215,15 +228,43 @@ pub fn grass_age(
         g.height = height;
         let side = (t.size + o.size_per_s * dt).min(o.size.1);
         let colour = stage_colour(o, age);
-        let layer = layer_of(o, height);
         if t.size != side {
             t.size = side;
         }
-        if t.layer != layer {
-            t.layer = layer;
-        }
         if r.color() != colour {
             r.set_color(colour);
+        }
+        // A tall plant reaches up into HigherGrass: its top follows its size, colour and speckle.
+        match top.map(|r| r.0) {
+            Some(te) => {
+                if let Ok((mut tt, mut tr, mut tc)) = tops.get_mut(te) {
+                    if tt.size != side {
+                        tt.size = side;
+                    }
+                    if tr.color() != colour {
+                        tr.set_color(colour);
+                    }
+                    if tc.seed != cover.seed {
+                        *tc = *cover;
+                    }
+                }
+            }
+            None if is_tall(o, height) => {
+                let mut top = commands.spawn((
+                    Transform2 { pos: t.pos, size: side, layer: Layer::HigherGrass, rot: t.rot },
+                    Render::new(colour),
+                    MapStatic,
+                    *cover,
+                    GrassTop,
+                    ChildOf(e.entity),
+                ));
+                if let Some(c) = comfort {
+                    top.insert(*c);
+                }
+                let id = top.id();
+                commands.entity(e.entity).insert(GrassTopRef(id));
+            }
+            None => {}
         }
         if let Some(mut food) = edible {
             let max = side * side * o.nutrition_per_texel;
@@ -325,18 +366,22 @@ pub fn grass_seed(
 }
 
 /// Every tick, the plants of the chunks whose turn it is (each plant once per wave_every ticks): a new seed for the
-/// plant's TexelCover, so its painted speckle changes.
+/// plant's TexelCover (and its top's), so its painted speckle changes.
 pub fn grass_wave(
     settings: Res<GrassSettings>,
     tick: Res<SimTick>,
     index: Res<StillIndex>,
     mut m: ResMut<GrassMetrics>,
     mut rng: Local<SimRng>,
-    mut covers: Query<&mut TexelCover, With<Grass>>,
+    mut covers: Query<(&mut TexelCover, Option<&GrassTopRef>), With<Grass>>,
+    mut tops: Query<&mut TexelCover, (With<GrassTop>, Without<Grass>)>,
 ) {
     for e in chunks_now(&index, settings.wave_every, tick.0).flat_map(|c| index.at_home(c)) {
-        if let Ok(mut c) = covers.get_mut(e.entity) {
+        if let Ok((mut c, top)) = covers.get_mut(e.entity) {
             c.seed = rng.next_u32();
+            if let Some(mut tc) = top.and_then(|t| tops.get_mut(t.0).ok()) {
+                *tc = *c;
+            }
             m.waved += 1;
         }
     }

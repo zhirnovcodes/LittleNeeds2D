@@ -132,8 +132,8 @@ error that names its path. `--set group.key=value` changes one value (a list ent
     // sex_ratio: Some(0.5) is optional
   ],
   update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),   // ticks; 30 ticks = 1 sim second
-  bacteria: (enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, fps_grace_s: 5.0,
-    fps: [(below: 20.0, power: 0.5)],                             // the defaults have 3 steps
+  bacteria: (enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, fps_grace_s: 5.0,
+    fps: [(below: 20.0, power: 0.5, chance: 0.15)],                          // the defaults have 3 steps
     population: [(from: 1000, chance: 0.2, power: 0.1)]),         // the defaults have 4 steps
   params: (need_ai: (cancel_margin: 0.2), actions: (flee_dist: 6.0), pathfinding: (budget: 50)),
   score_weights: (survival: 0.30, stability: 0.20, reproduction: 0.15, behaviour: 0.15, performance: 0.20),
@@ -163,8 +163,8 @@ error that names its path. `--set group.key=value` changes one value (a list ent
 - **bacteria** thins out the creatures when the sim is slow or the pond crowded. On by default. At most one lives at a
   time: it removes the DNA of `kill_share × power` of the creatures at once (at random, at least one), lives `life_s`
   more sim seconds and dies. Until then nothing starts another. A creature without DNA dies at its next DNA check,
-  within 10 sim seconds. FPS below 20 / 15 / 10 in one wall second always starts one, with power 0.5 / 0.8 / 1 (not in
-  the first `fps_grace_s` wall seconds). Every `check_s` sim seconds a population of 1000 / 2000 / 4000 / 6000 or more
+  within 10 sim seconds. None starts in the first `start_grace_s` sim seconds of the game. FPS below 20 / 15 / 10 in one wall
+  second starts one with a chance of 15 / 30 / 60% and power 0.5 / 0.8 / 1 (not in the first `fps_grace_s` wall seconds). Every `check_s` sim seconds a population of 1000 / 2000 / 4000 / 6000 or more
   starts one with a chance of 20 / 60 / 80 / 100% and power 0.1 / 0.2 / 0.5 / 1. `fps: []` or `population: []` turns
   that cause off. Every number is a setting. One entry of a list is addressed by its position from 0, for example
   `--set bacteria.population.1.chance=0.4` or `--set bacteria.fps.0.power=0.6`.

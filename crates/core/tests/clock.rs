@@ -208,3 +208,28 @@ fn c3_tick_cap_and_speed() {
     c3_tick_cap(&mut setup_app(1), SimSpeed::X4, 2);
     c3_achieved_speed(&mut setup_app(1));
 }
+
+/// C4, SpeedCadence's promise: with every = 1 it runs every tick; it never waits more than `every` ticks; on a frame's
+/// last tick it runs once half of them have passed. Frames of 2 ticks at every = 4 then each do one pass.
+#[test]
+fn c4_speed_cadence() {
+    use ln_core::SpeedCadence;
+    let mut c = SpeedCadence::default();
+    assert!((1..=6).all(|t| c.due(t, 1, false)), "every = 1: every tick");
+
+    // Frames of 2 ticks, every = 4: one run per frame, on its last tick.
+    let mut c = SpeedCadence::default();
+    let runs: Vec<u64> = (1..=8).filter(|&t| c.due(t, 4, t % 2 == 0)).collect();
+    assert_eq!(runs, vec![1, 4, 6, 8]);
+
+    // Never on the last tick: every 4th tick, the same as tick % 4.
+    let mut c = SpeedCadence::default();
+    let runs: Vec<u64> = (1..=9).filter(|&t| c.due(t, 4, false)).collect();
+    assert_eq!(runs, vec![1, 5, 9]);
+
+    // A frame of 5 ticks: the run at 4 ticks, none on the last tick 1 tick later.
+    let mut c = SpeedCadence::default();
+    assert!(c.due(0, 4, true));
+    let runs: Vec<u64> = (1..=5).filter(|&t| c.due(t, 4, t == 5)).collect();
+    assert_eq!(runs, vec![4]);
+}

@@ -66,7 +66,7 @@ function build(){
  el.innerHTML=`<div class="world"></div><div class="tl"><div class="mb p"><button data-a="menu" aria-label="Menu" aria-expanded="false">${icon('menu')}${mob?'':'Menu'}</button><div class="drop p" hidden><button data-a="new">New Run</button><button data-a="restart">Restart</button></div></div>
  <div class="pb p"><button data-a="play"></button><button data-a="sp-" aria-label="Slower">${icon('slower')}</button><output class="num"></output><button data-a="sp+" aria-label="Faster">${icon('faster')}</button></div></div>
  <div class="fps p"><button data-a="fps"><span class="num"></span><b></b></button><dl hidden></dl></div>
- <div class="wi p"><button data-a="wi" aria-label="World info">${icon('world')}<span class="wt">World</span><span class="x">${icon('up')}</span></button><dl hidden></dl></div>
+ <div class="wi p"><button data-a="wi" aria-label="World info">${icon('world')}<span class="wt">World</span><span class="x">${icon('up')}</span></button><dl hidden></dl><canvas class="pg" width="206" height="48" hidden aria-label="Population over time"></canvas><div class="inf p" role="status" hidden></div></div>
  <div class="mapc">${sl('layer',-1)}<div class="map p"><canvas></canvas></div>${sl('zoom',0)}</div><div class="cp p" hidden></div>`;
  const $=s=>el.querySelector(s),cv=$('.world'),mp=$('.map canvas'),mx=mp.getContext('2d');let skel='';
 
@@ -90,9 +90,19 @@ function build(){
   c.querySelectorAll('.st .bar').forEach((b,i)=>{b.className='bar '+lvl(s.stats[i]);b.firstChild.style.width=s.stats[i]+'%'});
   put($('.nd'),needs(s.needs));c.querySelectorAll('.nd .ur i').forEach((b,i)=>{const u=s.needs[i].urgency+'%';b.style.height=u;b.style.setProperty('--v',u);b.parentNode.title='Urgency '+u})}
  const row=([n,v])=>`<dt>${n}</dt><dd class="num">${v}</dd>`;
+ // Population over time: one point per sim second, thinned to every other point past 300; a restart (time going back) clears it.
+ const pop=[];let infT=-1e9,infC='';
+ function popAdd(t,p){if(pop.length&&t<pop[pop.length-1][0])pop.length=0;if(!pop.length||t>pop[pop.length-1][0]){pop.push([t,p]);if(pop.length>300)for(let i=1;i<pop.length;i++)pop.splice(i,1)}}
+ function popDraw(c){const g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);if(pop.length<2)return;const st=getComputedStyle(c),t0=pop[0][0],t1=pop[pop.length-1][0],max=Math.max(1,...pop.map(q=>q[1]));
+  g.strokeStyle=st.getPropertyValue('--line').trim()||'#555';g.lineWidth=1;g.beginPath();g.moveTo(0,H-.5);g.lineTo(W,H-.5);g.stroke();
+  g.strokeStyle=st.getPropertyValue('--good').trim()||'#6c6';g.lineWidth=2;g.beginPath();pop.forEach(([t,p],i)=>{const x=(t-t0)/Math.max(1,t1-t0)*(W-2)+1,y=H-2-p/max*(H-6);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+  g.fillStyle=st.getPropertyValue('--muted').trim()||'#aaa';g.font='10px sans-serif';g.fillText(String(max),2,10)}
  function show(){const s=state,b=$('[data-a=play]');put(b,icon(s.paused?'play':'pause'));b.setAttribute('aria-label',s.paused?'Play':'Pause');$('.pb output').textContent='\u00d7'+s.speed;
   $('.fps').classList.toggle('open',fpsO);$('.fps button').setAttribute('aria-expanded',fpsO);put($('.fps b'),icon(fpsO?'up':'down'));$('.fps .num').textContent=mob?s.fps+' fps':'FPS: '+s.fps;const f=$('.fps dl');f.hidden=!fpsO;if(fpsO)put(f,s.systems.map(([n,v])=>row([n,v.toFixed(1)+' ms'])).join(''));
   $('.wi').classList.toggle('open',wiO);$('.wi button').setAttribute('aria-expanded',wiO);$('.wt').hidden=$('.wi .x').hidden=!wiO;const w=$('.wi dl');w.hidden=!wiO;if(wiO)put(w,[['Time',`${s.time/60|0}:${String(s.time%60).padStart(2,'0')}`],['Population',s.population],['Births',s.births],['Deaths',s.deaths]].map(row).join(''));
+  // Infection tag: shown while a bacteria lives, and at least 3 s of real time, so a short one at x4 is seen.
+  if(s.infection){infT=performance.now();infC=s.infection}const inf=$('.wi .inf'),on=performance.now()-infT<3000;inf.hidden=!on;if(on)put(inf,`<b>Bacteria infection</b><span>${infC==='slow'?'low FPS':'crowded pond'}</span>`);
+  popAdd(s.time,s.population);const pg=$('.wi .pg');pg.hidden=!wiO;if(wiO)popDraw(pg);
   ctl();cp()}
  const menu=o=>{$('.drop').hidden=!o;$('[data-a=menu]').setAttribute('aria-expanded',o)};
  function dlg(n){const d=document.createElement('div');d.className='dlg';d.innerHTML=`<div class="p" role="dialog" aria-modal="true" aria-label="${n?'New run':'Restart'}"><h4>${n?'Start a new run?':'Restart this run?'}</h4><p>${n?'A new world is made from a random seed. The current run is lost.':'The world starts again from time 0 with the same seed.'}</p><div><button data-a="no">Cancel</button><button class="go" data-a="${n?'newyes':'resyes'}">${n?'New Run':'Restart'}</button></div></div>`;el.append(d);d.querySelector('button').focus()}

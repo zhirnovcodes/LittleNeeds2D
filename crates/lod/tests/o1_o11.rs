@@ -1,7 +1,7 @@
 //! O1–O12: zones of cells, finest level per zone and shift plus the local-index table, fixed texture
 //! sizes, camera moves, wrapped addressing, clamped reads, reductions and full-chain downsampling,
 //! slots, LOD off, shift from zoom, and nesting (viewport ⊆ A ⊆ B ⊆ C, each zone inside the textures of
-//! all its levels) at every zoom, and O12: min_shift sets the finest level.
+//! all its levels) at every zoom, O12: min_shift sets the finest level, and O14: the sim speed coarsens every zone.
 //! Pure calls or at most 3 app frames, fixed set-ups, exact values.
 
 use std::time::Duration;
@@ -14,7 +14,7 @@ use bevy_math::{IVec2, UVec2, Vec2};
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{ColorMask, CorePlugin, Lod, TexRect, WorldSize};
 use lod::{
-    level_used, max_level, resolve_local, shift_of, window_cells, ChunksExposed, LodPlugin, LodSettings, LodSlots, LodState, LodTex, LodValue, Reduce, Viewport, Zone,
+    level_used, max_level, resolve_local, shift_at, shift_of, speed_shift, window_cells, ChunksExposed, LodPlugin, LodSettings, LodSlots, LodState, LodTex, LodValue, Reduce, Viewport, Zone,
 };
 
 /// One tick per app.update(): 33,333,334 ns is just over 1/30 s.
@@ -434,4 +434,23 @@ fn o13_a_map_smaller_than_the_screen_keeps_level_3() {
             assert_eq!(st.hi_at(cell), Lod::L3, "zoom {zoom} cell {cell}");
         }
     }
+}
+
+/// O14: the speed shift. On a 256 x 160 map (shift 0 at x1), x1, x2, x4 and x8 give hi 3, 2, 1, 1 at the centre and the
+/// corners, and level 3 is unused from x2. With LOD off the shift stays 0.
+#[test]
+fn o14_speed_coarsens_every_zone() {
+    let world = WorldSize { w: 256, h: 160 };
+    let s = LodSettings { enabled: true, ..LodSettings::default() };
+    let vp = viewport(128.0, 80.0, s.zoom_min);
+    for (speed, want) in [(1.0, 3u8), (2.0, 2), (4.0, 1), (8.0, 1)] {
+        assert_eq!(shift_at(vp.zoom, speed, &s, world), speed_shift(speed));
+        let st = LodState::build_at(&s, world, &vp, speed);
+        for cell in [IVec2::new(128, 80), IVec2::new(0, 0), IVec2::new(255, 159)] {
+            assert_eq!(st.hi_at(cell), Lod(want), "x{speed} cell {cell}");
+        }
+        assert_eq!(st.levels[3].active, speed < 2.0, "x{speed}");
+    }
+    let off = LodSettings { enabled: false, ..LodSettings::default() };
+    assert_eq!(shift_at(vp.zoom, 4.0, &off, world), 0);
 }

@@ -53,6 +53,8 @@ pub struct UiState {
     pub population: usize,
     pub births: u64,
     pub deaths: u64,
+    /// A bacteria infection lives now: "slow" (started by a low FPS) or "crowd" (by the population). None: none.
+    pub infection: Option<&'static str>,
     pub layer: f32,
     pub world: (u32, u32),
     pub zoom: (f32, f32),

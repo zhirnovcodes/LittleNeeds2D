@@ -2,15 +2,16 @@
 //! and near a rock that changed. Only they are cleared, filled, added up and pushed out, so an empty part of a large
 //! world costs nothing.
 
-use bevy_ecs::prelude::{Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Local, Query, Res, ResMut, With, Without};
 use bevy_ecs::resource::Resource;
-use ln_core::{Lod, TexRect, Transform2, WorldSize};
+use ln_core::{clock_speed, last_tick_of_frame, speed_every, SpeedCadence, Lod, SimTick, TexRect, Transform2, WorldSize};
 use lod::LodState;
 use maps::raster::CHUNK_CELLS;
 use maps::{MapStatic, RasterJobs};
 
 use crate::components::{Dynamic, RigidBody};
 use crate::config::PhysicsConfig;
+use crate::plugin::PHYSICS_DIV;
 use crate::push_out::Coverage;
 
 /// Cells of the coarsest texel. A body changes whole texels of it, and the push reads one texel further.
@@ -20,7 +21,7 @@ const COARSE: i32 = 8;
 pub struct BusyChunks {
     /// What the maps were built with. Everything is redone when it changes.
     seen: Option<(LodState, PhysicsConfig)>,
-    /// Chunks near a moving body, at the last tick.
+    /// Chunks near a moving body, at the last redo.
     moving: Vec<u32>,
     /// Chunks to redo this tick, in cells.
     pub todo: Vec<TexRect>,
@@ -29,6 +30,8 @@ pub struct BusyChunks {
     marked: Vec<bool>,
     /// Largest density of each chunk when it was last redone.
     max: Vec<f32>,
+    /// Rocks changed on ticks without a redo (cells).
+    pending: Vec<TexRect>,
 }
 
 impl BusyChunks {
@@ -88,16 +91,26 @@ pub fn texels_in(st: &LodState, k: Lod, chunk: TexRect) -> Option<TexRect> {
     })
 }
 
-/// Every tick, before the fill: lists the chunks to redo.
+/// Every tick, before the fill: lists the chunks to redo, on the ticks the fill runs. On the others it keeps the
+/// changed rocks for the next one.
 pub fn busy_system(
     cfg: Res<PhysicsConfig>,
     st: Res<LodState>,
     ws: Res<WorldSize>,
     jobs: Res<RasterJobs>,
+    tick: Res<SimTick>,
+    virt: Option<Res<bevy_time::Time<bevy_time::Virtual>>>,
+    fixed: Option<Res<bevy_time::Time<bevy_time::Fixed>>>,
+    mut cadence: Local<SpeedCadence>,
     mut busy: ResMut<BusyChunks>,
     q: Query<&Transform2, (With<Dynamic>, With<RigidBody>, Without<MapStatic>)>,
 ) {
     let (busy, ws) = (&mut *busy, *ws);
+    // The same cadence as the fill's every_speed_ticks(PHYSICS_DIV): fed the same ticks, it gives the same answers.
+    if !cadence.due(tick.0, speed_every(clock_speed(virt.as_deref()), PHYSICS_DIV), last_tick_of_frame(fixed.as_deref())) {
+        busy.pending.extend(jobs.0.iter().map(|(_, r)| *r));
+        return;
+    }
     let (cw, ch) = chunks(ws);
     let n = (cw * ch) as usize;
     let same = busy.marked.len() == n && busy.seen.as_ref().is_some_and(|(s, c)| *s == *st && *c == *cfg);
@@ -112,12 +125,13 @@ pub fn busy_system(
         for c in std::mem::take(&mut busy.moving) {
             busy.add(c);
         }
-        for (_, r) in &jobs.0 {
-            busy.mark(*r, ws);
+        for r in std::mem::take(&mut busy.pending).into_iter().chain(jobs.0.iter().map(|(_, r)| *r)) {
+            busy.mark(r, ws);
         }
     } else {
         busy.seen = Some((st.clone(), *cfg));
         busy.max = vec![0.0; n];
+        busy.pending.clear();
         (0..n as u32).for_each(|c| busy.add(c));
     }
     busy.moving = now;

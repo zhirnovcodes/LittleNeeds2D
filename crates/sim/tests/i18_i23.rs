@@ -134,13 +134,13 @@ fn i19_viewport_reaches_the_maps_and_stays() {
 #[test]
 fn i20_report_and_index_have_the_new_keys() {
     let base = load_scenario(&manifest().join("scenarios/pond.ron")).unwrap();
-    let s = apply_overrides(&base, &sets(&[("run.seconds", "0.1"), ("world.w", "256"), ("world.h", "160")])).unwrap();
+    let s = apply_overrides(&base, &sets(&[("run.seconds", "0.1"), ("run.speed", "1"), ("world.w", "256"), ("world.h", "160")])).unwrap();
     let root = temp_dir("report");
     let out = run_scenario(&s, "i20", Some(&root), &mut |_| {}).unwrap();
     let cells_total = (s.world.w as u64) * (s.world.h as u64);
     assert_eq!(out.report.threads, 1);
     assert!(out.report.lod.enabled);
-    // This world is smaller than the screen, so every cell is at full detail.
+    // This world is smaller than the screen, so at x1 every cell is at full detail.
     assert_eq!(out.report.lod.cells, [0, 0, 0, cells_total]);
 
     let rows = read_index(&root).unwrap();

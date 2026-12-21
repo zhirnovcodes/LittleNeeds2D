@@ -6,6 +6,7 @@
       "kill_share": 0.1,
       "check_s": 3.0,
       "life_s": 3.0,
+      "start_grace_s": 10.0,
       "fps_grace_s": 5.0,
       "fps": [
         { "below": 20.0, "power": 0.5 },

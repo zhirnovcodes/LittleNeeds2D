@@ -236,7 +236,8 @@ pub fn density_raster_system(
     }
 }
 
-/// Every tick: DensityMap[k] = StaticBase.density[k] + MovingDensity[k] in the busy chunks, on every active level.
+/// Every tick: DensityMap[k] = StaticBase.density[k] + MovingDensity[k] in the busy chunks, on every active level. Raises
+/// DensityMap.version and lists the busy chunks in DensityMap.changed.
 pub fn density_sum_system(
     st: Res<LodState>,
     busy: Res<BusyChunks>,
@@ -244,6 +245,9 @@ pub fn density_sum_system(
     moving: Res<MovingDensity>,
     mut map: ResMut<DensityMap>,
 ) {
+    map.version += 1;
+    map.changed.clear();
+    map.changed.extend_from_slice(&busy.todo);
     for c in 0..2 {
         for (&chunk, k) in busy.todo.iter().flat_map(|r| Lod::ALL.map(|k| (r, k))) {
             let Some(r) = texels_in(&st, k, chunk) else { continue };

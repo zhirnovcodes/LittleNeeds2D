@@ -18,6 +18,19 @@ const fn r(min: f32, max: f32) -> Elem {
 const fn p(n: u16) -> Elem {
     Elem::Pick { n }
 }
+const fn fixed(n: u16) -> Elem {
+    Elem::Fixed { n }
+}
+
+/// A body's layer from its gene: Ground or Crowd only (creatures never live on a grass layer). A grass value, which
+/// only an old file can hold, goes to the collision layer of its group.
+pub fn body_layer(v: f32) -> Layer {
+    match Layer::from_index(pick(v, 4) as u8).unwrap_or(Layer::Ground) {
+        Layer::LowerGrass => Layer::Ground,
+        Layer::HigherGrass => Layer::Crowd,
+        l => l,
+    }
+}
 
 const STATS: [StatKind; 7] = [
     StatKind::Satiety,
@@ -85,7 +98,8 @@ fn repair_colour(f: &mut [f32; 16], at: usize) {
 
 // ---- bio, body, vision, render, rates -----------------------------------------------------------
 
-/// Bio and Transform2: speeds, metabolism, recovery, the body size in texels and the layer.
+/// Bio and Transform2: speeds, metabolism, recovery, the body size in texels and the layer (Fixed: a species trait,
+/// never mutated; Ground or Crowd, see body_layer).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BioGene {
     pub max_speed: f32,
@@ -97,7 +111,7 @@ pub struct BioGene {
 
 impl Gene for BioGene {
     const KIND: ChainKind = ChainKind::Bio;
-    const LAYOUT: [Elem; 16] = pad([r(0.1, 5.0), r(0.2, 3.0), r(0.2, 3.0), r(1.0, 60.0), p(4)]);
+    const LAYOUT: [Elem; 16] = pad([r(0.1, 5.0), r(0.2, 3.0), r(0.2, 3.0), r(1.0, 60.0), fixed(4)]);
     fn to_mat(&self) -> Mat4 {
         pack(&[self.max_speed, self.metabolism, self.recovery, self.size, self.layer.index() as f32])
     }
@@ -108,7 +122,7 @@ impl Gene for BioGene {
             metabolism: f[1],
             recovery: f[2],
             size: f[3],
-            layer: Layer::from_index(pick(f[4], 4) as u8).unwrap_or(Layer::Ground),
+            layer: body_layer(f[4]),
         }
     }
 }

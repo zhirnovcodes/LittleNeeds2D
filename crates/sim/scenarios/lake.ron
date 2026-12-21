@@ -29,7 +29,7 @@
     update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),
     // The lake always runs below 20 FPS on one thread, so here only the population starts a bacteria.
     bacteria: (
-        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, fps_grace_s: 5.0,
+        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, fps_grace_s: 5.0,
         fps: [],
         population: [
             (from: 1000, chance: 0.2, power: 0.1),

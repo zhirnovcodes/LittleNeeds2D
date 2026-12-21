@@ -316,6 +316,7 @@ pub fn record_tick(world: &mut World) {
     let known = world.query::<&Species>().iter(world).count() as u64
         + world.query_filtered::<(), With<Rock>>().iter(world).count() as u64
         + world.query::<&Grass>().iter(world).count() as u64
+        + world.query_filtered::<(), With<crate::grass::GrassTop>>().iter(world).count() as u64
         + world.query_filtered::<(), With<Corpse>>().iter(world).count() as u64
         + world.query_filtered::<(), With<Poop>>().iter(world).count() as u64
         + world.query::<&Dna>().iter(world).count() as u64;

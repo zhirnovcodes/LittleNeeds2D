@@ -149,6 +149,55 @@ pub fn every_ticks(n: u64, offset: u64) -> impl FnMut(Res<SimTick>) -> bool + Cl
     move |t: Res<SimTick>| t.0 % n == offset % n
 }
 
+/// Ticks between two runs of work that can skip ticks at high speed: the speed divided by `div`, at least 1 (with div 1:
+/// every 4th tick at x4, every tick at x1 and below). Its cost per second then stays near that at x1 or x`div`.
+pub fn speed_every(speed: f64, div: f64) -> u64 {
+    (speed / div).floor().max(1.0) as u64
+}
+
+/// The speed the clock runs at: Time<Virtual>'s relative speed (the game's buttons and the sim's run.speed both set it).
+pub fn clock_speed(virt: Option<&Time<Virtual>>) -> f64 {
+    virt.map_or(1.0, |v| v.relative_speed_f64())
+}
+
+/// Is the running tick the frame's last: what is left of the frame's time is less than one tick. Outside a fixed
+/// loop (no Time<Fixed>) every tick counts as the last.
+pub fn last_tick_of_frame(fixed: Option<&Time<Fixed>>) -> bool {
+    fixed.is_none_or(|f| f.overstep() < f.timestep())
+}
+
+/// When work that skips ticks at high speed runs. It runs when `every` ticks have passed since its last run, and also
+/// on a frame's last tick once half of them have passed. So a frame of 2 ticks at x4 does one pass, not one pass on
+/// every other frame, and frames cost about the same. Every system on the same cadence keeps its own copy: they all
+/// see the same ticks, so they agree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpeedCadence {
+    last_run: Option<u64>,
+}
+
+impl SpeedCadence {
+    /// Called once per tick: should the work run on `tick`. With every = 1 it runs on every tick.
+    pub fn due(&mut self, tick: u64, every: u64, last_of_frame: bool) -> bool {
+        let since = self.last_run.map_or(u64::MAX, |r| tick.saturating_sub(r));
+        let run = every <= 1 || since >= every || (last_of_frame && since >= every.div_ceil(2));
+        if run {
+            self.last_run = Some(tick);
+        }
+        run
+    }
+}
+
+/// Run condition: SpeedCadence with every = speed_every(clock speed, div). The work sees the world as it was up to
+/// speed_every - 1 ticks ago, so behaviour at high speed differs a little from x1.
+pub fn every_speed_ticks(
+    div: f64,
+) -> impl FnMut(Res<SimTick>, Option<Res<Time<Virtual>>>, Option<Res<Time<Fixed>>>) -> bool + Clone {
+    let mut c = SpeedCadence::default();
+    move |t: Res<SimTick>, v: Option<Res<Time<Virtual>>>, f: Option<Res<Time<Fixed>>>| {
+        c.due(t.0, speed_every(clock_speed(v.as_deref()), div), last_tick_of_frame(f.as_deref()))
+    }
+}
+
 /// Time-slicing: an entity does its work on 1 tick in k.
 pub const fn in_slice(entity_index: u32, k: u32, tick: u64) -> bool {
     (entity_index % k) as u64 == tick % k as u64

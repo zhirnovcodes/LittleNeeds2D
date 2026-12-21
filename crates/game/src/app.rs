@@ -67,13 +67,14 @@ impl Plugin for GamePlugin {
             .init_resource::<LookCache>()
             .init_resource::<Shapes>()
             .init_resource::<PlantChanges>()
+            .init_resource::<crate::shapes::GrassChanged>()
             .init_resource::<select::Selected>()
             .init_resource::<bridge::SendNow>()
             .init_resource::<PerfState>()
             .add_plugins(crate::perf::TimesPlugin)
             .add_systems(Startup, (setup_scene, setup_camera, start_speed).chain())
             .add_systems(PreUpdate, bridge::commands.before(apply_controls))
-            .add_systems(FixedUpdate, note_plants.after(maps::MapsSet::Color).before(maps::MapsSet::Comfort))
+            .add_systems(FixedUpdate, note_plants.run_if(ln_core::every_speed_ticks(1.0)).after(maps::MapsSet::Color).before(maps::MapsSet::Comfort))
             .add_systems(FixedFirst, store_prev.before(count_tick))
             .add_systems(
                 PostUpdate,

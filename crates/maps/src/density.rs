@@ -1,7 +1,7 @@
 //! Definitions only. Physics writes these maps (its own passes, at level 3 for now); maps never fills them.
 
 use bevy_ecs::resource::Resource;
-use ln_core::LayerGroup;
+use ln_core::{LayerGroup, TexRect};
 use lod::{LodState, LodTex};
 
 /// The two collision layers. Index 0 Ground, 1 Crowd.
@@ -24,12 +24,19 @@ pub fn collision_of(g: LayerGroup) -> CollisionLayer {
 #[derive(Resource)]
 pub struct DensityMap {
     pub layers: [LodTex<f32>; 2],
+    /// Raised by the writer each time it redoes part of the map. 0: the writer does not report its changes, so a
+    /// reader has to look at all of it.
+    pub version: u64,
+    /// The cells (whole chunks, every level) the writer redid at `version`.
+    pub changed: Vec<TexRect>,
 }
 
 impl DensityMap {
     pub fn new(st: &LodState) -> Self {
         Self {
             layers: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
+            version: 0,
+            changed: Vec::new(),
         }
     }
 }

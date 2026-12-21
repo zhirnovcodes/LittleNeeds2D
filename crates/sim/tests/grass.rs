@@ -7,7 +7,7 @@ use bevy_ecs::world::World;
 use bevy_time::TimePlugin;
 use ln_core::{texel_centre, CorePlugin, IVec2, Layer, Lod, Render, SimRng, Transform2, Vec2};
 use maps::{cover_hit, ColorMap, MapStatic, MapsPlugin, Presence32, StillIndex, TexelCover, WorldSize};
-use sim::grass::{chunks_now, grass_bundle, grass_extras, stage_colour, Grass, GrassKind, GrassMetrics, GrassPlugin};
+use sim::grass::{chunks_now, grass_bundle, grass_extras, stage_colour, Grass, GrassKind, GrassTop, GrassTopRef, GrassMetrics, GrassPlugin};
 use sim::scenario::{apply_overrides, load_scenario, Scatter, Scenario, SoilCfg};
 use sim::soil::Soil;
 use sim::tuning::GrassObj;
@@ -98,7 +98,8 @@ fn g1_removed_sim_regrow_is_an_error() {
 
 #[test]
 fn g2_aging_follows_the_formulas() {
-    // Every tick is one run of 1/30 s. Height grows 0.5 per run, high_at 1: HigherGrass from the second run.
+    // Every tick is one run of 1/30 s. Height grows 0.5 per run, high_at 0.75: tall from the second run. A tall plant stays
+    // on LowerGrass and gets a top on HigherGrass with its size and colour; the top goes with the plant.
     let dt = 1.0f32 / 30.0;
     let o = GrassObj {
         size: (2.0, 6.0),
@@ -121,12 +122,23 @@ fn g2_aging_follows_the_formulas() {
         let t = *app.world().get::<Transform2>(e).unwrap();
         assert!((t.size - (2.0 + 0.1 * k as f32)).abs() < 1e-4, "side {}", t.size);
         assert_eq!(app.world().get::<Render>(e).unwrap().color(), stage_colour(&o, g.age_s));
-        let want = if k == 1 { Layer::LowerGrass } else { Layer::HigherGrass };
-        assert_eq!(t.layer, want, "layer after run {k}");
+        assert_eq!(t.layer, Layer::LowerGrass, "the plant stays on the ground, run {k}");
+        let top = app.world().get::<GrassTopRef>(e).map(|r| r.0);
+        if k == 1 {
+            assert!(top.is_none(), "not tall yet");
+        } else {
+            let top = top.expect("a tall plant has a top");
+            let tt = *app.world().get::<Transform2>(top).unwrap();
+            assert_eq!((tt.pos, tt.size, tt.layer), (t.pos, t.size, Layer::HigherGrass));
+            assert_eq!(app.world().get::<Render>(top).unwrap().color(), stage_colour(&o, g.age_s));
+            assert!(app.world().get::<GrassTop>(top).is_some());
+        }
     }
+    let top = app.world().get::<GrassTopRef>(e).unwrap().0;
     // Run 3 passes max_age_s: the plant is despawned, and counted as old, not as eaten.
     ticks(&mut app, 1);
     assert!(app.world().get::<Grass>(e).is_none(), "the plant must be despawned at max_age_s");
+    assert!(app.world().get_entity(top).is_err(), "its top goes with it");
     let m = app.world().resource::<GrassMetrics>();
     assert_eq!((m.died_old, m.eaten), (1, 0));
 }

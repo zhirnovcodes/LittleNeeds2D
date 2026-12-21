@@ -159,11 +159,14 @@ pub struct LodCfg {
     pub zoom_max: f32,
     /// The game's fixed screen, in px (each side 64 to 8192).
     pub screen_px: (u32, u32),
+    /// Real seconds a new detail shift must stay wanted before it is used (the game: 0.3, so a zoom rebuilds the maps
+    /// once when it stops). 0: at once.
+    pub shift_settle_s: f32,
 }
 
 impl Default for LodCfg {
     fn default() -> Self {
-        Self { enabled: false, zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080) }
+        Self { enabled: false, zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080), shift_settle_s: 0.0 }
     }
 }
 
@@ -436,6 +439,7 @@ impl Scenario {
             screen_px: bevy_math::UVec2::new(sx, sy),
             chunk: d.chunk,
             min_shift: d.min_shift,
+            shift_settle_s: self.lod.shift_settle_s.max(0.0),
         }
     }
 

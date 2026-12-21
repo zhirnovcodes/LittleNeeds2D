@@ -28,8 +28,8 @@
     ],
     update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),
     bacteria: (
-        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, fps_grace_s: 5.0,
-        fps: [(below: 20.0, power: 0.5), (below: 15.0, power: 0.8), (below: 10.0, power: 1.0)],
+        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, fps_grace_s: 5.0,
+        fps: [(below: 20.0, power: 0.5, chance: 0.15), (below: 15.0, power: 0.8, chance: 0.3), (below: 10.0, power: 1.0, chance: 0.6)],
         population: [
             (from: 1000, chance: 0.2, power: 0.1),
             (from: 2000, chance: 0.6, power: 0.2),

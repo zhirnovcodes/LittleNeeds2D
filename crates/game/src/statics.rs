@@ -28,16 +28,90 @@ pub fn tint(c: Rgba8, layer: Layer, lower_dim: f32) -> [u8; 4] {
     }
 }
 
-/// The grey of one rock cell: the rock colour's mean, times 0.6..1.4 from two octaves of Perlin noise of the cell (broad
-/// patches every 24 cells, a fine grain every 4), so every rock is mottled and no two look alike. Fixed by position:
-/// painted once with the picture. The top of a tall rock (Crowd) is a third lighter than its foot.
+/// Texels per side of the shade texture: one small tiling Perlin texture, baked once, that rocks and grass both sample.
+pub const SHADE_SIDE: usize = 64;
+
+/// Integer hash of a lattice point, wrapped to `period` so the texture tiles.
+fn lattice(x: i32, y: i32, period: i32) -> u32 {
+    let (x, y) = (x.rem_euclid(period) as u32, y.rem_euclid(period) as u32);
+    let mut h = x.wrapping_mul(0x8da6_b343) ^ y.wrapping_mul(0xd816_3841) ^ 0x2545_f491;
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^ (h >> 16)
+}
+
+/// Tiling 2D Perlin noise at p (in lattice units), period `period` lattice cells.
+fn tiled_perlin(p: Vec2, period: i32) -> f32 {
+    let g = |h: u32, dx: f32, dy: f32| {
+        let a = (h & 15) as f32 * std::f32::consts::TAU / 16.0;
+        a.cos() * dx + a.sin() * dy
+    };
+    let (fx, fy) = (p.x.floor(), p.y.floor());
+    let (ix, iy) = (fx as i32, fy as i32);
+    let (dx, dy) = (p.x - fx, p.y - fy);
+    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v) = (fade(dx), fade(dy));
+    let n00 = g(lattice(ix, iy, period), dx, dy);
+    let n10 = g(lattice(ix + 1, iy, period), dx - 1.0, dy);
+    let n01 = g(lattice(ix, iy + 1, period), dx, dy - 1.0);
+    let n11 = g(lattice(ix + 1, iy + 1, period), dx - 1.0, dy - 1.0);
+    let a = n00 + (n10 - n00) * u;
+    let b = n01 + (n11 - n01) * u;
+    a + (b - a) * v
+}
+
+/// The shade texture, baked on first use: SHADE_SIDE² values in -1..=1, two octaves (a lattice cell every 16 and every 4
+/// texels), stretched so the largest magnitude is 1. It tiles, so any position, scale and turn can sample it.
+fn shade_texture() -> &'static [f32] {
+    static TEX: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    TEX.get_or_init(|| {
+        let n = SHADE_SIDE as i32;
+        let mut v: Vec<f32> = (0..n * n)
+            .map(|i| {
+                let p = Vec2::new((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+                0.7 * tiled_perlin(p / 16.0, n / 16) + 0.3 * tiled_perlin(p / 4.0, n / 4)
+            })
+            .collect();
+        let max = v.iter().fold(1e-6f32, |m, x| m.max(x.abs()));
+        v.iter_mut().for_each(|x| *x /= max);
+        v
+    })
+}
+
+/// The shade texture at a cell: the cell turned by `turn` radians and divided by `cells` (cells per texel), nearest texel,
+/// wrapped. -1..=1.
+pub fn shade_at(x: i32, y: i32, cells: f32, turn: f32) -> f32 {
+    let p = Vec2::from_angle(turn).rotate(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) / cells;
+    let n = SHADE_SIDE as i32;
+    let (tx, ty) = ((p.x.floor() as i32).rem_euclid(n), (p.y.floor() as i32).rem_euclid(n));
+    shade_texture()[(ty * n + tx) as usize]
+}
+
+/// Rocks read the shade texture at 3 cells per texel, unturned.
+const ROCK_CELLS: f32 = 3.0;
+/// Grass reads the same texture at 2 cells per texel, turned 37 degrees, so its patches do not line up with the rocks'.
+const GRASS_CELLS: f32 = 2.0;
+const GRASS_TURN: f32 = 0.6458;
+
+/// The grey of one rock cell: the rock colour's mean, times 0.65..1.35 from the shade texture, so every rock is mottled
+/// in patches of a few cells. Fixed by position: painted once with the picture. The top of a tall rock (Crowd) is a
+/// third lighter than its foot.
 pub fn rock_shade(c: Rgba8, layer: Layer, x: i32, y: i32) -> Rgba8 {
-    let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-    let n = 0.7 * maps::perlin2(p / 24.0) + 0.3 * maps::perlin2(p / 4.0 + Vec2::splat(31.7));
     let top = if layer == Layer::Crowd { 1.3 } else { 1.0 };
-    let k = (1.0 + 0.6 * n).clamp(0.6, 1.4) * top;
+    let k = (1.0 + 0.35 * shade_at(x, y, ROCK_CELLS, 0.0)) * top;
     let g = ((c.r as f32 + c.g as f32 + c.b as f32) / 3.0 * k).round().clamp(0.0, 255.0) as u8;
     Rgba8::new(g, g, g, c.a)
+}
+
+/// The colour of one grass cell: a dark green, 0.65..1.35 as bright by the same shade texture as the rocks at another
+/// scale and turn, whatever the kind or age; the part of a tall plant on HigherGrass a quarter lighter. Display only: the
+/// sim and vision keep the plants' own colours.
+pub fn grass_shade(layer: Layer, x: i32, y: i32) -> Rgba8 {
+    const BASE: (f32, f32, f32) = (28.0, 88.0, 36.0);
+    let top = if layer == Layer::HigherGrass { 1.25 } else { 1.0 };
+    let k = (1.0 + 0.35 * shade_at(x, y, GRASS_CELLS, GRASS_TURN)) * top;
+    let c = |v: f32| (v * k).round().clamp(0.0, 255.0) as u8;
+    Rgba8::new(c(BASE.0), c(BASE.1), c(BASE.2), 255)
 }
 
 /// Paints the rocks of one layer into its picture, in greys by position (rock_shade). A rock with a BlobShape paints
@@ -81,11 +155,11 @@ fn paint_plants(
     let mut plants: Vec<_> =
         index.touching(chunk).filter(|e| e.layer == layer).filter_map(|e| Some((e, colours.get(e.entity).ok()?))).collect();
     plants.sort_by_key(|(_, r)| r.order());
-    for (e, r) in plants {
-        let px = tint(r.color(), layer, lower_dim);
+    for (e, _) in plants {
         let f = e.fp_raw;
         let seen = TexRect { x0: f.x0.max(area.x0), y0: f.y0.max(area.y0), x1: f.x1.min(area.x1), y1: f.y1.min(area.y1) };
         for (x, y) in seen.cells() {
+            let px = tint(grass_shade(layer, x, y), layer, lower_dim);
             let at = &mut buf[y as usize * w + x as usize];
             *at = over(px, shapes.grass_share(e.entity, f.w(), x - f.x0, y - f.y0), *at);
         }
@@ -143,10 +217,11 @@ impl PlantChanges {
 }
 
 /// Every tick, after the maps listed the chunks they redo: remembers those whose look changed.
-pub fn note_plants(still: Res<StillMaps>, mut changes: ResMut<PlantChanges>) {
+pub fn note_plants(still: Res<StillMaps>, mut changes: ResMut<PlantChanges>, mut sprites: ResMut<crate::shapes::GrassChanged>) {
     for &(c, what) in &still.todo {
         if what & LOOK != 0 {
             changes.add(c);
+            sprites.0.insert(c);
         }
     }
 }

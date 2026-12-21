@@ -8,7 +8,7 @@ pub mod state;
 pub mod tex;
 
 pub use plugin::{lod_camera_system, lod_init_system, LodPlugin};
-pub use settings::{max_level, resolve_local, shift_of, window_cells, world_cells, LodSettings, Viewport, Zone};
+pub use settings::{max_level, resolve_local, shift_at, shift_of, speed_shift, window_cells, world_cells, LodSettings, Viewport, Zone};
 pub use slots::LodSlots;
 pub use state::{centred_rect, level_used, sizes_chunks, zone_rects, ChunksExposed, LevelWindow, LodState};
 pub use tex::{LodTex, LodValue, Reduce};

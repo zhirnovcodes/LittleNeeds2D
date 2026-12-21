@@ -5,9 +5,10 @@ use bevy_ecs::message::MessageWriter;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::{Local, Res, ResMut};
 use bevy_math::IVec2;
-use ln_core::{count_tick, Lod, TexRect, WorldSize};
+use bevy_time::{Time, Virtual};
+use ln_core::{clock_speed, count_tick, Lod, TexRect, WorldSize};
 
-use crate::settings::{shift_of, LodSettings, Viewport};
+use crate::settings::{shift_at, LodSettings, Viewport};
 use crate::state::{placement, zone_rects, ChunksExposed, LodState};
 
 /// Inserts LodSettings, Viewport (init_resource, so a host's value wins), LodState and the
@@ -63,22 +64,29 @@ pub fn lod_init_system(
     }
 }
 
+/// The shift wanted but not used yet, and since when (real time). See LodSettings::shift_settle_s.
+#[derive(Default)]
+pub struct Settle(Option<(u8, bevy_platform::time::Instant)>);
+
 /// Remembers the inputs of the last build. The first run records them without rebuilding,
 /// because lod_init_system already built from the same resources.
 #[derive(Default)]
 pub struct BuiltFrom(Option<(LodSettings, WorldSize)>);
 
-/// Moves the level textures to the viewport and sets the shift from the zoom. Runs in FixedFirst,
+/// Moves the level textures to the viewport and sets the shift from the zoom and the sim speed (speed_shift). Runs in FixedFirst,
 /// before the maps fill. A level that turns on, or every used level when the shift changes (each
 /// zone's hi changed), is exposed whole; a move exposes only the newly covered chunks.
 pub fn lod_camera_system(
     settings: Res<LodSettings>,
     world: Res<WorldSize>,
     vp: Res<Viewport>,
+    virt: Option<Res<Time<Virtual>>>,
     mut state: ResMut<LodState>,
     mut built: Local<BuiltFrom>,
+    mut settle: Local<Settle>,
     mut out: MessageWriter<ChunksExposed>,
 ) {
+    let speed = clock_speed(virt.as_deref());
     let changed = match &built.0 {
         None => false,
         Some((s, w)) => s != &*settings || w != &*world,
@@ -88,7 +96,7 @@ pub fn lod_camera_system(
     }
     if changed {
         let generation = state.generation + 1;
-        *state = LodState::build(&settings, *world, &vp);
+        *state = LodState::build_at(&settings, *world, &vp, speed);
         state.generation = generation;
         for lod in Lod::ALL {
             if state.levels[lod.0 as usize].active {
@@ -99,13 +107,33 @@ pub fn lod_camera_system(
     }
 
     let chunk = state.chunk as i32;
-    let shift = if settings.enabled { shift_of(vp.zoom, &settings, *world) } else { 0 };
+    let want = shift_at(vp.zoom, speed, &settings, *world);
+    // A new shift is used once it has been wanted for shift_settle_s; meanwhile the old one stays.
+    let shift = if want == state.shift || settings.shift_settle_s <= 0.0 {
+        settle.0 = None;
+        want
+    } else {
+        match settle.0 {
+            Some((s, since)) if s == want => {
+                if since.elapsed().as_secs_f32() >= settings.shift_settle_s {
+                    settle.0 = None;
+                    want
+                } else {
+                    state.shift
+                }
+            }
+            _ => {
+                settle.0 = Some((want, bevy_platform::time::Instant::now()));
+                state.shift
+            }
+        }
+    };
     let shift_changed = shift != state.shift;
     state.shift = shift;
     state.zone_rects = zone_rects(&settings, *world, &vp);
     for lod in Lod::ALL {
         let i = lod.0 as usize;
-        let (active, origin) = placement(&settings, *world, &vp, lod);
+        let (active, origin) = placement(&settings, *world, &vp, lod, shift);
         let size = state.levels[i].size_chunks.as_ivec2();
         let win = &mut state.levels[i];
         if !active {

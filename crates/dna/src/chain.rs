@@ -147,6 +147,8 @@ pub enum Elem {
     Real { min: f32, max: f32 },
     /// An integer 0..n stored as a float: an enum, a bool, an id or a bitmask index.
     Pick { n: u16 },
+    /// Like Pick, but a trait of the species: taken from a parent, never changed by an anomaly (a body's layer).
+    Fixed { n: u16 },
     /// A fresh random u16 for every child, never mixed (a look variant). Stored as a float.
     Choice,
     /// Not used; stays 0.

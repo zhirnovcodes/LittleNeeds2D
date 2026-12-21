@@ -8,7 +8,7 @@ use bevy_ecs::resource::Resource;
 use bevy_math::{IVec2, UVec2};
 use ln_core::{to_texel, Lod, TexRect, WorldSize};
 
-use crate::settings::{max_level, resolve_local, shift_of, window_cells, LodSettings, Viewport, Zone};
+use crate::settings::{max_level, resolve_local, shift_at, window_cells, LodSettings, Viewport, Zone};
 
 /// One level's window, in whole chunks.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,17 +100,17 @@ pub fn level_used(lod: Lod, shift: u8) -> bool {
     lod.0 == 0 || lod.0 as i32 <= 3 - shift as i32
 }
 
-/// (active, origin in chunks) of one level for the current viewport. The origin is the camera's
+/// (active, origin in chunks) of one level for the current viewport and shift. The origin is the camera's
 /// chunk minus half the size, clamped into the world (the same rule as the zone rects, so a zone is
 /// inside the textures of its levels). It is kept on the camera even when the level is unused.
-pub fn placement(s: &LodSettings, world: WorldSize, vp: &Viewport, lod: Lod) -> (bool, IVec2) {
+pub fn placement(s: &LodSettings, world: WorldSize, vp: &Viewport, lod: Lod, shift: u8) -> (bool, IVec2) {
     if !s.enabled {
         return (lod.0 == 3, IVec2::ZERO);
     }
     let chunk = s.chunk as i32;
     let size = sizes_chunks(s, world)[lod.0 as usize].as_ivec2();
     let world_chunks = UVec2::new(world.w.div_ceil(s.chunk), world.h.div_ceil(s.chunk)).as_ivec2();
-    let active = level_used(lod, shift_of(vp.zoom, s, world));
+    let active = level_used(lod, shift);
     let c = to_texel(vp.centre);
     let origin = IVec2::new(
         (c.x.div_euclid(chunk) - size.x / 2).clamp(0, (world_chunks.x - size.x).max(0)),
@@ -120,13 +120,19 @@ pub fn placement(s: &LodSettings, world: WorldSize, vp: &Viewport, lod: Lod) -> 
 }
 
 impl LodState {
-    /// Pure. Sizes from the settings and world; active and origin from the viewport.
+    /// Pure. Sizes from the settings and world; active and origin from the viewport, at x1.
     pub fn build(s: &LodSettings, world: WorldSize, vp: &Viewport) -> Self {
+        Self::build_at(s, world, vp, 1.0)
+    }
+
+    /// As build, at a sim speed (speed_shift).
+    pub fn build_at(s: &LodSettings, world: WorldSize, vp: &Viewport, speed: f64) -> Self {
+        let shift = shift_at(vp.zoom, speed, s, world);
         let sizes = sizes_chunks(s, world);
         let mut levels: [LevelWindow; 4] = Default::default();
         for lod in Lod::ALL {
             let i = lod.0 as usize;
-            let (active, origin) = placement(s, world, vp, lod);
+            let (active, origin) = placement(s, world, vp, lod, shift);
             levels[i] = LevelWindow {
                 origin_chunk: origin,
                 size_chunks: sizes[i],
@@ -138,7 +144,7 @@ impl LodState {
             world,
             chunk: s.chunk,
             enabled: s.enabled,
-            shift: if s.enabled { shift_of(vp.zoom, s, world) } else { 0 },
+            shift,
             zone_rects: zone_rects(s, world, vp),
             generation: 0,
         }

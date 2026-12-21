@@ -4,7 +4,7 @@ A* on a coarse nav grid of 4 x 4-texel nodes built from `maps`' `DensityMap`. Co
 
 ## Systems and sets
 
-`PathSet::Nav` (`build_nav_system`, refreshes rows `row % nav_every == tick % nav_every`) then `PathSet::Queue` (`queue_system`) then `PathSet::Solve` (`solve_system`, up to `budget` requests per tick) then `PathSet::Follow` (`follow_system`, cursor advance, blocked checks, partial re-requests).
+`PathSet::Nav` (`build_nav_system`, refreshes rows `row % nav_every == tick % nav_every`, skipping the 64-cell chunks whose density has not changed since, from `DensityMap.changed`; a density writer that leaves `DensityMap.version` at 0 has every chunk changed) then `PathSet::Queue` (`queue_system`) then `PathSet::Solve` (`solve_system`, up to `budget` requests per tick) then `PathSet::Follow` (`follow_system`, cursor advance, blocked checks, partial re-requests).
 
 ## Contract
 

@@ -31,6 +31,8 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px so
 .g .wi>button{min-width:52px;min-height:52px}
 .wi.open{width:230px}.g .wi.open>button{width:100%;justify-content:flex-start;padding:0 12px;min-height:44px}
 .wi.open>button .x{margin-left:auto}
+.wi .inf{position:absolute;left:calc(100% + 10px);top:0;display:flex;flex-direction:column;gap:1px;padding:6px 12px;white-space:nowrap;border-color:var(--low)}.wi .inf b{color:var(--low);font-weight:normal}.wi .inf span{color:var(--muted);font-size:.85em}.wi .inf[hidden]{display:none}
+.wi .pg{display:block;width:calc(100% - 24px);height:48px;margin:0 12px 12px}.wi .pg[hidden]{display:none}
 .mapc{position:absolute;right:14px;bottom:14px;width:308px;z-index:2;display:grid;gap:8px}
 .mapc .map{overflow:hidden;line-height:0}.mapc canvas{width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:none}
 .sl{display:flex;height:40px}.sl button{width:40px;flex:none}

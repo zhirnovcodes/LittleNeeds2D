@@ -1,7 +1,7 @@
 use bevy_app::{App, FixedUpdate, Plugin};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
-use ln_core::TickSet;
+use ln_core::{every_speed_ticks, TickSet};
 use lod::LodState;
 use maps::MapsSet;
 
@@ -10,6 +10,9 @@ use crate::config::PhysicsConfig;
 use crate::density::{density_fill_system, density_raster_system, density_sum_system, physics_ensure_system, MovingDensity};
 use crate::motion::{dynamics_system, move_system};
 use crate::push_out::push_out_system;
+
+/// Speed divided by this is the ticks between two redos of the density and the push (x4: every 2nd tick).
+pub const PHYSICS_DIV: f64 = 2.0;
 
 /// Order inside TickSet::Physics (4.5). Maps' Bake and Hash are interleaved with these.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,6 +52,13 @@ pub struct PhysicsMetrics {
     pub nan_fixes: u64,
 }
 
+/// First in every tick: the density and the push skip ticks at high speed (PHYSICS_DIV), so their times are cleared here
+/// and a skipped tick reports 0 instead of its last redo again.
+pub fn clear_tick_times(mut m: bevy_ecs::prelude::ResMut<PhysicsMetrics>) {
+    m.density_ms = 0.0;
+    m.push_ms = 0.0;
+}
+
 /// Needs CorePlugin and MapsPlugin first (DensityMap, PushOutMap, StaticBase and RasterJobs come from maps).
 #[derive(Default)]
 pub struct PhysicsPlugin {
@@ -78,12 +88,14 @@ impl Plugin for PhysicsPlugin {
             .add_systems(
                 FixedUpdate,
                 (
+                    clear_tick_times.in_set(PhysicsSet::Bake).before(physics_ensure_system),
                     physics_ensure_system.in_set(PhysicsSet::Bake),
                     density_raster_system.in_set(PhysicsSet::Bake).after(physics_ensure_system),
                     busy_system.in_set(PhysicsSet::Density).before(density_fill_system),
-                    density_fill_system.in_set(PhysicsSet::Density),
-                    density_sum_system.in_set(PhysicsSet::Density).after(density_fill_system),
-                    push_out_system.in_set(PhysicsSet::PushOut),
+                    // At x4 the density and the push are redone every 2nd tick (PHYSICS_DIV); bodies move every tick.
+                    density_fill_system.in_set(PhysicsSet::Density).run_if(every_speed_ticks(PHYSICS_DIV)),
+                    density_sum_system.in_set(PhysicsSet::Density).after(density_fill_system).run_if(every_speed_ticks(PHYSICS_DIV)),
+                    push_out_system.in_set(PhysicsSet::PushOut).run_if(every_speed_ticks(PHYSICS_DIV)),
                     move_system.in_set(PhysicsSet::Move),
                     dynamics_system.in_set(PhysicsSet::Dynamics),
                 ),

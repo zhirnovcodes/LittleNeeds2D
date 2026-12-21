@@ -25,6 +25,8 @@ struct Clock {
     last: Option<Instant>,
     /// Name, summed ms, worst ms.
     parts: Vec<(&'static str, f64, f64)>,
+    /// Every tick's ms per part, for the 95th percentile.
+    each: Vec<Vec<f64>>,
     ticks: u64,
 }
 
@@ -33,6 +35,8 @@ impl Clock {
         if self.ticks >= WARM_UP {
             self.parts[i].1 += ms;
             self.parts[i].2 = self.parts[i].2.max(ms);
+            self.each.resize_with(self.parts.len(), Vec::new);
+            self.each[i].push(ms);
         }
     }
 }
@@ -91,7 +95,10 @@ fn main() -> Result<(), SimError> {
     close(&mut app, "statics", MapsSet::Bake, Some(PhysicsSet::Bake));
     close(&mut app, "static_density", PhysicsSet::Bake, Some(MapsSet::Hash));
     close(&mut app, "hash", MapsSet::Hash, Some(PhysicsSet::Density));
-    close(&mut app, "physics", TickSet::Physics, Some(MapsSet::Color));
+    close(&mut app, "physics:density", PhysicsSet::Density, Some(PhysicsSet::PushOut));
+    close(&mut app, "physics:push", PhysicsSet::PushOut, Some(PhysicsSet::Move));
+    close(&mut app, "physics:move", PhysicsSet::Move, Some(PhysicsSet::Dynamics));
+    close(&mut app, "physics:dynamics", TickSet::Physics, Some(MapsSet::Color));
     close(&mut app, "colour", MapsSet::Color, Some(MapsSet::Comfort));
     close(&mut app, "comfort", MapsSet::Comfort, Some(MapsSet::Nutrition));
     close(&mut app, "food", MapsSet::Nutrition, Some(ActionSet::Attach));
@@ -119,11 +126,20 @@ fn main() -> Result<(), SimError> {
     let c = app.world().resource::<Clock>();
     let n = (c.ticks - WARM_UP) as f64;
     let r = |v: f64| (v * 100.0).round() / 100.0;
-    let parts: serde_json::Map<String, serde_json::Value> =
-        c.parts.iter().map(|(k, sum, max)| (k.to_string(), serde_json::json!([r(sum / n), r(*max)]))).collect();
+    let p95 = |i: usize| {
+        let mut v = c.each.get(i).cloned().unwrap_or_default();
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len() as f64 * 0.95) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0)
+    };
+    let parts: serde_json::Map<String, serde_json::Value> = c
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(i, (k, sum, max))| (k.to_string(), serde_json::json!([r(sum / n), r(p95(i)), r(*max)])))
+        .collect();
     println!(
         "{}",
-        serde_json::json!({ "ticks": n, "start_ms": r(start_ms), "wall_ms_per_tick": r(wall / (c.ticks - from) as f64), "mean_max_ms": parts })
+        serde_json::json!({ "ticks": n, "start_ms": r(start_ms), "wall_ms_per_tick": r(wall / (c.ticks - from) as f64), "mean_p95_max_ms": parts })
     );
     Ok(())
 }

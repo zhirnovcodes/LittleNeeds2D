@@ -53,6 +53,10 @@ pub struct LodSettings {
     /// 0..=3. Every zone is at least this many levels coarser (the testbed's level picker: 3 - level).
     #[serde(default)]
     pub min_shift: u8,
+    /// Real seconds a new shift (from the zoom or the speed) must stay wanted before it is used: a zoom gesture then
+    /// rebuilds the maps once, when it stops, not at every step it crosses. 0: at once (headless runs and tests).
+    #[serde(default)]
+    pub shift_settle_s: f32,
 }
 
 impl Default for LodSettings {
@@ -64,6 +68,7 @@ impl Default for LodSettings {
             screen_px: UVec2::new(1920, 1080),
             chunk: 64,
             min_shift: 0,
+            shift_settle_s: 0.0,
         }
     }
 }
@@ -114,6 +119,26 @@ pub fn shift_of(zoom: f32, s: &LodSettings, world: WorldSize) -> u8 {
         }
     }
     shift.max(s.min_shift.min(3))
+}
+
+/// Extra shift at a sim speed: every zone one level coarser at x2 and above, two at x4 and above. Maps then cost about
+/// the same per real second at x2 or x4 as at x1 (a level has a quarter of the texels of the next finer one).
+pub fn speed_shift(speed: f64) -> u8 {
+    if speed >= 4.0 {
+        2
+    } else if speed >= 2.0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The shift in use: shift_of the zoom, at least speed_shift of the speed, at most 3. LOD off: 0.
+pub fn shift_at(zoom: f32, speed: f64, s: &LodSettings, world: WorldSize) -> u8 {
+    if !s.enabled {
+        return 0;
+    }
+    shift_of(zoom, s, world).max(speed_shift(speed)).min(3)
 }
 
 /// The finest level a zone has at a shift: max(0, 3 - zone - shift). The zone has every level from

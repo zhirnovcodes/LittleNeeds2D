@@ -27,7 +27,7 @@ pub use math::{footprint_side, rot_from_velocity, texel_centre, to_texel, IVec2,
 pub use plugin::CorePlugin;
 pub use rng::{ChancePerSec, RngSeeder, SimRng};
 pub use time::{
-    apply_controls, count_tick, every_ticks, in_slice, measure_speed, secs_to_ticks, FrameTicks,
+    apply_controls, count_tick, clock_speed, every_speed_ticks, every_ticks, last_tick_of_frame, speed_every, SpeedCadence, in_slice, measure_speed, secs_to_ticks, FrameTicks,
     SimControl, SimSpeed, SimStats, SimTick, TickSet, DT, MAX_TICKS_PER_FRAME, TICK_HZ,
 };
 

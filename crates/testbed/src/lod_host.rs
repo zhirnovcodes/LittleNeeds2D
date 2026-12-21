@@ -60,6 +60,7 @@ impl LodConfig {
             screen_px: UVec2::new(self.screen[0], self.screen[1]),
             chunk: self.chunk,
             min_shift: 0,
+            shift_settle_s: 0.0,
         }
     }
 }

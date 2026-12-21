@@ -64,6 +64,13 @@ fn mix_elem(a: f32, b: f32, t: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> 
             }
             v
         }
+        Elem::Fixed { .. } => {
+            if t < 0.5 {
+                a
+            } else {
+                b
+            }
+        }
         Elem::Choice => fresh_u16(rng),
         Elem::Unused => 0.0,
     }
@@ -90,6 +97,7 @@ fn copy_elem(a: f32, e: Elem, mu: Mutation, rng: &mut SimRng) -> f32 {
                 a
             }
         }
+        Elem::Fixed { .. } => a,
         Elem::Choice => fresh_u16(rng),
         Elem::Unused => 0.0,
     }
@@ -241,6 +249,21 @@ mod tests {
     use super::*;
     use crate::chain::DnaChain;
     use crate::species::SpeciesId;
+
+    /// A body's layer is a species trait: a Fixed element is taken from a parent and never changed by an anomaly, even at
+    /// chance 1; and it decodes only to Ground or Crowd. Pure, fixed seed.
+    #[test]
+    fn fixed_layer_never_mutates_and_is_a_collision_layer() {
+        let mu = Mutation { chance: 1.0, scale: 1.0 };
+        let mut rng = SimRng::from_seed(7);
+        for _ in 0..200 {
+            assert_eq!(mix_elem(2.0, 2.0, rng.next_f32(), Elem::Fixed { n: 4 }, mu, &mut rng), 2.0);
+            assert_eq!(copy_elem(2.0, Elem::Fixed { n: 4 }, mu, &mut rng), 2.0);
+        }
+        use ln_core::Layer;
+        let got: Vec<Layer> = [0.0, 1.0, 2.0, 3.0].map(crate::genes::body_layer).to_vec();
+        assert_eq!(got, vec![Layer::Ground, Layer::Ground, Layer::Crowd, Layer::Crowd]);
+    }
 
     fn chain(kind: ChainKind, tag: u16) -> DnaChain {
         DnaChain { kind, tag, value: Mat4::ZERO }

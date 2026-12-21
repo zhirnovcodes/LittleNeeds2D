@@ -13,6 +13,9 @@ use bevy_math::UVec2;
 
 use crate::plugin::{NavConfig, PathMetrics};
 
+/// Cells per chunk side of DensityMap.changed.
+const CHUNK: u32 = maps::raster::CHUNK_CELLS as u32;
+
 /// One level's nodes for one collision layer. `side` is the node count per axis of the level's window (LOD off: the
 /// world in nodes of this level). Outside the window is the bank: blocked.
 #[derive(Clone, Debug)]
@@ -71,11 +74,15 @@ pub struct NavGrid {
     pub layers: [[NavLevel; 4]; 2],
     /// The LodState generation the nodes were allocated for.
     pub generation: u32,
+    /// The DensityMap version the nodes were last brought up to.
+    pub density_version: u64,
+    /// Per world chunk (64 cells), the tick its density last changed.
+    pub changed: Vec<u64>,
 }
 
 impl NavGrid {
     pub fn new() -> Self {
-        Self { layers: [Lod::ALL.map(NavLevel::new), Lod::ALL.map(NavLevel::new)], generation: u32::MAX }
+        Self { layers: [Lod::ALL.map(NavLevel::new), Lod::ALL.map(NavLevel::new)], generation: u32::MAX, density_version: 0, changed: Vec::new() }
     }
 }
 
@@ -159,8 +166,29 @@ fn node_value(st: &LodState, dens: &DensityMap, cl: usize, lod: Lod, node: IVec2
     (1.0 + sum / (cpt * cpt) as f32, peak >= block)
 }
 
-/// Every tick: (re)allocates the levels that changed, refreshes the rows on in_slice(row, nav_every, tick) for every
-/// active level, and rebuilds the nodes of every ChunksExposed window entry (same tick, before solving).
+/// Rebuilds the nodes of a node rect, clipped to the window.
+fn fill_nodes(nl: &mut NavLevel, st: &LodState, dens: &DensityMap, cl: usize, r: TexRect, win: TexRect, block: f32) {
+    let r = TexRect { x0: r.x0.max(win.x0), y0: r.y0.max(win.y0), x1: r.x1.min(win.x1), y1: r.y1.min(win.y1) };
+    for ny in r.y0..r.y1 {
+        for nx in r.x0..r.x1 {
+            let (c, w) = node_value(st, dens, cl, nl.lod, IVec2::new(nx, ny), block);
+            let i = nl.slot(IVec2::new(nx, ny));
+            nl.cost[i] = c;
+            nl.wall[i] = w;
+        }
+    }
+}
+
+/// A rect of cells in one level's nodes.
+fn nodes_of(r: TexRect, lod: Lod) -> TexRect {
+    let s = lod.shift();
+    TexRect { x0: r.x0 >> s, y0: r.y0 >> s, x1: (r.x1 + (1 << s) - 1) >> s, y1: (r.y1 + (1 << s) - 1) >> s }
+}
+
+/// Every tick: (re)allocates the levels that changed and rebuilds the nodes of every ChunksExposed window entry (same
+/// tick, before solving). Then refreshes the rows on in_slice(row, nav_every, tick) of every active level, skipping the
+/// chunks whose density has not changed since that row was last refreshed (DensityMap.changed; a writer that does not
+/// report changes, version 0, has every chunk changed).
 pub fn build_nav_system(
     cfg: Res<NavConfig>,
     tick: Res<SimTick>,
@@ -174,12 +202,34 @@ pub fn build_nav_system(
     let every = cfg.nav_every.max(1);
     let full = nav.generation != st.generation;
     nav.generation = st.generation;
+    let (cw, ch) = (st.world.w.div_ceil(CHUNK) as usize, st.world.h.div_ceil(CHUNK) as usize);
+    let grid = &mut *nav;
+    if grid.changed.len() != cw * ch {
+        grid.changed = vec![tick.0; cw * ch];
+    }
+    let reported = dens.version != 0 && dens.version == grid.density_version + 1;
+    if dens.version == 0 || (dens.version != grid.density_version && !reported) {
+        grid.changed.fill(tick.0);
+    } else if reported {
+        for r in &dens.changed {
+            for cy in (r.y0.max(0) as u32 / CHUNK)..(r.y1.max(0) as u32).div_ceil(CHUNK).min(ch as u32) {
+                for cx in (r.x0.max(0) as u32 / CHUNK)..(r.x1.max(0) as u32).div_ceil(CHUNK).min(cw as u32) {
+                    grid.changed[cy as usize * cw + cx as usize] = tick.0;
+                }
+            }
+        }
+    }
+    grid.density_version = dens.version;
+    // A row refreshed now was last refreshed `every` ticks ago, after that tick's density: changes after it count.
+    let since = tick.0.saturating_sub(every as u64);
     let msgs: Vec<ChunksExposed> = exposed.read().copied().collect();
+    let block = cfg.block_density;
+    let NavGrid { layers, changed, .. } = grid;
     for cl in 0..2 {
         for lod in Lod::ALL {
             let k = lod.0 as usize;
             let want = wanted_side(&st, lod);
-            let nl = &mut nav.layers[cl][k];
+            let nl = &mut layers[cl][k];
             let realloc = nl.side != want;
             if realloc {
                 nl.side = want;
@@ -194,39 +244,28 @@ pub fn build_nav_system(
             if win.is_empty() {
                 continue;
             }
-            let shift = lod.shift();
             if realloc || full {
-                for ny in win.y0..win.y1 {
-                    for nx in win.x0..win.x1 {
-                        let (c, w) = node_value(&st, &dens, cl, lod, IVec2::new(nx, ny), cfg.block_density);
-                        let i = nl.slot(IVec2::new(nx, ny));
-                        nl.cost[i] = c;
-                        nl.wall[i] = w;
-                    }
-                }
+                fill_nodes(nl, &st, &dens, cl, win, win, block);
                 continue;
             }
             for m in msgs.iter().filter(|m| m.lod == lod) {
-                let r = TexRect { x0: m.rect.x0 >> shift, y0: m.rect.y0 >> shift, x1: m.rect.x1 >> shift, y1: m.rect.y1 >> shift };
-                let r = TexRect { x0: r.x0.max(win.x0), y0: r.y0.max(win.y0), x1: r.x1.min(win.x1), y1: r.y1.min(win.y1) };
-                for ny in r.y0..r.y1 {
-                    for nx in r.x0..r.x1 {
-                        let (c, w) = node_value(&st, &dens, cl, lod, IVec2::new(nx, ny), cfg.block_density);
-                        let i = nl.slot(IVec2::new(nx, ny));
-                        nl.cost[i] = c;
-                        nl.wall[i] = w;
-                    }
-                }
+                fill_nodes(nl, &st, &dens, cl, nodes_of(m.rect, lod), win, block);
             }
+            // Nodes per chunk side at this level (at least 1).
+            let span = ((CHUNK as i32) >> lod.shift()).max(1);
             for ny in win.y0..win.y1 {
                 if !in_slice((ny - win.y0) as u32, every, tick.0) {
                     continue;
                 }
-                for nx in win.x0..win.x1 {
-                    let (c, w) = node_value(&st, &dens, cl, lod, IVec2::new(nx, ny), cfg.block_density);
-                    let i = nl.slot(IVec2::new(nx, ny));
-                    nl.cost[i] = c;
-                    nl.wall[i] = w;
+                let cy = ((ny << lod.shift()) as u32 / CHUNK).min(ch as u32 - 1) as usize;
+                let mut x = win.x0;
+                while x < win.x1 {
+                    let x1 = ((x.div_euclid(span) + 1) * span).min(win.x1);
+                    let cx = ((x << lod.shift()) as u32 / CHUNK).min(cw as u32 - 1) as usize;
+                    if changed[cy * cw + cx] > since {
+                        fill_nodes(nl, &st, &dens, cl, TexRect { x0: x, y0: ny, x1, y1: ny + 1 }, win, block);
+                    }
+                    x = x1;
                 }
             }
         }

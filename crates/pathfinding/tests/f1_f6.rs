@@ -1,4 +1,4 @@
-//! F1-F6. Tests write density straight into DensityMap (no physics). Except F5, nav_every is 1
+//! F1-F6 and F10. Tests write density straight into DensityMap (no physics). Except F5, nav_every is 1
 //! so the grid is current after one tick.
 
 use std::time::Duration;
@@ -283,4 +283,33 @@ fn f6_crowds_cost_not_walls() {
             "walled-off case: path should cross the band"
         );
     }
+}
+
+/// F10: with a writer that reports its changes (DensityMap.version > 0), only the reported chunks are refreshed. A wall
+/// written into chunk 0 and chunk 1, with only chunk 0 reported, shows in chunk 0 alone; reporting chunk 1 next tick
+/// shows it there too. nav_every 1.
+#[test]
+fn f10_only_reported_chunks_are_refreshed() {
+    let mut a = app(1);
+    run_ticks(&mut a, 1);
+    let (n0, n1) = (node_of(Vec2::new(1.0, 1.0), Lod::L1), node_of(Vec2::new(7.4, 1.0), Lod::L1));
+    fill_ground(&mut a, 8, 8, 12, 12, 30.0);
+    fill_ground(&mut a, 72, 8, 76, 12, 30.0);
+    let chunk = |x0: i32| ln_core::TexRect { x0, y0: 0, x1: x0 + 64, y1: 64 };
+    {
+        let mut d = a.world_mut().resource_mut::<DensityMap>();
+        d.version = 1;
+        d.changed = vec![chunk(0)];
+    }
+    run_ticks(&mut a, 1);
+    let st = a.world().resource::<LodState>().clone();
+    assert!(ground_nav(&a).blocked(&st, n0), "reported chunk 0 is refreshed");
+    assert!(!ground_nav(&a).blocked(&st, n1), "unreported chunk 1 keeps its old nodes");
+    {
+        let mut d = a.world_mut().resource_mut::<DensityMap>();
+        d.version = 2;
+        d.changed = vec![chunk(64)];
+    }
+    run_ticks(&mut a, 1);
+    assert!(ground_nav(&a).blocked(&st, n1), "chunk 1 is refreshed once reported");
 }
