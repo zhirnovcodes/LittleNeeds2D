@@ -145,7 +145,7 @@ fn dna_id(app: &App, creature: Entity) -> Entity {
     app.world().get::<DnaRef>(creature).expect("creature has a DnaRef").0
 }
 
-/// Puts a spray sample of the DNA entity `dna` on the 3x3 texels around `pos` (Ground layer). LOD off. One tick runs
+/// Puts a spray sample of the DNA entity `dna` on the 3x3 texels around `pos` (Ground layer). One tick runs
 /// first, so the LOD state is built (Startup) and the map sized.
 fn put_sample(app: &mut App, dna: Entity, pos: Vec2, expires: u64) -> u32 {
     run_ticks(app, 1);
@@ -158,7 +158,7 @@ fn put_sample(app: &mut App, dna: Entity, pos: Vec2, expires: u64) -> u32 {
         .expect("sample on the map")
 }
 
-/// LOD off: one level-3 texture over the world.
+/// The LOD settings of the default world: a small world is all zone A, so level 3 covers it.
 fn lod_off() -> LodState {
     LodState::build(&LodSettings::default(), WorldSize::V0, &Viewport::default())
 }

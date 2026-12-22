@@ -125,7 +125,7 @@ pub fn sample_push_at(push: &PushOutMap, st: &LodState, cl: CollisionLayer, cov:
     if wsum > 0.0 { s / wsum } else { Vec2::ZERO }
 }
 
-/// Average push (dx, dy) over a clipped footprint of level-3 cells (the v0 reader, LOD off).
+/// Average push (dx, dy) over a clipped footprint of level-3 cells (the v0 reader, level 3 only).
 pub fn sample_push(push: &PushOutMap, cl: CollisionLayer, fp: TexRect) -> Vec2 {
     let n = fp.w().max(0) * fp.h().max(0);
     if n == 0 {

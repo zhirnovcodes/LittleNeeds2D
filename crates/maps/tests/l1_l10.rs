@@ -1,5 +1,5 @@
 //! L1–L10: the colour pipeline on two layers, the grass and rock passes, presence counting, the static index, the LOD
-//! baselines against a LOD-off app, the nutrition and the position hash on every level. LOD-on tests use a 512 x 512
+//! baselines against a whole-map LOD app, the nutrition and the position hash on every level. LOD-on tests use a 512 x 512
 //! map, the camera at cell (256, 256) and `lod_settings` (chunk 16, screen 240 x 135): level 3 at 224..288, level 2 at
 //! 192..320, level 1 at 128..384, and zone D (level 0 only) outside those.
 
@@ -27,11 +27,17 @@ const CAMERA: f32 = 25.65;
 
 /// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells, so the zone windows are A 64,
 /// B 128, C 256 cells (A = cells 224..288 around the camera at 256) and zone D exists beyond them.
-fn lod_settings(enabled: bool) -> LodSettings {
-    LodSettings { enabled, zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
+fn lod_settings() -> LodSettings {
+    LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
 }
 
-fn base_app(lod: bool, ws: WorldSize, centre: f32) -> App {
+/// LOD settings whose screen covers the 512 map at zoom 8: zone A is the whole map, so every cell has every level at
+/// shift 0. The baseline the LOD-on app is compared with: level 3 is the same texture over the whole map.
+fn whole_map_settings() -> LodSettings {
+    LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (4096, 4096).into(), chunk: 16, ..LodSettings::default() }
+}
+
+fn base_app(lod: LodSettings, ws: WorldSize, centre: f32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: 1 })
@@ -39,7 +45,7 @@ fn base_app(lod: bool, ws: WorldSize, centre: f32) -> App {
             size: ws,
             comfort_every: 1,
             comfort_offset: 0,
-            lod: lod_settings(lod),
+            lod,
             ..MapsPlugin::default()
         })
         .insert_resource(Viewport { centre: Vec2::splat(centre), size_m: Vec2::ZERO, zoom: 8.0 })
@@ -48,11 +54,11 @@ fn base_app(lod: bool, ws: WorldSize, centre: f32) -> App {
 }
 
 fn off_app(ws: WorldSize) -> App {
-    base_app(false, ws, 0.0)
+    base_app(whole_map_settings(), ws, 0.0)
 }
 
 fn lod_app(ws: WorldSize) -> App {
-    base_app(true, ws, CAMERA)
+    base_app(lod_settings(), ws, CAMERA)
 }
 
 fn run(app: &mut App, n: u64) {
@@ -85,7 +91,7 @@ fn colour_at(app: &App, g: LayerGroup, lod: Lod, x: i32, y: i32) -> Presence32 {
     app.world().resource::<ColorMap>().layers[gi].get(&s, lod, IVec2::new(x, y)).unwrap_or_default()
 }
 
-/// True if no cell of the world (LOD off, level 3) has the bucket on the group's layer.
+/// True if no cell of the world (level 3) has the bucket on the group's layer.
 fn bucket_absent(app: &App, g: LayerGroup, ws: WorldSize, b: u8) -> bool {
     (0..ws.h as i32).all(|y| (0..ws.w as i32).all(|x| colour_at(app, g, Lod::L3, x, y).get(b) == 0))
 }
@@ -235,8 +241,8 @@ fn l6_static_index_lists_and_overflows() {
     assert_eq!(app.world().resource::<MapsMetrics>().static_overflow, 1, "the metric counts the overflow");
 }
 
-/// L7: when the camera moves one chunk, the newly exposed chunk's comfort at level 3 equals a LOD-off app's, cell for
-/// cell, and the rock bits equal the LOD-off app's and do not change with the camera. Statics sit around the exposed
+/// L7: when the camera moves one chunk, the newly exposed chunk's comfort at level 3 equals a whole-map app's, cell for
+/// cell, and the rock bits equal the whole-map app's and do not change with the camera. Statics sit around the exposed
 /// column, and their comfort rings spill into it.
 #[test]
 fn l7_exposed_chunk_equals_full_resolution() {
@@ -272,7 +278,7 @@ fn l7_exposed_chunk_equals_full_resolution() {
     let comf_off = &off.world().resource::<StaticBase>().comfort;
     let (bits_on, bits_off) = (on.world().resource::<RockBits>(), off.world().resource::<RockBits>());
     assert!(bits_on.layers == bits_before, "the rock bits do not change when the camera moves");
-    assert!(bits_on.layers == bits_off.layers, "the rock bits equal the LOD-off app's");
+    assert!(bits_on.layers == bits_off.layers, "the rock bits equal the whole-map app's");
     let mut checked = 0;
     for y in 224..288 {
         for x in 288..304 {
@@ -397,19 +403,15 @@ fn l9_entity_writes_hi_level_and_hash_finds_it_at_each_level() {
     assert!(find(&buf, far), "the hash misses the zone D entity");
 }
 
-/// L10: with LOD off, level 3 is one texture over the whole map (levels 0..2 have no texture), and the M1 picture
-/// holds through the level-3 read.
+/// L10: a whole-map LOD app has level 3 over the whole map, and the M1 picture holds through the level-3 read.
 #[test]
-fn l10_lod_off_is_one_texture() {
+fn l10_whole_map_level_3_covers_the_map() {
     let ws = WorldSize { w: 32, h: 32 };
     let mut app = off_app(ws);
     spawn(&mut app, (1.05, 1.05), 0.5, Layer::Crowd, BLUE);
     spawn(&mut app, (1.05, 1.05), 0.5, Layer::Crowd, RED);
     run(&mut app, 1);
     let map: &ColorMap = app.world().resource::<ColorMap>();
-    for k in [Lod::L0, Lod::L1, Lod::L2] {
-        assert_eq!(map.layers[1].side(k).x, 0, "level {k:?} must have no texture");
-    }
     assert!(map.layers[1].side(Lod::L3).x >= ws.w, "level 3 covers the map");
     let p = colour_at(&app, LayerGroup::Higher, Lod::L3, 10, 10);
     assert!(p.get(bucket_of(BLUE)) == 15 && p.get(bucket_of(RED)) == 15, "M1 through the level-3 read");

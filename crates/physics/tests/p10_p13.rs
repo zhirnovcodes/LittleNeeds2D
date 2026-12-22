@@ -1,5 +1,5 @@
 //! P10–P14: facing, push-out at a coarse level, the moving density chain, static max plus moving mean, and the push-out
-//! formula at every texel. Each test runs at most 3 ticks after set-up (P14 none). P10 is LOD off; P11–P15 are LOD on (512 x 512 map, zoom 8, camera at cell 256).
+//! formula at every texel. Each test runs at most 3 ticks after set-up (P14 none). All are LOD on (512 x 512 map, zoom 8, camera at cell 256), or a screen that covers the map.
 
 use std::time::Duration;
 
@@ -18,8 +18,8 @@ const TICK_NS: u64 = 33_333_334;
 const CAMERA: f32 = 25.65;
 
 /// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells (zone A 64, B 128, C 256 cells).
-fn lod_settings(enabled: bool) -> LodSettings {
-    LodSettings { enabled, zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
+fn lod_settings() -> LodSettings {
+    LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
 }
 
 fn app(lod: bool, ws: WorldSize, cfg: PhysicsConfig) -> App {
@@ -30,7 +30,7 @@ fn app(lod: bool, ws: WorldSize, cfg: PhysicsConfig) -> App {
             size: ws,
             comfort_every: 1,
             comfort_offset: 0,
-            lod: lod_settings(lod),
+            lod: lod_settings(),
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin { config: cfg })
@@ -177,16 +177,15 @@ fn p13_statics_reduce_by_max_and_add_to_moving() {
 
 /// P14: at every texel of every level the push is the density gradient per cell (2.3), where a neighbour without the
 /// level reads its finest one and a neighbour outside the world reads bank_density. Checked against the formula texel by
-/// texel, with LOD off, on one screen that covers the map, and on zones inside a larger map (wrapped windows).
+/// texel, on one screen that covers the map, and on zones inside a larger map (wrapped windows).
 #[test]
 fn p14_push_out_is_the_gradient_at_every_texel() {
     let cfg = PhysicsConfig::default();
     let screen = LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: [1024, 256].into(), ..LodSettings::default() };
-    let zoomed = LodSettings { zoom_min: 4.0, zoom_max: 4.0, ..lod_settings(true) };
+    let zoomed = LodSettings { zoom_min: 4.0, zoom_max: 4.0, ..lod_settings() };
     for (name, settings, ws, centre, zoom) in [
-        ("LOD off", LodSettings { enabled: false, ..LodSettings::default() }, WorldSize::V0, Vec2::new(12.8, 8.0), 8.0),
         ("whole map", screen.clone(), WorldSize::V0, Vec2::new(12.8, 8.0), 8.0),
-        ("zones", lod_settings(true), WorldSize { w: 512, h: 512 }, Vec2::splat(CAMERA), 8.0),
+        ("zones", lod_settings(), WorldSize { w: 512, h: 512 }, Vec2::splat(CAMERA), 8.0),
         ("zoomed out", zoomed, WorldSize { w: 512, h: 512 }, Vec2::new(7.0, 13.0), 4.0),
     ] {
         let st = LodState::build(&settings, ws, &Viewport { centre, size_m: Vec2::ZERO, zoom });

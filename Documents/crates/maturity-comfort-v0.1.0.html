@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Maturity, creature comfort, coarse comfort map, comfort-driven spraying</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-22 · rev 2</span>
+<h1>Maturity and comfort</h1>
+<p class="lead">Step 1 removes the "LOD off" mode: LOD always has its four levels, in the game, the headless sim and every test.
+Step 2 is four changes to existing crates (dna, maps, stats, actions): creatures breed only after a maturity age,
+creatures write comfort (males −, females +), the comfort map stops at level 1, and a male's spray chance follows his Comfort.
+Each step is its own commit with the whole workspace green.</p>
+
+<h2>0. Step 1 · LOD is always on</h2>
+<p>LOD was never meant to be switchable. Today <code>LodSettings::default()</code> and the sim's <code>LodCfg::default()</code> both
+have <code>enabled: false</code>, so the headless sim and most tests run with a single level-3 texture over the whole world, which
+the game never does.</p>
+<ul>
+<li><b>lod:</b> remove <code>LodSettings::enabled</code> and <code>LodState::enabled</code>. Delete every <code>!enabled</code> branch:
+<code>shift_at</code>, <code>zone_rects</code>, <code>placement</code>, <code>zone_of</code>, <code>hi_at</code>, <code>has</code>,
+<code>has_rect</code>, <code>clamp_level</code>. Four levels always exist; which ones a zone has still follows the shift as now.</li>
+<li><b>Other crates:</b> delete the <code>st.enabled</code> branches in maps (<code>still.rs</code> <code>finish_chunk</code> and
+<code>Touched::raise</code>, the bake), physics (<code>busy.rs</code>, <code>density.rs</code>), pathfinding (<code>grid.rs</code>) and
+vision (<code>scan.rs</code>).</li>
+<li><b>sim:</b> remove <code>LodCfg::enabled</code> and the report's <code>lod.enabled</code> key. Scenario files keep
+<code>deny_unknown_fields</code>, so a file still holding <code>lod: (enabled: …)</code> gets a clear error. Shipped files
+(<code>game/assets/pond.input.json</code>, <code>sim/chains/*.json</code>, any <code>.ron</code> scenario) lose the key.</li>
+<li><b>testbed:</b> the LOD host loses its on/off toggle; other hosts that set <code>enabled</code> drop it.</li>
+<li><b>Tests:</b> every test that set <code>enabled: false</code> (lod o1_o11, maps l1_l10, physics p10_p13 "LOD off" case, sim
+i18_i23) loses that case. Tests that relied on the old default and per-cell maps everywhere are set up inside zone A (the
+viewport zone, which has level 3) or read through <code>hi_at</code>. Removed asserts: sim I-test lines that check
+<code>!lod.enabled</code> and the <code>out.lod.enabled</code> key.</li>
+<li>Done when <code>grep -rn "enabled" crates/*/src</code> shows no LOD flag and <code>cargo test --workspace --release</code> is
+green.</li>
+</ul>
+
+<h2>1. Purpose and scope</h2>
+<table>
+<tr><th>#</th><th>Change</th><th>Crates</th></tr>
+<tr><td>A</td><td><b>Maturity.</b> New Aging gene value <code>maturity</code> (sim seconds). Before it, a female takes no samples and a
+male's sprays are dropped.</td><td>dna</td></tr>
+<tr><td>B</td><td><b>Creature comfort.</b> New <code>comfort</code> value in the Male and Female genes (−1..1). Every creature gets a
+<code>ComfortSource</code> from its sex's gene. Defaults: male −0.1, female +0.1. A corpse loses it.</td><td>dna</td></tr>
+<tr><td>C</td><td><b>Comfort map at levels 0 and 1 only.</b> Comfort is written and read at <code>min(hi_at, L1)</code>; the level-2 and
+level-3 comfort textures are not allocated.</td><td>maps, stats</td></tr>
+<tr><td>D</td><td><b>Spray chance follows Comfort.</b> <code>chance = clamp(spray_chance × Comfort / 50, 0, 1)</code>: neutral (50)
+keeps today's chance, 100 doubles it, 0 stops spraying.</td><td>actions</td></tr>
+</table>
+<p>Out of scope: anything about growth or size (age curves already shrink the young), the need AI, the game UI panel.
+No new crates and no new Cargo dependencies.</p>
+
+<h2>2. A · Maturity</h2>
+<pre>// dna/src/genes.rs
+pub struct AgingGene {
+    pub gestation: f32,
+    pub lifespan: f32,
+    /// Age (sim s) from which the creature breeds. 0 = from birth.
+    #[serde(default)]
+    pub maturity: f32,
+}
+// LAYOUT: pad([r(1.0, 120.0), r(30.0, 3600.0), r(0.0, 3600.0)])   — element 2, mixed and mutated like any Real
+
+// dna/src/aging.rs
+pub struct Aging { pub lifespan: f32, pub maturity: f32, pub curves: [Curve; 5], pub base: AgedBase }
+
+/// Pure: the creature breeds at this age.
+pub fn is_mature(a: &Aging, age: f32) -> bool { age &gt;= a.maturity }</pre>
+<ul>
+<li><b>Females</b> — <code>take_system</code>'s query gains <code>&amp;Age, &amp;Aging</code>; the parallel candidate pass skips a female
+when <code>!is_mature</code>, exactly like a female still on cooldown. <code>Fertile</code> is unchanged.</li>
+<li><b>Males</b> — the action layer does not know age, so <code>spray_system</code> drops a <code>SpawnRequest { kind: Dna }</code>
+whose parent is not mature (it has <code>Age</code> and <code>Aging</code>). Nothing is stamped; new metric
+<code>DnaMetrics::immature_sprays</code> counts them. The male still socialises and gains Social as now.</li>
+<li><b>Children</b> are born at age 0, so they are immature until <code>maturity</code>. Founders are built at the age the scenario
+gives them and are mature only when old enough.</li>
+<li><b>Data:</b> <code>#[serde(default)]</code> keeps older RON/JSON files loading (maturity 0 = today's behaviour). Every shipped
+species file gets <code>maturity = 0.2 × lifespan</code> (carp 300 s → 60 s): <code>dna/assets/*.ron</code>,
+<code>sim/assets/species/*.ron</code>, <code>sim/chains/example_pond.json</code>, <code>game/assets/pond.input.json</code>.</li>
+</ul>
+
+<h2>3. B · Creatures write comfort</h2>
+<pre>// dna/src/genes.rs — appended as the last element of each layout, r(-1.0, 1.0)
+pub struct MaleGene   { …, #[serde(default = "male_comfort")]   pub comfort: f32 }   // default -0.1
+pub struct FemaleGene { …, #[serde(default = "female_comfort")] pub comfort: f32 }   // default +0.1</pre>
+<ul>
+<li><code>build_parts</code> inserts <code>ComfortSource::new(d.male.comfort)</code> or <code>(d.female.comfort)</code> by sex. Creatures are
+on non-grass layers, so <code>comfort_map_fill_system</code> already treats them as moving sources: the value on the footprint,
+half of it on the 1-cell ring, each texel the mean over its cells, every <code>comfort_every</code> ticks. No maps code changes for
+this.</li>
+<li>Small by design: a male of a 3×3-cell footprint in a 4×4-cell L1 texel adds about −0.1 × (9 + ring) / 16 ≈ −0.08 to that
+texel. A crowd adds up (the map is stored unclamped; reads clamp to −1..1).</li>
+<li>A creature reads its own source too (its comfort rect covers its footprint). With values this small that is a slight
+bias: a lone male feels a little worse, a lone female a little better. Kept, simple.</li>
+<li><b>Corpses:</b> an observer in <code>DnaPlugin</code> on <code>Add&lt;Dead&gt;</code> removes <code>ComfortSource</code> from the creature.
+(Poop keeps its own source.)</li>
+<li>Shipped species files get the default values written out, so they can be tuned per species.</li>
+</ul>
+
+<h2>4. C · Comfort map at levels 0 and 1 only</h2>
+<p>Level 3 is per cell, level 1 is 4×4 cells, level 0 is 8×8 cells. Comfort is a smooth, low-detail field, so it stops at L1.</p>
+<pre>// maps/src/comfort.rs
+/// The finest level comfort has.
+pub const COMFORT_TOP: Lod = Lod::L1;
+
+impl ComfortMap {
+    /// The level a cell's comfort is written and read at: min(hi_at, COMFORT_TOP).
+    pub fn level_at(st: &amp;LodState, cell: IVec2) -&gt; Lod;
+    /// Comfort at a cell, at level_at. Clamped to -1..=1. (Replaces read / level3.)
+    pub fn read(&amp;self, st: &amp;LodState, cl: CollisionLayer, cell: IVec2) -&gt; f32;
+}
+
+// lod/src/tex.rs
+/// As new, but levels finer than `top` get an empty texture (0 texels).
+pub fn new_upto(st: &amp;LodState, clear: T, top: Lod) -&gt; Self;</pre>
+<ul>
+<li><b>Allocation:</b> <code>ComfortMap.layers</code>, <code>StaticBase.comfort</code> and <code>StillMaps.comfort</code> use
+<code>LodTex::new_upto(st, 0.0, COMFORT_TOP)</code> (and <code>ensure</code> keeps the top). The memory metric <code>MapsMemory.comfort[2..4]</code> becomes 0.</li>
+<li><b>Writing helper:</b> <code>maps::write::for_hi_texels_upto(st, region, top, weight, f)</code> — as <code>for_hi_texels</code>, but a
+cell whose hi level is finer than <code>top</code> is summed into its <code>top</code> texel. Used by the moving-source fill and by
+the stats read.</li>
+<li><b>Still chunks:</b> in <code>comfort_map_fill_system</code> the chunk level becomes <code>k = level_at(chunk origin)</code>; grass
+rings are written at <code>k</code> and <code>finish_chunk</code> builds the coarser levels from there.</li>
+<li><b>Statics baseline:</b> the bake writes <code>base.comfort</code> only for jobs with <code>lod ≤ COMFORT_TOP</code>, plus, when the
+job's level is finer, the chunk reduced to L1 (the rock bits are unchanged).</li>
+<li><b>Touched:</b> <code>raise</code> starts from the finest level that has touched texels, so it works unchanged with L1 as the top.</li>
+<li><b>Stats:</b> <code>comfort_mean_counted</code> uses <code>for_hi_texels_upto(…, COMFORT_TOP, …)</code>, so
+<code>comfort_reads_per_level[2..4]</code> stay 0. <code>comfort_ring</code> (cells) is unchanged.</li>
+<li><b>Testbed:</b> the maps host's comfort view and the stats host's comfort readout show L1/L0 texels.</li>
+</ul>
+
+<h2>5. D · Spray chance follows Comfort</h2>
+<pre>// actions/src/subs/intercourse.rs
+/// The chance that a due spray sends DNA: base × comfort / 50, clamped to 0..=1.
+pub fn spray_chance_at(base: f32, comfort: f32) -&gt; f32 { (base * comfort / 50.0).clamp(0.0, 1.0) }
+
+// in update(): if rng.next_f32() &lt; spray_chance_at(i.cfg.spray_chance, i.stats.get(StatKind::Comfort)) { … }</pre>
+<p>The <code>ActionsConfig::spray_chance</code> doc changes to "the chance at Comfort 50". The miss still waits
+<code>spray_every</code>.</p>
+
+<h2>6. How the pieces meet</h2>
+<p>A crowd of males lowers the comfort of the place → each male there sprays less often. Females raise it → males near
+females spray more. Young creatures of both sexes add to comfort from birth but do not breed until <code>maturity</code>.</p>
+
+<h2>7. Tests</h2>
+<p>All 0–1 frames after setup, fixed seeds, exact values. Existing comfort tests in <code>maps/tests</code> (l1_l10, m1_m7) and
+<code>stats/tests</code> that read level 3 are rewritten to read at <code>level_at</code>; tests that build species files or
+genes get the new fields.</p>
+<table>
+<tr><th>ID</th><th>Guarantee</th><th>How</th></tr>
+<tr><td>MC-1</td><td><code>is_mature</code> is <code>age ≥ maturity</code>.</td><td>Pure: maturity 10, ages 9.5 / 10.5.</td></tr>
+<tr><td>MC-2</td><td>An immature female takes nothing; a mature one conceives.</td><td>dna app, <code>take_every_ticks = 1</code>, match_min 0. Female
+ready_in 0 on a share-1 sample. Age 5, maturity 10: 1 frame → sample still there, takes 0. Age 15: 1 frame →
+Pregnant.</td></tr>
+<tr><td>MC-3</td><td>A spray from an immature male stamps nothing and counts in <code>immature_sprays</code>.</td><td>Write one Dna SpawnRequest for
+a male at age &lt; maturity, then one at age ≥ maturity; 1 frame each → samples 0 then 1, immature_sprays 1.</td></tr>
+<tr><td>MC-4</td><td>Gene round trip and defaults.</td><td><code>from_mat(to_mat(g)) == g</code> for Aging, Male, Female with the new fields;
+a RON string without them loads with maturity 0, male −0.1, female +0.1.</td></tr>
+<tr><td>MC-5</td><td>A creature's ComfortSource is its sex's gene value.</td><td>Build a male and a female from one DNA, 1 frame → sources
+−0.1 and +0.1.</td></tr>
+<tr><td>MC-6</td><td>A dead creature has no ComfortSource.</td><td>Insert Dead, 1 frame → component gone.</td></tr>
+<tr><td>MC-7</td><td><code>level_at = min(hi_at, L1)</code>.</td><td>Pure over a LodState: one cell per zone (A..D), at shift 0 and 2.</td></tr>
+<tr><td>MC-8</td><td>Comfort L2/L3 textures are empty.</td><td><code>bytes()[2] == bytes()[3] == 0</code> for ComfortMap, StaticBase and
+StillMaps comfort.</td></tr>
+<tr><td>MC-9</td><td>A moving source in zone A lands on its L1 texels with the ring formula.</td><td>maps app, <code>comfort_every = 1</code>, one
+1×1-cell source v = 0.8 at a texel's centre cell, 1 frame → that L1 texel = (0.8 + 8 × 0.4) / 16 (the ring cells in the
+same texel; place it so the ring stays inside).</td></tr>
+<tr><td>MC-10</td><td>Stats read comfort at L1 or coarser.</td><td>stats app, one creature in zone A, 1 frame →
+<code>comfort_reads_per_level[2] == [3] == 0</code>, <code>[1] &gt; 0</code>.</td></tr>
+<tr><td>MC-11</td><td><code>spray_chance_at</code> formula.</td><td>Pure: (0.1, 50) → 0.1; (0.1, 100) → 0.2; (0.1, 0) → 0; (0.8, 100) → 1.</td></tr>
+<tr><td>MC-12</td><td>Intercourse rolls with the comfort chance.</td><td>One step, spray due, spray_chance 1: Comfort 0 → no spawn; Comfort 60 →
+spawn.</td></tr>
+</table>
+
+<h2>8. Decisions (made)</h2>
+<ul>
+<li>Males −, females + — each sex's value is its own gene (asked 2026-12-22).</li>
+<li>Spray chance × Comfort / 50 (asked).</li>
+<li>Maturity in seconds, gating both sexes (asked).</li>
+<li>Male gating happens in the DNA spray step, not in actions: actions stays free of age. Recommended.</li>
+<li>Corpses lose their comfort source. Recommended.</li>
+</ul>
+
+<h2>9. Definition of done</h2>
+<ul>
+<li>All four changes in; species files updated; testbed views show L1/L0 comfort and creature maturity in the creature panel.</li>
+<li><code>cargo test --workspace --release</code> green, including MC-1..MC-12 and the rewritten comfort tests.</li>
+<li>Browser build (trunk, release) runs; comfort view shows creature halos.</li>
+</ul>
+</body>
+</html>

@@ -157,7 +157,7 @@ pub fn start() {
         n: DEFAULT_N,
         seed: DEFAULT_SEED,
         core: CoreHost::new(DEFAULT_N, DEFAULT_SEED),
-        maps: MapsHost::new(DEFAULT_N, DEFAULT_SEED, true),
+        maps: MapsHost::new(DEFAULT_N, DEFAULT_SEED),
         physics: PhysicsHost::new(DEFAULT_N, DEFAULT_SEED),
         paths: PathsHost::new(DEFAULT_N, DEFAULT_SEED),
         vision: VisionHost::new(DEFAULT_N, DEFAULT_SEED),
@@ -622,12 +622,6 @@ pub fn core_curve(text: &str) -> String {
 #[wasm_bindgen]
 pub fn maps_view(view: &str, groups: u32, level: u32) -> Vec<u8> {
     with(|h| h.maps.view(view, groups, level))
-}
-
-/// LOD on or off (rebuilds the maps App).
-#[wasm_bindgen]
-pub fn maps_set_lod(on: bool) {
-    with(|h| h.maps.set_lod(on));
 }
 
 /// Viewport centre in cells and zoom in px per cell (clamped to the LOD zoom range).

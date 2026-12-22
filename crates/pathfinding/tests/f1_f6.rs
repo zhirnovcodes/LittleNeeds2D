@@ -70,14 +70,17 @@ fn metrics(app: &App) -> PathMetrics {
     app.world().resource::<PathMetrics>().clone()
 }
 
-/// Writes `v` into the Ground density over texels [x0, x1) x [y0, y1).
+/// Writes `v` into the Ground density over level-3 texels [x0, x1) x [y0, y1), then builds the coarser levels from
+/// level 3 with the mean, as physics does.
 fn fill_ground(app: &mut App, x0: u32, y0: u32, x1: u32, y1: u32, v: f32) {
+    let st = app.world().resource::<LodState>().clone();
     let mut dens = app.world_mut().resource_mut::<DensityMap>();
     for y in y0..y1 {
         for x in x0..x1 {
             *dens.layers[0].texel_mut(ln_core::Lod::L3, ln_core::IVec2::new(x as i32, y as i32)) = v;
         }
     }
+    dens.layers[0].downsample(&st, lod::Reduce::Mean);
 }
 
 fn ground_nav(app: &App) -> &NavLevel {
@@ -160,7 +163,7 @@ fn f2_around_wall_every_node_free() {
     assert!(body_pos.distance(goal) < 0.2, "body stopped at {body_pos:?}, goal {goal:?}");
 }
 
-/// F3: a walled-in goal fails, and the search stays within the node count.
+/// F3: a walled-in goal fails, and the search stays within the level's node count.
 #[test]
 fn f3_unreachable_fails_without_hanging() {
     let mut app = app(1);
@@ -174,7 +177,10 @@ fn f3_unreachable_fails_without_hanging() {
     assert_eq!(path(&app, e).status, PathStatus::Failed);
     let m = metrics(&app);
     assert_eq!(m.failed, 1);
-    assert!(m.max_expanded <= 2560, "expanded {} nodes, limit 2560", m.max_expanded);
+    // The search runs on level 1; it can expand each node of that level's window (clipped to the world) at most once.
+    let w = ground_nav(&app).window(app.world().resource::<LodState>());
+    let limit = ((w.x1 - w.x0) * (w.y1 - w.y0)) as u32;
+    assert!(m.max_expanded <= limit, "expanded {} nodes, limit {limit}", m.max_expanded);
 }
 
 /// F4: the budget caps solves per tick; requests are answered in the order they were asked.

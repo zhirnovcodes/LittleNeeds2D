@@ -35,7 +35,6 @@ const BIG: WorldSize = WorldSize { w: 512, h: 512 };
 /// (A 64, B 128, C 256 cells) are smaller than the world and zone D exists. The same zone order as 1920 x 1080 and 64.
 fn lod_settings() -> LodSettings {
     LodSettings {
-        enabled: true,
         zoom_min: 8.0,
         zoom_max: 8.0,
         screen_px: UVec2::new(240, 135),
@@ -276,7 +275,7 @@ fn a20_tracking_works_on_a_coarse_level_and_ignores_own_paint() {
     let prey = Rgba8::rgb(40, 200, 240);
     let mask = ColorMask::of(prey);
     let bucket = mask.iter().next().expect("one bucket");
-    let fx = Fx::new(BIG, true, CAMERA);
+    let fx = Fx::new(BIG, CAMERA);
     let path = empty_path();
     let target = Target { pos: at_cell(100, 100), layer: G, mask };
     // The next texel east: cells 104..112 x 96..104 (level 0 texel (13, 12)), centre cell (108, 100).
@@ -326,7 +325,7 @@ fn a21_an_attack_depends_on_the_targets_colour_only() {
     let target = Target { pos: texel_centre(here), layer: G, mask };
 
     // Case 1: the prey's colour is on the cell, with another colour and food beside it.
-    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let mut fx = Fx::new(WorldSize::V0, 0.0);
     let mut p = Presence32::default();
     p.add(bucket, 15);
     p.add(other_bucket, 15);
@@ -337,7 +336,7 @@ fn a21_an_attack_depends_on_the_targets_colour_only() {
     assert!(o.bite.is_none(), "no bite within the interval");
 
     // Case 2: the colour is gone from the cell and one cell east. Not a tracking tick: the target moves, Running.
-    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let mut fx = Fx::new(WorldSize::V0, 0.0);
     let mut p = Presence32::default();
     p.add(bucket, 15);
     *fx.color.layers[0].texel_mut(Lod::L3, IVec2::new(11, 10)) = p;
@@ -346,7 +345,7 @@ fn a21_an_attack_depends_on_the_targets_colour_only() {
     assert_eq!(o.track_to, Some(texel_centre(IVec2::new(11, 10))));
 
     // Case 3: the colour is nowhere near: Success, Eat next on the cell.
-    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let mut fx = Fx::new(WorldSize::V0, 0.0);
     let mut p = Presence32::default();
     p.add(bucket, 15);
     *fx.color.layers[0].texel_mut(Lod::L3, IVec2::new(200, 100)) = p;
@@ -362,7 +361,7 @@ fn a21_an_attack_depends_on_the_targets_colour_only() {
 /// same cell and without a colour.
 #[test]
 fn a22_eat_after_a_kill_aims_at_the_lower_layer() {
-    let fx = Fx::new(WorldSize::V0, false, 0.0);
+    let fx = Fx::new(WorldSize::V0, 0.0);
     let pos = texel_centre(IVec2::new(10, 10));
     let target = Target { pos, layer: Layer::Crowd, mask: ColorMask::of(Rgba8::rgb(40, 200, 240)) };
     let o = attack_update(&fx, target, false);
@@ -378,7 +377,7 @@ fn a22_eat_after_a_kill_aims_at_the_lower_layer() {
 /// step_time.bite seconds without a bite, or beyond track_radius: Unreachable.
 #[test]
 fn a23_an_attack_follows_prey_that_slips_out_of_reach() {
-    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let mut fx = Fx::new(WorldSize::V0, 0.0);
     let prey = Rgba8::rgb(40, 200, 240);
     let here = IVec2::new(40, 40);
     let mut p = Presence32::default();
@@ -424,7 +423,7 @@ fn a24_a_bite_step_succeeds_only_when_the_target_is_used_up() {
         assert_eq!(app.world().get::<ActionChain>(e).unwrap().current_action(), Some(action), "still running");
     }
 
-    let mut fx = Fx::new(WorldSize::V0, false, 0.0);
+    let mut fx = Fx::new(WorldSize::V0, 0.0);
     let here = IVec2::new(10, 10);
     let target = Target { pos: texel_centre(here), layer: G, mask: ColorMask::EMPTY };
     let path = empty_path();
@@ -472,9 +471,9 @@ struct Fx {
 }
 
 impl Fx {
-    /// LOD on (maps' layout, zoom 8, the camera at `centre` metres) or off.
-    fn new(ws: WorldSize, lod: bool, centre: f32) -> Self {
-        let settings = LodSettings { enabled: lod, ..lod_settings() };
+    /// LOD (the 512-world layout, zoom 8, the camera at `centre` metres).
+    fn new(ws: WorldSize, centre: f32) -> Self {
+        let settings = lod_settings();
         let vp = Viewport { centre: Vec2::splat(centre), size_m: Vec2::ZERO, zoom: 8.0 };
         let st = LodState::build(&settings, ws, &vp);
         Self {

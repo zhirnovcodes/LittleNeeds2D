@@ -134,9 +134,6 @@ fn for_rows(l: &mut LodTex<f32>, st: &LodState, k: Lod, chunk: TexRect, mut f: i
 
 /// Rebuilds the levels below a chunk's finest one, each texel as the mean of its four finer ones. A chunk lies in one zone.
 fn raise_chunk(l: &mut LodTex<f32>, st: &LodState, chunk: TexRect) {
-    if !st.enabled {
-        return;
-    }
     for k in (1..=st.hi_at(IVec2::new(chunk.x0, chunk.y0)).0).rev().map(Lod) {
         let up = Lod(k.0 - 1);
         let Some(r) = texels_in(st, up, chunk) else { continue };

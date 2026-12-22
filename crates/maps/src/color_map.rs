@@ -77,7 +77,7 @@ impl ColorMap {
             .unwrap_or((Presence32::default(), Lod::L0))
     }
 
-    /// The stored level-3 presence of a cell (the whole map with LOD off). Zero outside the texture.
+    /// The stored level-3 presence of a cell (the whole map at level 3 when zone A covers it). Zero outside the texture.
     pub fn level3(&self, g: LayerGroup, cell: IVec2) -> Presence32 {
         self.layers[group_index(g)].texel_ref(Lod::L3, cell).clone()
     }
@@ -177,7 +177,7 @@ fn redo_chunk(c: u32, st: &LodState, index: &StillIndex, still: &mut StillMaps, 
                 p.add(rock_bucket(&look.rock, centre), presence_of(count, n2));
             }
         }
-        finish_chunk(colour, &mut map.layers[g], st, rect, k, Reduce::Mean);
+        finish_chunk(colour, &mut map.layers[g], rect, k, Reduce::Mean);
     }
     texels
 }
@@ -239,7 +239,7 @@ pub fn color_fill_system(
                 p.add_all(still.colour[g].texel_ref(k, t));
             }
         }
-        touched.raise(tex, st, Reduce::Mean);
+        touched.raise(tex, Reduce::Mean);
     }
 }
 

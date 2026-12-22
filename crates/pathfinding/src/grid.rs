@@ -16,8 +16,8 @@ use crate::plugin::{NavConfig, PathMetrics};
 /// Cells per chunk side of DensityMap.changed.
 const CHUNK: u32 = maps::raster::CHUNK_CELLS as u32;
 
-/// One level's nodes for one collision layer. `side` is the node count per axis of the level's window (LOD off: the
-/// world in nodes of this level). Outside the window is the bank: blocked.
+/// One level's nodes for one collision layer. `side` is the node count per axis of the level's window. Outside the
+/// window is the bank: blocked.
 #[derive(Clone, Debug)]
 pub struct NavLevel {
     pub lod: Lod,
@@ -31,17 +31,17 @@ impl NavLevel {
         Self { lod, side: UVec2::ZERO, cost: Box::new([]), wall: Box::new([]) }
     }
 
-    /// The node window in this level's node coordinates (= texels). Empty when the level is inactive.
+    /// The node window in this level's node coordinates (= texels), clipped to the world: a texture window is whole
+    /// chunks and may reach past the world's edge, and nodes there are bank. Empty when the level is inactive.
     pub fn window(&self, st: &LodState) -> TexRect {
         let shift = self.lod.shift();
-        if !st.enabled {
-            return TexRect { x0: 0, y0: 0, x1: st.world.w as i32 >> shift, y1: st.world.h as i32 >> shift };
-        }
         let r = st.window_rect(self.lod);
         if r.is_empty() {
             return TexRect::default();
         }
-        TexRect { x0: r.x0 >> shift, y0: r.y0 >> shift, x1: r.x1 >> shift, y1: r.y1 >> shift }
+        let (ww, wh) = (st.world.w as i32, st.world.h as i32);
+        let up = |v: i32| (v + (1 << shift) - 1) >> shift;
+        TexRect { x0: r.x0 >> shift, y0: r.y0 >> shift, x1: up(r.x1.min(ww)), y1: up(r.y1.min(wh)) }
     }
 
     /// False for every node until build_nav_system has allocated the level.
@@ -92,9 +92,9 @@ impl Default for NavGrid {
     }
 }
 
-/// The level's node side as LodState lays it out: the window in nodes (LOD on) or the world in nodes (LOD off).
+/// The level's node side as LodState lays it out: the window in nodes.
 fn wanted_side(st: &LodState, lod: Lod) -> UVec2 {
-    if st.enabled { st.texels(lod) } else { UVec2::new(st.world.w >> lod.shift(), st.world.h >> lod.shift()) }
+    st.texels(lod)
 }
 
 /// Node containing a world position (metres) at a level. May be outside the grid.
@@ -145,25 +145,13 @@ pub fn line_clear(nav: &NavLevel, st: &LodState, a: IVec2, b: IVec2, cost_limit:
     true
 }
 
-/// Node values of one node at one level (3.1). LOD on: the density texel at the node's level (sample clamps to the
-/// cell's hi, so a coarser hi copies its texel). LOD off: the level-3 cells under the node (mean, max).
+/// Node values of one node at one level (3.1): the density texel at the node's level (sample clamps to the cell's
+/// hi, so a coarser hi copies its texel).
 fn node_value(st: &LodState, dens: &DensityMap, cl: usize, lod: Lod, node: IVec2, block: f32) -> (f32, bool) {
     let g = &dens.layers[cl];
-    if st.enabled {
-        let cell = IVec2::new(node.x << lod.shift(), node.y << lod.shift());
-        let v = g.sample(st, lod, cell).map_or(0.0, |(v, _)| v);
-        return (1.0 + v, v >= block);
-    }
-    let cpt = lod.cells_per_texel() as i32;
-    let (mut sum, mut peak) = (0.0f32, 0.0f32);
-    for ty in 0..cpt {
-        for tx in 0..cpt {
-            let v = *g.texel_ref(Lod::L3, IVec2::new(node.x * cpt + tx, node.y * cpt + ty));
-            sum += v;
-            peak = peak.max(v);
-        }
-    }
-    (1.0 + sum / (cpt * cpt) as f32, peak >= block)
+    let cell = IVec2::new(node.x << lod.shift(), node.y << lod.shift());
+    let v = g.sample(st, lod, cell).map_or(0.0, |(v, _)| v);
+    (1.0 + v, v >= block)
 }
 
 /// Rebuilds the nodes of a node rect, clipped to the window.
@@ -237,7 +225,7 @@ pub fn build_nav_system(
                 nl.cost = vec![1.0f32; n].into_boxed_slice();
                 nl.wall = vec![false; n].into_boxed_slice();
             }
-            if st.enabled && !st.levels[k].active {
+            if !st.levels[k].active {
                 continue;
             }
             let win = nl.window(&st);

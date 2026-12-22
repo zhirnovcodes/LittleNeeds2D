@@ -46,11 +46,17 @@ fn err_text(text: &str) -> String {
 
 // ---- I18 input groups ----------------------------------------------------------------------------------------------
 
-/// I18: a zoom outside lod.zoom_min..=lod.zoom_max is an error that names viewport.zoom (LOD on or off).
+/// I18: a zoom outside lod.zoom_min..=lod.zoom_max is an error that names viewport.zoom.
 #[test]
 fn i18_zoom_out_of_range_names_the_field() {
     assert!(err_text(&text_with("viewport: (zoom: 2.0)")).contains("viewport.zoom"));
-    assert!(err_text(&text_with("lod: (enabled: false), viewport: (zoom: 20.0)")).contains("viewport.zoom"));
+    assert!(err_text(&text_with("viewport: (zoom: 20.0)")).contains("viewport.zoom"));
+}
+
+/// I18: LOD has no switch: an old file with `lod: (enabled: ...)` is an error that names the key.
+#[test]
+fn i18_lod_enabled_key_is_refused() {
+    assert!(err_text(&text_with("lod: (enabled: false)")).contains("enabled"));
 }
 
 /// I18: a centre outside the world (cells) is an error that names viewport.centre; the default centre is fine.
@@ -86,28 +92,26 @@ fn i18_override_out_of_range_is_refused() {
     assert!(e.contains("viewport.zoom"), "{e}");
 }
 
-/// I18: a file without the groups loads with LOD off, at zoom 8; an old input.json (no groups) does the same.
+/// I18: a file without the groups loads with the default LOD, at zoom 8; an old input.json (no groups) does the same.
 #[test]
-fn i18_file_without_groups_loads_with_lod_off() {
+fn i18_file_without_groups_loads_with_default_lod() {
     let s = parse_scenario(&text_with("")).unwrap();
-    assert!(!s.lod.enabled);
-    assert!(!s.lod_settings().enabled);
     assert_eq!(s.viewport.zoom, 8.0);
     let old: Scenario = serde_json::from_value(serde_json::json!({
         "creatures": [{ "name": "minnow", "mother": "m.ron", "father": "f.ron", "count": 3 }]
     }))
     .unwrap();
     old.validate().unwrap();
-    assert!(!old.lod.enabled);
 }
 
 // ---- I19 the viewport reaches the maps and stays ---------------------------------------------------------------------
 
-/// I19: 3 ticks on a 1024 x 640 world with no creatures: LodState has the zones of the viewport, and the Viewport
-/// resource is what the scenario gave (nothing moved it).
+/// I19: 3 ticks on a 512 x 320 world (the lake scenario, shrunk) with no creatures: LodState has the zones of the
+/// viewport, and the Viewport resource is what the scenario gave (nothing moved it).
 #[test]
 fn i19_viewport_reaches_the_maps_and_stays() {
-    let mut s = load_scenario(&manifest().join("scenarios/lake.ron")).unwrap();
+    let base = load_scenario(&manifest().join("scenarios/lake.ron")).unwrap();
+    let mut s = apply_overrides(&base, &sets(&[("world.w", "512"), ("world.h", "320")])).unwrap();
     for c in &mut s.creatures {
         c.count = 0;
     }
@@ -121,9 +125,9 @@ fn i19_viewport_reaches_the_maps_and_stays() {
     let world = WorldSize { w: s.world.w, h: s.world.h };
     let st = app.world().resource::<LodState>();
     assert_eq!(st.zone_rects, zone_rects(&settings, world, &vp, st.shift));
-    // The default centre is the middle of the lake: (512, 320) cells. Zone A is the window of level 3 - shift around it.
+    // The default centre is the middle of the lake: (256, 160) cells. Zone A is the window of level 3 - shift around it.
     assert_eq!(st.zone_rects[0], st.level_rect(Lod(3 - st.shift)));
-    assert_eq!(st.zone_of(IVec2::new(512, 320)), Zone::A);
+    assert_eq!(st.zone_of(IVec2::new(256, 160)), Zone::A);
     assert_eq!(*app.world().resource::<Viewport>(), vp);
 }
 
@@ -138,7 +142,6 @@ fn i20_report_and_index_have_the_new_keys() {
     let out = run_scenario(&s, "i20", Some(&root), &mut |_| {}).unwrap();
     let cells_total = (s.world.w as u64) * (s.world.h as u64);
     assert_eq!(out.report.threads, 1);
-    assert!(out.report.lod.enabled);
     // This world is smaller than the screen, so at x1 every cell is at full detail.
     assert_eq!(out.report.lod.cells, [0, 0, 0, cells_total]);
 
@@ -147,7 +150,6 @@ fn i20_report_and_index_have_the_new_keys() {
     let row: &Row = &rows[0];
     for key in [
         "out.threads",
-        "out.lod.enabled",
         "out.lod.shift",
         "out.lod.cells",
         "out.lod.map_mb",

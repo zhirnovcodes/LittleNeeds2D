@@ -32,7 +32,7 @@ fn app_at(centre_x: f32) -> App {
             size: world(),
             comfort_every: 1,
             comfort_offset: 0,
-            lod: LodSettings { enabled: true, ..LodSettings::default() },
+            lod: LodSettings { ..LodSettings::default() },
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin { config: PhysicsConfig::default() })

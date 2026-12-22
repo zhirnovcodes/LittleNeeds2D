@@ -36,7 +36,7 @@ impl NutritionMap {
         }
     }
 
-    /// The stored level-3 nutrition of a cell, unclamped (the whole map with LOD off).
+    /// The stored level-3 nutrition of a cell, unclamped (the whole map at level 3 when zone A covers it).
     pub fn level3(&self, cl: CollisionLayer, cell: IVec2) -> f32 {
         *self.layers[cl as usize].texel_ref(Lod::L3, cell)
     }
@@ -83,7 +83,7 @@ pub fn nutrition_map_fill_system(
                 let share = share_of(e.food, e.fp);
                 for_texels(k, cut(e.fp, rect), |_, _| 1.0, |t, cells| *tex.texel_mut(k, t) += share * cells);
             }
-            finish_chunk(tex, &mut map.layers[g], st, rect, k, Reduce::Sum);
+            finish_chunk(tex, &mut map.layers[g], rect, k, Reduce::Sum);
         }
     }
 
@@ -108,6 +108,6 @@ pub fn nutrition_map_fill_system(
         );
     });
     for g in 0..2 {
-        still.touched_food[g].raise(&mut map.layers[g], st, Reduce::Sum);
+        still.touched_food[g].raise(&mut map.layers[g], Reduce::Sum);
     }
 }

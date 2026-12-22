@@ -1,5 +1,5 @@
 //! F7–F9: routing by body size, the node values per level, and the nodes of a window that enters the view. F7 and F8 are
-//! LOD on (512 x 512 map, zoom 8, camera at cell 256); F8 also has a LOD-off check. Each test runs at most 1 tick
+//! LOD on (512 x 512 map, zoom 8, camera at cell 256). Each test runs at most 1 tick
 //! after set-up. Densities are written straight into DensityMap (no physics).
 
 use std::time::Duration;
@@ -17,11 +17,11 @@ const TICK_NS: u64 = 33_333_334;
 const CAMERA: f32 = 25.65;
 
 /// LOD settings for the 512 world: screen 240 x 135 px at zoom 8, chunk 16 cells (zone A 64, B 128, C 256 cells).
-fn lod_settings(enabled: bool) -> LodSettings {
-    LodSettings { enabled, zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
+fn lod_settings() -> LodSettings {
+    LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
 }
 
-fn make_app(lod: bool, centre: f32, nav_every: u32) -> App {
+fn make_app(centre: f32, nav_every: u32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: 1 })
@@ -29,7 +29,7 @@ fn make_app(lod: bool, centre: f32, nav_every: u32) -> App {
             size: WorldSize { w: 512, h: 512 },
             comfort_every: 1,
             comfort_offset: 0,
-            lod: lod_settings(lod),
+            lod: lod_settings(),
             ..MapsPlugin::default()
         })
         .add_plugins(PathfindingPlugin)
@@ -67,7 +67,7 @@ fn f7_nav_level_follows_body_size_and_the_ends_levels() {
     assert_eq!(size_level(10.0, &cfg), Lod::L0);
 
     // Both ends in zone A (cells 230 and 280): a size-1 body routes on L3, a size-10 body on L0.
-    let mut app= make_app(true, CAMERA, 1);
+    let mut app = make_app(CAMERA, 1);
     let small = walker(&mut app, Vec2::new(23.0, 23.0), 1.0, Vec2::new(28.0, 28.0));
     let big = walker(&mut app, Vec2::new(23.0, 23.0), 10.0, Vec2::new(28.0, 28.0));
     run_ticks(&mut app, 1);
@@ -85,7 +85,7 @@ fn f7_nav_level_follows_body_size_and_the_ends_levels() {
 
     // A size-1 body in zone A with its goal in zone D, nothing in the way: the route is on L0, and its first leg is
     // solved again on L3 up to the edge of window 3.
-    let mut app = make_app(true, CAMERA, 1);
+    let mut app = make_app(CAMERA, 1);
     app.world_mut().resource_mut::<NavConfig>().check_every = 1;
     let goal = Vec2::new(5.0, 5.0);
     let e = walker(&mut app, Vec2::new(23.0, 23.0), 1.0, goal);
@@ -108,11 +108,10 @@ fn f7_nav_level_follows_body_size_and_the_ends_levels() {
 }
 
 /// F8: a node reads the density at its own level. LOD on: a level-1 node over a static density 30 is cost 31 and a wall;
-/// a level-0 node in zone D over a texel holding 3 is cost 4 and not a wall. LOD off: a level-1 node is the mean and max
-/// of its 16 level-3 cells.
+/// a level-0 node in zone D over a texel holding 3 is cost 4 and not a wall.
 #[test]
 fn f8_a_node_reads_the_density_at_its_own_level() {
-    let mut app= make_app(true, CAMERA, 1);
+    let mut app = make_app(CAMERA, 1);
     // Zone A level-1 node (57, 57) = cells 228..232.
     let a_node = IVec2::new(57, 57);
     // Zone D level-0 node (5, 5) = cells 40..48.
@@ -131,21 +130,6 @@ fn f8_a_node_reads_the_density_at_its_own_level() {
     let d = &nav.layers[0][0];
     assert!((d.cost_at(d_node) - 4.0).abs() <= 1e-5, "F8: level-0 cost {}", d.cost_at(d_node));
     assert!(!d.blocked(&st, d_node), "F8: level-0 node over density 3 is not a wall");
-
-    // LOD off: level-1 node (50, 50) = cells 200..204 x 200..204. One cell at 25: mean 25/16, max 25 (a wall).
-    let mut off = make_app(false, 0.0, 1);
-
-    {
-        let mut dens = off.world_mut().resource_mut::<DensityMap>();
-        *dens.layers[0].texel_mut(Lod::L3, IVec2::new(201, 201)) = 25.0;
-    }
-    run_ticks(&mut off, 1);
-    let nav = off.world().resource::<NavGrid>();
-    let st = off.world().resource::<LodState>().clone();
-    let l1 = &nav.layers[0][1];
-    let node = IVec2::new(50, 50);
-    assert!((l1.cost_at(node) - (1.0 + 25.0 / 16.0)).abs() <= 1e-5, "F8: LOD-off level-1 cost {}", l1.cost_at(node));
-    assert!(l1.blocked(&st, node), "F8: LOD-off level-1 node with a 25 cell is a wall");
 }
 
 /// F9: nodes of a window that enters the view are rebuilt in the same tick, even when nav_every would not reach them.
@@ -153,7 +137,7 @@ fn f8_a_node_reads_the_density_at_its_own_level() {
 /// left, window 1 takes cells 120..124 in, and with nav_every 1000 the node is still a wall after one tick.
 #[test]
 fn f9_nodes_entering_a_window_are_rebuilt_in_the_same_tick() {
-    let mut app= make_app(true, CAMERA, 1000);
+    let mut app = make_app(CAMERA, 1000);
     // Run once so the grid is built for the first window.
     run_ticks(&mut app, 1);
     let node = IVec2::new(30, 30); // level-1 texel of cells 120..124 x 120..124
@@ -174,7 +158,7 @@ fn f9_nodes_entering_a_window_are_rebuilt_in_the_same_tick() {
 /// F9: before the first tick a level has no nodes, and reading one gives a wall instead of a panic.
 #[test]
 fn f9_unallocated_level_is_blocked() {
-    let app = make_app(true, CAMERA, 1);
+    let app = make_app(CAMERA, 1);
     let st = app.world().resource::<LodState>();
     for lod in Lod::ALL {
         assert!(pathfinding::NavLevel::new(lod).blocked(st, node_of(Vec2::splat(CAMERA), lod)), "F9: {lod:?} has no nodes yet");

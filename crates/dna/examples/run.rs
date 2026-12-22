@@ -178,7 +178,7 @@ fn main() {
             size,
             comfort_every: 15,
             comfort_offset: 0,
-            lod: LodSettings { enabled: a.lod, ..LodSettings::default() },
+            lod: LodSettings::default(),
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin::default())

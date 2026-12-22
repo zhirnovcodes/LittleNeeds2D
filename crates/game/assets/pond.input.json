@@ -250,7 +250,7 @@
       "stats_toilet": 15,
       "vision_scan": 15
     },
-    "lod": { "enabled": true, "zoom_min": 4.0, "zoom_max": 8.0, "screen_px": [1920, 1080], "shift_settle_s": 0.3 },
+    "lod": { "zoom_min": 4.0, "zoom_max": 8.0, "screen_px": [1920, 1080], "shift_settle_s": 0.3 },
     "viewport": { "centre": null, "zoom": 4.0 },
     "world": {
       "algae": {

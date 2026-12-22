@@ -40,7 +40,7 @@ fn app(seed: u64, s: Setup) -> App {
             size: s.world,
             comfort_every: 15,
             comfort_offset: 0,
-            lod: LodSettings { enabled: s.lod, ..LodSettings::default() },
+            lod: LodSettings::default(),
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin::default())

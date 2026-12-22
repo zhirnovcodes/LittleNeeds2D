@@ -1,6 +1,6 @@
-//! M1–M7, LOD off (level 3 is the whole map, the v0 layout). Scenario functions take &mut App so a shared test bed can
+//! M1–M7, LOD on with the default settings (a world smaller than the screen: zone A is the whole map, so level 3 is the whole map). Scenario functions take &mut App so a shared test bed can
 //! run them too. M4 needs the testkit world builder, which the dev-dependency on this crate turns on.
-//! The grass part of v0's M2 moved to L2 (presence under a weed is a LOD-off rule too, but its cut is checked there).
+//! The grass part of v0's M2 moved to L2 (presence under a weed is a level rule too, but its cut is checked there).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -24,7 +24,7 @@ const RED: Rgba8 = Rgba8::rgb(255, 0, 0);
 const GREEN: Rgba8 = Rgba8::rgb(0, 255, 0);
 const SILVER: Rgba8 = Rgba8::rgb(180, 190, 200);
 
-/// Headless app: Bevy's clock, core, maps (LOD off), one tick per update.
+/// Headless app: Bevy's clock, core, maps (default LOD), one tick per update.
 pub fn app_with(size: WorldSize, comfort_every: u32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
@@ -47,7 +47,7 @@ pub fn run_ticks(app: &mut App, n: u64) {
     }
 }
 
-/// The colour presence of a cell on a group's layer, at the cell's hi level (level 3 with LOD off).
+/// The colour presence of a cell on a group's layer, at the cell's hi level.
 pub fn colour(app: &App, g: LayerGroup, x: i32, y: i32) -> Presence32 {
     let st = app.world().resource::<LodState>();
     app.world().resource::<ColorMap>().at(st, g, IVec2::new(x, y))

@@ -1,5 +1,5 @@
 //! D17-D26 of the dna tech document (v0.1.0, DNA by entity ID and the DNA map on LOD levels). Headless Apps (time, core,
-//! maps, dna) with LOD off or on, and pure calls. Seeds are fixed. Each App test runs at most 3 ticks after setup.
+//! maps, dna) with LOD on, and pure calls. Seeds are fixed. Each App test runs at most 3 ticks after setup.
 
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ fn dna_id(app: &App, creature: Entity) -> Entity {
     app.world().get::<DnaRef>(creature).expect("creature has a DnaRef").0
 }
 
-/// LOD off. One tick runs first, so the state is built (Startup) and the map sized.
+/// One tick runs first, so the state is built (Startup) and the map sized.
 fn app(take_every: u32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
@@ -109,7 +109,7 @@ fn app_lod(centre: f32) -> App {
 /// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells, so the zone windows (A 64, B 128,
 /// C 256 cells) are smaller than the world and zone D exists. The zone order is the one of 1920 x 1080 and chunk 64.
 fn lod_settings() -> LodSettings {
-    LodSettings { enabled: true, zoom_min: 8.0, zoom_max: 8.0, screen_px: UVec2::new(240, 135), chunk: 16, ..LodSettings::default() }
+    LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: UVec2::new(240, 135), chunk: 16, ..LodSettings::default() }
 }
 
 /// Messages seen by the test, recorded in Last.

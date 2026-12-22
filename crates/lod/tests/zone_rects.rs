@@ -15,7 +15,7 @@ fn inside(inner: TexRect, outer: TexRect) -> bool {
 /// zone A at every zoom of the range, and all its cells have one hi_at.
 #[test]
 fn l_zone_1_viewport_in_zone_a_with_one_level() {
-    let s = LodSettings { enabled: true, ..LodSettings::default() };
+    let s = LodSettings { ..LodSettings::default() };
     let world = WorldSize { w: 512, h: 512 };
     let whole = TexRect { x0: 0, y0: 0, x1: 512, y1: 512 };
     let zooms = [s.zoom_min, 4.7, 5.5, 6.3, 7.2, s.zoom_max];

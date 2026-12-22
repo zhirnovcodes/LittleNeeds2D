@@ -131,7 +131,7 @@ fn run(s: Setup) {
             size: ws,
             comfort_every: 15,
             comfort_offset: 0,
-            lod: LodSettings { enabled: s.lod, ..LodSettings::default() },
+            lod: LodSettings::default(),
             ..MapsPlugin::default()
         })
         .add_plugins(StatsPlugin)

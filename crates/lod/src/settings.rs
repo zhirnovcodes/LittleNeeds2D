@@ -40,8 +40,6 @@ impl Zone {
 /// LOD settings. Textures are allocated from these once; changing them reallocates.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LodSettings {
-    /// Off: one level-3 texture over the whole world; every cell has only level 3.
-    pub enabled: bool,
     /// Px per cell at the game's furthest zoom.
     pub zoom_min: f32,
     /// Px per cell at the game's closest zoom. Level 3 is sized for the screen at this zoom.
@@ -62,7 +60,6 @@ pub struct LodSettings {
 impl Default for LodSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
             zoom_min: 4.0,
             zoom_max: 8.0,
             screen_px: UVec2::new(1920, 1080),
@@ -133,11 +130,8 @@ pub fn speed_shift(speed: f64) -> u8 {
     }
 }
 
-/// The shift in use: shift_of the zoom, at least speed_shift of the speed, at most 3. LOD off: 0.
+/// The shift in use: shift_of the zoom, at least speed_shift of the speed, at most 3.
 pub fn shift_at(zoom: f32, speed: f64, s: &LodSettings, world: WorldSize) -> u8 {
-    if !s.enabled {
-        return 0;
-    }
     shift_of(zoom, s, world).max(speed_shift(speed)).min(3)
 }
 

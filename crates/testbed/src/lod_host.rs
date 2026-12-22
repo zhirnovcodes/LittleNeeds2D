@@ -27,7 +27,6 @@ pub const HUE_PX: u32 = 512;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LodConfig {
-    pub enabled: bool,
     /// Px per cell at the game's furthest zoom.
     pub zoom_min: f32,
     /// Px per cell at the game's closest zoom. Level 3 is sized for the screen at this zoom.
@@ -38,11 +37,10 @@ pub struct LodConfig {
 }
 
 impl Default for LodConfig {
-    /// LOD on, zoom 4..8 px per cell, a 1920 x 1080 screen, 64-cell chunks: level 3 is 384 x 320 cells.
+    /// Zoom 4..8 px per cell, a 1920 x 1080 screen, 64-cell chunks: level 3 is 384 x 320 cells.
     fn default() -> Self {
         let defaults = LodSettings::default();
         Self {
-            enabled: true,
             zoom_min: defaults.zoom_min,
             zoom_max: defaults.zoom_max,
             screen: [defaults.screen_px.x, defaults.screen_px.y],
@@ -54,7 +52,6 @@ impl Default for LodConfig {
 impl LodConfig {
     fn settings(&self) -> LodSettings {
         LodSettings {
-            enabled: self.enabled,
             zoom_min: self.zoom_min,
             zoom_max: self.zoom_max,
             screen_px: UVec2::new(self.screen[0], self.screen[1]),
@@ -147,9 +144,6 @@ fn mask_rgb(mask: u32) -> Option<[u8; 3]> {
 /// the world; level k > 0 is the rect of the zone whose finest level is k at this shift (zone 3 - k - shift),
 /// or None when no zone reaches it.
 fn hi_rect(st: &LodState, k: Lod) -> Option<TexRect> {
-    if !st.enabled {
-        return (k == Lod::L3).then_some(TexRect { x0: 0, y0: 0, x1: WORLD as i32, y1: WORLD as i32 });
-    }
     if k == Lod::L0 {
         return Some(TexRect { x0: 0, y0: 0, x1: WORLD as i32, y1: WORLD as i32 });
     }
@@ -237,7 +231,7 @@ impl LodHost {
             return Err("chunk must be a multiple of 8".into());
         }
         self.app.insert_resource(cfg.settings());
-        log::push("info", format!("lod: settings applied (enabled {})", cfg.enabled));
+        log::push("info", "lod: settings applied".to_string());
         self.config = cfg;
         Ok(())
     }
@@ -382,7 +376,6 @@ pub fn lod_config_text(text: &str) -> Result<LodConfig, String> {
 /// zoom, 8, gives a level-3 window over the whole 256 x 160 map, so every cell has all 4 levels.
 pub fn whole_map() -> (LodSettings, Viewport) {
     let settings = LodSettings {
-        enabled: true,
         zoom_min: 8.0,
         zoom_max: 8.0,
         screen_px: bevy_math::UVec2::new(1024, 256),

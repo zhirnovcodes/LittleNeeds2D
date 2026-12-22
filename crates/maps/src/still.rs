@@ -384,10 +384,7 @@ impl Touched {
 
     /// Redoes the coarser levels above the touched texels from their four finer texels. Zones are whole chunks, so a
     /// texel with one finer child has all four.
-    pub fn raise<T: LodValue>(&mut self, map: &mut LodTex<T>, st: &LodState, r: Reduce) {
-        if !st.enabled {
-            return;
-        }
+    pub fn raise<T: LodValue>(&mut self, map: &mut LodTex<T>, r: Reduce) {
         for k in [Lod::L3, Lod::L2, Lod::L1] {
             let up = Lod(k.0 - 1);
             for i in 0..self.list[k.0 as usize].len() {
@@ -510,15 +507,14 @@ pub fn texels_of(k: Lod, rect: TexRect) -> TexRect {
 }
 
 /// Builds the coarser levels of a chunk from its hi level, then copies all of them to the map the readers use.
-pub fn finish_chunk<T: LodValue>(still: &mut LodTex<T>, map: &mut LodTex<T>, st: &LodState, rect: TexRect, hi: Lod, r: Reduce) {
-    let lowest = if st.enabled { 0 } else { hi.0 };
-    for k in (lowest..hi.0).rev() {
+pub fn finish_chunk<T: LodValue>(still: &mut LodTex<T>, map: &mut LodTex<T>, rect: TexRect, hi: Lod, r: Reduce) {
+    for k in (0..hi.0).rev() {
         for (x, y) in texels_of(Lod(k), rect).cells() {
             let t = IVec2::new(x, y);
             *still.texel_mut(Lod(k), t) = from_children(still, Lod(k + 1), t, r);
         }
     }
-    for k in (lowest..=hi.0).map(Lod) {
+    for k in (0..=hi.0).map(Lod) {
         for (x, y) in texels_of(k, rect).cells() {
             let t = IVec2::new(x, y);
             *map.texel_mut(k, t) = *still.texel_ref(k, t);

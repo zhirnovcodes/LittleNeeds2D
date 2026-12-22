@@ -1,13 +1,13 @@
-//! S9: the comfort mean over cells, each cell read at its own hi level (S-D1). Pure: a LOD-on LodState (2048 x 2048 map,
-//! zoom 8, camera at cell 1024), ComfortMap texels set by hand and downsampled. No frames.
+//! S9: the comfort mean over cells, each cell read at its own hi level (S-D1). Pure: a LOD-on LodState (512 x 512 map,
+//! zoom 8, camera at cell 256, chunk 16 and a 240 x 135 screen so zone D exists), ComfortMap texels set by hand and downsampled. No frames.
 
 use ln_core::{IVec2, Vec2, WorldSize};
 use lod::{LodSettings, LodState, Reduce, Viewport};
 use maps::{CollisionLayer, ComfortMap};
 use stats::rules::{comfort_mean, comfort_rect};
 
-const CAMERA: f32 = 102.45;
-const WS: WorldSize = WorldSize { w: 2048, h: 2048 };
+const CAMERA: f32 = 25.65;
+const WS: WorldSize = WorldSize { w: 512, h: 512 };
 
 /// A value per texel, in -1..=1, from the texel's own coordinates and level.
 fn value(k: u8, t: IVec2) -> f32 {
@@ -19,11 +19,12 @@ fn value(k: u8, t: IVec2) -> f32 {
 #[test]
 fn s9_comfort_mean_is_over_cells_each_at_its_finest_level() {
     let vp = Viewport { centre: Vec2::splat(CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
-    let st = LodState::build(&LodSettings { enabled: true, ..LodSettings::default() }, WS, &vp);
+    let settings = LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() };
+    let st = LodState::build(&settings, WS, &vp);
     let mut map = ComfortMap::new(&st);
     // Fill every cell's hi-level texel by hand (the value depends only on the texel), then downsample the chain.
-    for y in 680..1380 {
-        for x in 600..1450 {
+    for y in 0..512 {
+        for x in 0..512 {
             let h = st.hi_at(IVec2::new(x, y));
             let t = h.texel_of(IVec2::new(x, y));
             *map.layers[0].texel_mut(h, t) = value(h.0, t);
@@ -35,8 +36,8 @@ fn s9_comfort_mean_is_over_cells_each_at_its_finest_level() {
     }
 
     let cases = [
-        ("zone B creature", Vec2::new(72.0, 72.0), 3.0),
-        ("rect across the A/B border", Vec2::new(83.0, 100.0), 6.0),
+        ("zone B creature", Vec2::new(20.0, 20.0), 3.0),
+        ("rect across the A/B border", Vec2::new(22.4, 25.6), 6.0),
     ];
     for (name, pos, size) in cases {
         let rect = comfort_rect(pos, size, 1, WS);

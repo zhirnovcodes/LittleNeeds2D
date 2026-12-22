@@ -219,11 +219,10 @@ pub struct RunReport {
 }
 
 /// The level of detail of a run: the zoom shift, the cells whose finest level is each level, the map memory per
-/// level, and the overflow counts. With LOD off every cell is at level 3 (cells[3]).
+/// level, and the overflow counts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LodReport {
-    pub enabled: bool,
     /// How many levels the zoom coarsens everything (0..=3).
     pub shift: u8,
     /// World cells whose finest level is 0, 1, 2 and 3. The sum is w x h.
@@ -489,20 +488,15 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
     report
 }
 
-/// The LOD block. cells[k] = the cells that have level k and not k + 1 (the has_rect areas, which nest). With LOD
-/// off only level 3 exists, so every cell is in cells[3].
+/// The LOD block. cells[k] = the cells that have level k and not k + 1 (the has_rect areas, which nest).
 fn lod_report(world: &World) -> LodReport {
     let st = world.resource::<LodState>();
     let area = |r: TexRect| -> u64 { r.w().max(0) as u64 * r.h().max(0) as u64 };
     let mut cells = [0u64; 4];
-    if st.enabled {
-        let has: Vec<u64> = Lod::ALL.iter().map(|&l| area(st.has_rect(l))).collect();
-        for k in 0..4 {
-            let finer = if k < 3 { has[k + 1] } else { 0 };
-            cells[k] = has[k].saturating_sub(finer);
-        }
-    } else {
-        cells[3] = area(st.has_rect(Lod::L3));
+    let has: Vec<u64> = Lod::ALL.iter().map(|&l| area(st.has_rect(l))).collect();
+    for k in 0..4 {
+        let finer = if k < 3 { has[k + 1] } else { 0 };
+        cells[k] = has[k].saturating_sub(finer);
     }
     let mut mb = [0f64; 4];
     if let Some(m) = world.get_resource::<MapsMetrics>() {
@@ -522,7 +516,6 @@ fn lod_report(world: &World) -> LodReport {
         None => (0, dna.overflow as u64, dna.dropped),
     };
     LodReport {
-        enabled: st.enabled,
         shift: st.shift,
         cells,
         map_mb: mb.map(|b| finite(b / (1024.0 * 1024.0))),

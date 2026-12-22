@@ -82,7 +82,7 @@ fn main() {
     let a = parse_args();
     let ws = WorldSize { w: a.world, h: a.world };
     let due = every_ticks(COMFORT_EVERY, 0);
-    let lod = LodSettings { enabled: a.lod, ..LodSettings::default() };
+    let lod = LodSettings::default();
 
     let mut app = App::new();
     app.add_plugins(TimePlugin)

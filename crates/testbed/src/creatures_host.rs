@@ -232,7 +232,7 @@ pub struct CreaturesHost {
 }
 
 fn world_map() -> (LodSettings, Viewport) {
-    let settings = LodSettings { enabled: true, zoom_min: 8.0, zoom_max: 8.0, screen_px: bevy_math::UVec2::new(1024, 256), ..LodSettings::default() };
+    let settings = LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: bevy_math::UVec2::new(1024, 256), ..LodSettings::default() };
     (settings, Viewport { centre: CENTRE, size_m: Vec2::new(19.2, 19.2), zoom: 8.0 })
 }
 

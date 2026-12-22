@@ -55,10 +55,7 @@ fn main() {
     let world = arg("--world", 4096.0) as u32;
     let zoom = arg("--zoom", 8.0);
     let ws = WorldSize { w: world, h: world };
-    let settings = LodSettings {
-        enabled: true,
-        ..LodSettings::default()
-    };
+    let settings = LodSettings::default();
 
     let mut app = App::new();
     app.add_plugins(TimePlugin)
@@ -69,7 +66,7 @@ fn main() {
         .init_resource::<Metrics>()
         .add_systems(Last, collect);
     // Sizes depend only on the settings and the world, so the texture can exist before the first update.
-    let sizes = LodState::build(&LodSettings { enabled: true, ..LodSettings::default() }, ws, &Viewport::default());
+    let sizes = LodState::build(&LodSettings::default(), ws, &Viewport::default());
     app.insert_resource(Tex(LodTex::new(&sizes, 0.0f32)));
     app.update();
 

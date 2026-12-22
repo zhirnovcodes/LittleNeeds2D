@@ -12,7 +12,7 @@ use dna::world::DnaMap;
 
 /// The state at a camera x (metres); y stays at 25.6 m (cell 256). One metre is 10 cells.
 fn state_at(x: f32) -> LodState {
-    let s = LodSettings { enabled: true, ..LodSettings::default() };
+    let s = LodSettings { ..LodSettings::default() };
     let vp = Viewport { centre: Vec2::new(x, 25.6), size_m: Vec2::ZERO, zoom: 8.0 };
     LodState::build(&s, WorldSize { w: 512, h: 512 }, &vp)
 }

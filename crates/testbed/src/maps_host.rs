@@ -1,6 +1,6 @@
 //! Maps tab: its own App (TimePlugin + CorePlugin + MapsPlugin + LodPlugin through MapsPlugin), the
 //! testkit world, a host-only drift system, fill timing, the viewport, the pass toggles, and the
-//! views and inspector JSON. LOD on/off rebuilds the App (the LOD layout is fixed at Startup).
+//! views and inspector JSON.
 
 use std::collections::VecDeque;
 
@@ -82,15 +82,13 @@ fn end<const K: usize>(mut s: ResMut<Stamps>) {
     }
 }
 
-/// Builds the App: the maps plugin with LOD on or off, the timing and drift systems.
-fn build_app(seed: u64, lod_on: bool) -> (App, LodSettings) {
+/// Builds the App: the maps plugin with LOD, the timing and drift systems.
+fn build_app(seed: u64) -> (App, LodSettings) {
     let ws = WorldSize::V0;
     let due = every_ticks(COMFORT_EVERY as u64, 0);
     // The tab shows every level over the whole map: a screen of 1024 x 256 px at zoom 8 gives a level-3 window of
     // 256 x 160 cells (+ 2 chunks) = the whole 256 x 160 map, so shift is 0 and levels 3..0 all cover every cell.
-    let _ = lod_on;
     let settings = LodSettings {
-        enabled: true,
         zoom_min: 8.0,
         zoom_max: 8.0,
         screen_px: bevy_math::UVec2::new(1024, 256),
@@ -140,20 +138,11 @@ pub struct MapsHost {
 }
 
 impl MapsHost {
-    pub fn new(n: u32, seed: u64, lod_on: bool) -> Self {
-        let (app, settings) = build_app(seed, lod_on);
+    pub fn new(n: u32, seed: u64) -> Self {
+        let (app, settings) = build_app(seed);
         let mut host = MapsHost { app, n, seed, settings, range: ColorMask::EMPTY, resumed: true };
         host.respawn(n, seed);
         host
-    }
-
-    /// Rebuilds the App with LOD on or off (the windows and textures are laid out at Startup), then respawns.
-    pub fn set_lod(&mut self, on: bool) {
-        let range = self.range;
-        let (n, seed) = (self.n, self.seed);
-        *self = MapsHost::new(n, seed, on);
-        self.range = range;
-        log::push("info", format!("maps: LOD {}", if on { "on" } else { "off" }));
     }
 
     pub fn info(&self) -> Value {
@@ -161,7 +150,6 @@ impl MapsHost {
             "zoom_min": self.settings.zoom_min,
             "zoom_max": self.settings.zoom_max,
             "screen": [self.settings.screen_px.x, self.settings.screen_px.y],
-            "lod": self.settings.enabled,
         })
     }
 
@@ -254,7 +242,6 @@ impl MapsHost {
             "static_overflow": m.static_overflow,
             "grass_texels": m.grass_texels,
             "rock_cells": m.rock_cells,
-            "lod": self.settings.enabled,
             "shift": st.shift,
             "windows": windows,
             "bytes": {

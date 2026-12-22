@@ -255,13 +255,13 @@ pub fn scan(map: &ColorMap, st: &LodState, ws: WorldSize, v: &View, groups: Grou
 /// Candidates kept per target by the coarse pass (refine_k is capped at this).
 pub const MAX_REFINE: usize = 8;
 
-/// Long-range scan (4.2): the coarse pass over level-0 texels (level 3 when LOD is off, where no level 0 exists), keeping
+/// Long-range scan (4.2): the coarse pass over level-0 texels, keeping
 /// the refine_k nearest matching texels per target; then the refine over the finest texels inside each candidate.
 /// Returns the texels examined (coarse + refine).
 pub fn long_scan(map: &ColorMap, st: &LodState, ws: WorldSize, v: &View, groups: Groups, targets: &[VisionTarget], refine_k: usize, out: &mut ln_core::LongVisionResult) -> u32 {
     assert!(targets.len() <= MAX_VISION_TARGETS, "a creature has at most {MAX_VISION_TARGETS} vision targets");
     let k_max = refine_k.clamp(1, MAX_REFINE);
-    let coarse = if st.enabled { Lod::L0 } else { Lod::L3 };
+    let coarse = Lod::L0;
     let cpt = coarse.cells_per_texel();
     let n2 = cpt * cpt;
     let mut count = [0f32; MAX_VISION_TARGETS];

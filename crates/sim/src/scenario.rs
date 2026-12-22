@@ -148,11 +148,10 @@ impl Default for World {
 }
 
 /// Level of detail (see the lod crate): the maps are at full detail near the viewport and coarser farther out.
-/// Off by default, so a file without `lod` runs at full detail everywhere.
+/// Always on: there is no switch for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LodCfg {
-    pub enabled: bool,
     /// Px per cell at the game's furthest zoom.
     pub zoom_min: f32,
     /// Px per cell at the game's closest zoom.
@@ -166,7 +165,7 @@ pub struct LodCfg {
 
 impl Default for LodCfg {
     fn default() -> Self {
-        Self { enabled: false, zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080), shift_settle_s: 0.0 }
+        Self { zoom_min: 4.0, zoom_max: 8.0, screen_px: (1920, 1080), shift_settle_s: 0.0 }
     }
 }
 
@@ -433,7 +432,6 @@ impl Scenario {
         let d = lod::LodSettings::default();
         let (sx, sy) = self.lod.screen_px;
         lod::LodSettings {
-            enabled: self.lod.enabled,
             zoom_min: self.lod.zoom_min,
             zoom_max: self.lod.zoom_max,
             screen_px: bevy_math::UVec2::new(sx, sy),

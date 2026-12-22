@@ -231,7 +231,7 @@ fn run(a: Args) {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
-        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, lod: LodSettings { enabled: a.lod, ..LodSettings::default() }, ..MapsPlugin::default() })
+        .add_plugins(MapsPlugin { size: ws, comfort_every: 15, comfort_offset: 0, lod: LodSettings::default(), ..MapsPlugin::default() })
         .insert_resource(Viewport { centre: Vec2::ZERO, size_m: Vec2::ZERO, zoom: a.zoom })
         .add_systems(FixedFirst, camera_system.after(count_tick).before(lod_camera_system))
         .add_plugins(NeedsPlugin)

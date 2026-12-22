@@ -41,7 +41,7 @@ impl ComfortMap {
         }
     }
 
-    /// The stored level-3 comfort of a cell, unclamped (the whole map with LOD off).
+    /// The stored level-3 comfort of a cell, unclamped (the whole map at level 3 when zone A covers it).
     pub fn level3(&self, cl: CollisionLayer, cell: IVec2) -> f32 {
         *self.layers[cl as usize].texel_ref(Lod::L3, cell)
     }
@@ -104,7 +104,7 @@ pub fn comfort_map_fill_system(
                 let region = cut(e.fp_raw.expand(1), rect);
                 for_texels(k, region, |x, y| ring_value(e.comfort, e.fp, x, y), |t, sum| *tex.texel_mut(k, t) += sum / n2);
             }
-            finish_chunk(tex, &mut map.layers[g], st, rect, k, Reduce::Mean);
+            finish_chunk(tex, &mut map.layers[g], rect, k, Reduce::Mean);
         }
     }
 
@@ -128,6 +128,6 @@ pub fn comfort_map_fill_system(
         );
     });
     for c in 0..2 {
-        still.touched_comfort[c].raise(&mut map.layers[c], st, Reduce::Mean);
+        still.touched_comfort[c].raise(&mut map.layers[c], Reduce::Mean);
     }
 }

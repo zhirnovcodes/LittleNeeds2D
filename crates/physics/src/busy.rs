@@ -19,9 +19,9 @@ use crate::push_out::Coverage;
 /// Cells of the coarsest texel. A body changes whole texels of it, and the push reads one texel further.
 const COARSE: i32 = 8;
 
-/// What the maps were built with: the LOD generation, enabled, chunk and shift, and the physics config. A change of any
+/// What the maps were built with: the LOD generation, chunk and shift, and the physics config. A change of any
 /// of them redoes every chunk.
-type Seen = (u32, bool, u32, u8, PhysicsConfig);
+type Seen = (u32, u32, u8, PhysicsConfig);
 
 #[derive(Resource, Default)]
 pub struct BusyChunks {
@@ -140,7 +140,7 @@ pub fn busy_system(
     }
     let (cw, ch) = chunks(ws);
     let n = (cw * ch) as usize;
-    let key: Seen = (st.generation, st.enabled, st.chunk, st.shift, *cfg);
+    let key: Seen = (st.generation, st.chunk, st.shift, *cfg);
     let same = busy.marked.len() == n && busy.hi.len() == n && busy.seen == Some(key);
     busy.marked.clear();
     busy.marked.resize(n, false);

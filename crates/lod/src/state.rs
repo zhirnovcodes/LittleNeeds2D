@@ -15,7 +15,7 @@ use crate::settings::{max_level, resolve_local, shift_at, window_cells, LodSetti
 pub struct LevelWindow {
     /// World chunk of the window's top-left.
     pub origin_chunk: IVec2,
-    /// Fixed after a build. Zero when the level has no texture (LOD off, levels 0..2).
+    /// Fixed after a build.
     pub size_chunks: UVec2,
     /// Some zone uses this level at the current shift (level k is used when k <= 3 - shift).
     pub active: bool,
@@ -26,7 +26,6 @@ pub struct LodState {
     pub levels: [LevelWindow; 4],
     pub world: WorldSize,
     pub chunk: u32,
-    pub enabled: bool,
     /// Zoom steps the zoom is below, 0..=3.
     pub shift: u8,
     /// Zone rects A, B, C in cells at the current shift: zone z is the window of level 3 - z - shift
@@ -42,7 +41,6 @@ impl Default for LodState {
             levels: Default::default(),
             world: WorldSize::V0,
             chunk: 64,
-            enabled: false,
             shift: 0,
             zone_rects: [TexRect::default(); 3],
             generation: 0,
@@ -58,19 +56,9 @@ pub struct ChunksExposed {
     pub rect: TexRect,
 }
 
-/// Chunk sizes per level. LOD on: from the settings. LOD off: level 3 is the world, the rest 0.
+/// Chunk sizes per level, from the settings.
 pub fn sizes_chunks(s: &LodSettings, world: WorldSize) -> [UVec2; 4] {
-    let world_chunks = UVec2::new(world.w.div_ceil(s.chunk), world.h.div_ceil(s.chunk));
-    let mut out = [UVec2::ZERO; 4];
-    for lod in Lod::ALL {
-        let i = lod.0 as usize;
-        out[i] = if !s.enabled {
-            if lod.0 == 3 { world_chunks } else { UVec2::ZERO }
-        } else {
-            window_cells(lod, s, world) / s.chunk
-        };
-    }
-    out
+    Lod::ALL.map(|lod| window_cells(lod, s, world) / s.chunk)
 }
 
 /// Cells of `size` centred on the camera chunk, clamped into the world, in whole chunks.
@@ -88,12 +76,8 @@ pub fn centred_rect(s: &LodSettings, world: WorldSize, vp: &Viewport, size: UVec
 }
 
 /// Zone rects A, B, C at a shift: zone z is the window of level 3 - z - shift, centred on the camera. An index
-/// of 0 or less is the whole world. So zone A always holds the viewport plus its margin, at every zoom. Empty when
-/// LOD is off.
+/// of 0 or less is the whole world. So zone A always holds the viewport plus its margin, at every zoom.
 pub fn zone_rects(s: &LodSettings, world: WorldSize, vp: &Viewport, shift: u8) -> [TexRect; 3] {
-    if !s.enabled {
-        return [TexRect::default(); 3];
-    }
     [0, 1, 2].map(|z| {
         let index = 3 - z as i32 - shift as i32;
         if index <= 0 {
@@ -112,9 +96,6 @@ pub fn level_used(lod: Lod, shift: u8) -> bool {
 /// chunk minus half the size, clamped into the world (the same rule as the zone rects, so a zone is
 /// inside the textures of its levels). It is kept on the camera even when the level is unused.
 pub fn placement(s: &LodSettings, world: WorldSize, vp: &Viewport, lod: Lod, shift: u8) -> (bool, IVec2) {
-    if !s.enabled {
-        return (lod.0 == 3, IVec2::ZERO);
-    }
     let chunk = s.chunk as i32;
     let size = sizes_chunks(s, world)[lod.0 as usize].as_ivec2();
     let world_chunks = UVec2::new(world.w.div_ceil(s.chunk), world.h.div_ceil(s.chunk)).as_ivec2();
@@ -151,7 +132,6 @@ impl LodState {
             levels,
             world,
             chunk: s.chunk,
-            enabled: s.enabled,
             shift,
             zone_rects: zone_rects(s, world, vp, shift),
             generation: 0,
@@ -172,11 +152,8 @@ impl LodState {
         }
     }
 
-    /// The cell's zone: A inside zone_rects[0], B inside [1], C inside [2], else D. LOD off: A.
+    /// The cell's zone: A inside zone_rects[0], B inside [1], C inside [2], else D.
     pub fn zone_of(&self, cell: IVec2) -> Zone {
-        if !self.enabled {
-            return Zone::A;
-        }
         for (z, r) in [Zone::A, Zone::B, Zone::C].into_iter().zip(self.zone_rects) {
             if r.contains(cell.x, cell.y) {
                 return z;
@@ -186,19 +163,13 @@ impl LodState {
     }
 
     /// The finest level the cell has: the level it is written at. Every coarser level is built
-    /// from it by downsampling. LOD off: 3 (and level 3 is the only one).
+    /// from it by downsampling.
     pub fn hi_at(&self, cell: IVec2) -> Lod {
-        if !self.enabled {
-            return Lod::L3;
-        }
         max_level(self.zone_of(cell), self.shift)
     }
 
-    /// The cell has this level: any level from 0 up to hi_at. LOD off: level 3 only.
+    /// The cell has this level: any level from 0 up to hi_at.
     pub fn has(&self, lod: Lod, cell: IVec2) -> bool {
-        if !self.enabled {
-            return lod == Lod::L3;
-        }
         lod <= self.hi_at(cell)
     }
 
@@ -206,9 +177,6 @@ impl LodState {
     /// one rect. Empty when no cell has it.
     pub fn has_rect(&self, lod: Lod) -> TexRect {
         let world = TexRect { x0: 0, y0: 0, x1: self.world.w as i32, y1: self.world.h as i32 };
-        if !self.enabled {
-            return if lod == Lod::L3 { world } else { TexRect::default() };
-        }
         if lod == Lod::L0 {
             return world;
         }
@@ -221,20 +189,14 @@ impl LodState {
     }
 
     /// The level a read of `want` at the cell uses: want, or hi_at when want is finer than the cell
-    /// has. LOD off: 3.
+    /// has.
     pub fn clamp_level(&self, want: Lod, cell: IVec2) -> Lod {
-        if !self.enabled {
-            return Lod::L3;
-        }
         want.min(self.hi_at(cell))
     }
 
     /// The level for a local detail (0 = coarsest wanted ..= 3 = finest wanted) at the cell:
-    /// round(local * hi_at / 3). LOD off: 3.
+    /// round(local * hi_at / 3).
     pub fn resolve(&self, local: u8, cell: IVec2) -> Lod {
-        if !self.enabled {
-            return Lod::L3;
-        }
         resolve_local(local, self.hi_at(cell))
     }
 

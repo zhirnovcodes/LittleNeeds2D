@@ -591,7 +591,6 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--ru
     </div>
     <div class="panel">
       <h3>Settings: Apply reallocates the textures</h3>
-      <div class="range">enabled <input id="lo_enabled" type="checkbox" checked></div>
       <div class="range">zoom min (px per cell) <input id="lo_zmin" type="number" step="0.5"> zoom max <input id="lo_zmax" type="number" step="0.5"></div>
       <div class="range">screen <input id="lo_sw" type="number"> x <input id="lo_sh" type="number"> chunk (cells) <input id="lo_chunk" type="number" step="8"></div>
       <div class="range"><button id="lo_apply">Apply</button> <button id="lo_defaults">Defaults</button> <span class="mono err" id="lo_err"></span></div>
@@ -2355,13 +2354,11 @@ loHueCanvas.addEventListener('mousemove', (ev) => {
 });
 
 function fillLodForm(c) {
-  $('lo_enabled').checked = c.enabled;
   $('lo_zmin').value = c.zoom_min; $('lo_zmax').value = c.zoom_max;
   $('lo_sw').value = c.screen[0]; $('lo_sh').value = c.screen[1]; $('lo_chunk').value = c.chunk;
 }
 function readLodForm() {
   return {
-    enabled: $('lo_enabled').checked,
     zoom_min: +$('lo_zmin').value,
     zoom_max: +$('lo_zmax').value,
     screen: [+$('lo_sw').value, +$('lo_sh').value],

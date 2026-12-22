@@ -270,7 +270,7 @@ fn spawn_world(world: &mut World, n: u32, seed: u64, ws: WorldSize) {
 fn run(a: Args) {
     let (creatures, seconds) = (a.creatures, a.seconds);
     let mut app = App::new();
-    let lod = LodSettings { enabled: a.lod, ..LodSettings::default() };
+    let lod = LodSettings::default();
     app.add_plugins(TimePlugin)
         .add_plugins(CorePlugin { seed: SEED })
         .add_plugins(MapsPlugin { size: a.world, comfort_every: 15, comfort_offset: 0, lod, ..MapsPlugin::default() })

@@ -648,7 +648,7 @@ impl VisionHost {
         let view = View::new(t.pos, v.range, footprint(t.pos, t.size, ws));
         let levels: Vec<Lod> = [Lod::L3, Lod::L2, Lod::L1, Lod::L0]
             .into_iter()
-            .filter(|k| if st.enabled { st.levels[k.0 as usize].active } else { *k == Lod::L3 })
+            .filter(|k| st.levels[k.0 as usize].active)
             .collect();
         let texels: Vec<Value> = read_texels(map, st, ws, &view, &targets, &levels, true).iter().map(texel_json).collect();
         json!({ "texels": texels, "range": v.range, "centre": [t.pos.x * 10.0, t.pos.y * 10.0] })
@@ -670,7 +670,6 @@ impl VisionHost {
 
     /// The long-range search of the selected creature, when it has one: the coarse candidates (level 0 texels with target 0's weight
     /// above zero, nearest first; the first refine_k are refined) and the refined hit (LongVisionResult).
-    /// With LOD off the coarse pass is level 3, as in the crate.
     pub fn long(&self) -> Value {
         let w = self.app.world();
         let Some(e) = w.resource::<Selected>().0 else { return json!({ "on": false }) };
@@ -691,7 +690,7 @@ impl VisionHost {
         let ws = *w.resource::<WorldSize>();
         let st = w.resource::<LodState>();
         let map = w.resource::<ColorMap>();
-        let coarse = if st.enabled { Lod::L0 } else { Lod::L3 };
+        let coarse = Lod::L0;
         let view = View::new(t.pos, lr.range, footprint(t.pos, t.size, ws));
         let mut cands: Vec<ReadTexel> = read_texels(map, st, ws, &view, &targets, &[coarse], false)
             .into_iter()

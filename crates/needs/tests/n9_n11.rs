@@ -1,5 +1,5 @@
 //! N9–N11: the near hit wins over the long one (N-D1), the long hit is scored by the same formula, and vision's long
-//! result reaches needs. N9 and N10 are pure calls; N11 is an app with one creature, all cadences 1, LOD off.
+//! result reaches needs. N9 and N10 are pure calls; N11 is an app with one creature, all cadences 1.
 
 use std::time::Duration;
 
