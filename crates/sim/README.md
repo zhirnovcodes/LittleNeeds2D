@@ -115,7 +115,7 @@ error that names its path. `--set group.key=value` changes one value (a list ent
     stop_on_extinction: true,
     curve_nodes: 64,                       // most points a report curve keeps (at least 4)
     sample_every_ticks: 30,
-    watchdog: Some((min_fps: 30.0, for_s: 10.0, grace_s: 5.0)),   // None turns the FPS watchdog off
+    watchdog: Some((max_ms: 40.0, for_s: 10.0, grace_s: 5.0)),   // None turns the map-time watchdog off
   ),
   world: (
     w: 1024, h: 1024,                      // texels (0.1 m), multiples of 16, at most 4096
@@ -132,8 +132,8 @@ error that names its path. `--set group.key=value` changes one value (a list ent
     // sex_ratio: Some(0.5) is optional
   ],
   update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),   // ticks; 30 ticks = 1 sim second
-  bacteria: (enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, fps_grace_s: 5.0,
-    fps: [(below: 20.0, power: 0.5, chance: 0.15)],                          // the defaults have 3 steps
+  bacteria: (enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, slow_grace_s: 5.0, slow_hold_s: 5.0,
+    slow: [(above_ms: 15.0, power: 0.5, chance: 0.15)],                          // the defaults have 3 steps
     population: [(from: 1000, chance: 0.2, power: 0.1)]),         // the defaults have 4 steps
   params: (need_ai: (cancel_margin: 0.2), actions: (flee_dist: 6.0), pathfinding: (budget: 50)),
   score_weights: (survival: 0.30, stability: 0.20, reproduction: 0.15, behaviour: 0.15, performance: 0.20),
@@ -143,7 +143,7 @@ error that names its path. `--set group.key=value` changes one value (a list ent
 - **god_seed** drives the world, the founders and the grass. Two runs with the same god seed start from the same pond.
   The run itself is not deterministic by design, so no two real runs are compared for equality.
 - **machine** is written into every report and index row. Performance numbers only compare on the same machine.
-- **run.watchdog** stops a run whose headless FPS stays below `min_fps` for `for_s` wall seconds, after `grace_s`
+- **run.watchdog** stops a run whose map time (colour map + physics, ms per tick) stays above `max_ms` for `for_s` wall seconds, after `grace_s`
   of start-up (section 3). It is on when the key is left out. `None` turns it off in a RON file; with `--set` (and
   in a chain's `set`) write `run.watchdog=null`.
 - **world** sets how much of the world each kind covers: items are added until the sum of size² reaches
@@ -163,11 +163,12 @@ error that names its path. `--set group.key=value` changes one value (a list ent
 - **bacteria** thins out the creatures when the sim is slow or the pond crowded. On by default. At most one lives at a
   time: it removes the DNA of `kill_share × power` of the creatures at once (at random, at least one), lives `life_s`
   more sim seconds and dies. Until then nothing starts another. A creature without DNA dies at its next DNA check,
-  within 10 sim seconds. None starts in the first `start_grace_s` sim seconds of the game. FPS below 20 / 15 / 10 in one wall
-  second starts one with a chance of 15 / 30 / 60% and power 0.5 / 0.8 / 1 (not in the first `fps_grace_s` wall seconds). Every `check_s` sim seconds a population of 1000 / 2000 / 4000 / 6000 or more
-  starts one with a chance of 20 / 60 / 80 / 100% and power 0.1 / 0.2 / 0.5 / 1. `fps: []` or `population: []` turns
+  within 10 sim seconds. None starts in the first `start_grace_s` sim seconds of the game. A map time (average ms per tick of the colour map and the physics over a wall second) above 15 / 22 / 30 ms
+  starts one with a chance of 15 / 30 / 60% per wall second and power 0.5 / 0.8 / 1, but only after the map time has stayed above
+  15 ms for `slow_hold_s` wall seconds in a row (not in the first `slow_grace_s` wall seconds). The FPS is not used: it changes with the time speed. Every `check_s` sim seconds a population of 1000 / 2000 / 4000 / 6000 or more
+  starts one with a chance of 20 / 60 / 80 / 100% and power 0.1 / 0.2 / 0.5 / 1. `slow: []` or `population: []` turns
   that cause off. Every number is a setting. One entry of a list is addressed by its position from 0, for example
-  `--set bacteria.population.1.chance=0.4` or `--set bacteria.fps.0.power=0.6`.
+  `--set bacteria.population.1.chance=0.4` or `--set bacteria.slow.0.power=0.6`.
 - **params** holds the per-crate behaviour values (physics, pathfinding, needs, need_ai, actions, stats, dna, vision)
   and `objects` (rock, algae, weed, corpse, poop). Cadences are not in `params`. `params.actions.spray_chance` (0 to 1,
   default 0.1) is the chance that a spray a male is due during Socialize really leaves DNA. Raise it for more births.
@@ -191,8 +192,9 @@ chains, searches, species).
 
 ## 3. Watchdog
 
-The FPS is the headless frame rate, measured in whole wall seconds. After `grace_s`, a stretch of seconds below
-`min_fps` that lasts `for_s` stops the run. The report then has `ended_by: "low_fps"` and a `stopped` block, and
+The signal is the map time: the average wall ms per tick that the colour map and the physics took in a whole wall
+second (it does not depend on the time speed, unlike the FPS; the FPS curve in the report is only informational). After
+`grace_s`, a stretch of seconds above `max_ms` that lasts `for_s` stops the run. A tick has 33 ms at x1. The report then has `ended_by: "low_fps"` and a `stopped` block, and
 report.html shows a red note. The score is computed as usual, with survival measured up to the stop, so a slow setup
 scores low (a search treats it as a bad one). Two sims in two windows slow each other a little, so their FPS is a
 little lower. To compare runs, use `sim_score`, which leaves performance out.
@@ -247,7 +249,7 @@ not grouped with older runs of the same set-up.
 - `seed_used`, `requested_s`, `requested_speed`, `sim_s`, `wall_s`
 - `threads`: threads of this sim (1). Runs written before this field read 0: they used every thread, so their
   performance scores do not compare with new ones.
-- `ended_by`: `extinction`, `time` or `low_fps`. `stopped`: `{reason, at_sim_s, at_wall_s, fps_window}` when the
+- `ended_by`: `extinction`, `time` or `low_fps`. `stopped`: `{reason, at_sim_s, at_wall_s, ms_window}` (`ms_window`: map ms per tick of each slow second; old reports call it `fps_window`) when the
   watchdog stopped the run.
 - `life_lasted_s`: sim time of the last death, or the full duration (or the stop time for `low_fps`).
   `species_at_start`, `species_alive_end`, `species` (start, end, extinction time per species).
@@ -255,8 +257,8 @@ not grouped with older runs of the same set-up.
   0, 1, 2 and 3; the sum is w × h; with LOD off all cells are in index 3), `map_mb` (map and DNA memory per level, MiB),
   `static_overflow` (static map entries that did not fit their slot), `dna_overflow` (DNA samples in the overflow
   lists) and `dna_lost` (DNA samples dropped because a list was full).
-- `bacteria`: `killed_fps` and `killed_population` (DNAs killed, by cause), `events_fps` and `events_population`
-  (bacteria that appeared), `max_fps` and `max_population` (the highest value that caused one, 0 for none). Creatures
+- `bacteria`: `killed_slow` and `killed_population` (DNAs killed, by cause), `events_slow` and `events_population`
+  (bacteria that appeared), `max_ms` (highest map time that caused one) and `max_population` (the highest value that caused one, 0 for none). Creatures
   killed this way are also counted in `deaths.no_dna`.
 - `grass`: final count and cover per kind, seeded, seed_blocked, died_old, eaten, curve.
 - `curve` (total creatures), `curves` (per species), each `[sim_s, count]`, simplified to `curve_nodes` points.

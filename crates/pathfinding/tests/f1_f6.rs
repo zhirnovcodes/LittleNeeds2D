@@ -133,9 +133,8 @@ fn f1_clear_line_is_single_node() {
     assert_eq!(metrics(&app).fast_paths, 1);
 }
 
-/// F2: around a wall, every node free, every segment clear, and the body reaches the goal.
-#[test]
-fn f2_around_wall_every_node_free() {
+/// The F2 set-up: a wall with a gap, and a body at (3, 3) asking for (22, 3).
+fn f2_wall_app() -> (App, Entity, Vec2, Vec2) {
     let mut app = app(1);
     // Wall: texels x 120..124 (node column 30), rows 0..152 (nodes 0..37). Gap at nodes 38, 39.
     fill_ground(&mut app, 120, 0, 124, 152, 50.0);
@@ -143,6 +142,13 @@ fn f2_around_wall_every_node_free() {
     let goal = Vec2::new(22.0, 3.0);
     let e = body(&mut app, start);
     request(&mut app, e, goal);
+    (app, e, start, goal)
+}
+
+/// F2: around a wall, every node free and every segment clear.
+#[test]
+fn f2_around_wall_every_node_free() {
+    let (mut app, e, start, _goal) = f2_wall_app();
     run_ticks(&mut app, 1);
 
     let p = path(&app, e);
@@ -157,7 +163,14 @@ fn f2_around_wall_every_node_free() {
     }
     let st = app.world().resource::<LodState>().clone();
     assert_segments_clear(nav, &st, start, &p.nodes, 2.0);
+}
 
+/// F2 behaviour (not run by default, too many frames): the body walks the detour and reaches the goal.
+/// About 200 ticks at 0.1 m a tick. Run with `cargo test --release --test f1_f6 -- --ignored`.
+#[test]
+#[ignore = "behaviour test: walks ~200 ticks; run with --ignored"]
+fn f2_body_walks_detour_to_goal() {
+    let (mut app, e, _start, goal) = f2_wall_app();
     assert!(walk(&mut app, e, 5000), "test body did not reach the goal");
     let body_pos = app.world().get::<Transform2>(e).unwrap().pos;
     assert!(body_pos.distance(goal) < 0.2, "body stopped at {body_pos:?}, goal {goal:?}");

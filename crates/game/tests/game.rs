@@ -57,28 +57,35 @@ fn set_paused(app: &mut bevy::app::App, f: impl FnOnce(&mut SimControl)) {
 #[test]
 fn g2_speed_ui() {
     let input = test_pond();
-    let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
-    run_frames(&mut app, 1); // warm-up: the first frame has no delta
-
+    // Each speed in its own App: warm-up and settle frames are the setup, then one checked frame.
     for s in [SimSpeed::X1, SimSpeed::X2, SimSpeed::X3, SimSpeed::X4] {
+        let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
+        run_frames(&mut app, 1); // warm-up: the first frame has no delta
         set_speed(&mut app, s);
         run_frames(&mut app, 1);
         let got = run_frames(&mut app, 1);
         assert_eq!(got as f64, s.factor(), "{}: {got} ticks in one 1/30 s frame", s.label());
     }
-    set_speed(&mut app, SimSpeed::X0_5);
-    run_frames(&mut app, 1);
-    // 3 frames = 1.5 ticks of time: exactly 1 tick, away from the boundary that 2 frames (exactly
+    // x0.5: 3 frames = 1.5 ticks of time: exactly 1 tick, away from the boundary that 2 frames (exactly
     // 1 tick of time, minus nanosecond rounding) sits on.
+    let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
+    run_frames(&mut app, 1); // warm-up
+    set_speed(&mut app, SimSpeed::X0_5);
+    run_frames(&mut app, 1); // settle (setup)
     assert_eq!(run_frames(&mut app, 3), 1, "x0.5: one tick in three 1/30 s frames");
 
     // Pause: no ticks.
-    set_speed(&mut app, SimSpeed::X1);
+    let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
+    run_frames(&mut app, 1); // warm-up
     set_paused(&mut app, |c| press_pause(c));
     run_frames(&mut app, 1);
     assert_eq!(run_frames(&mut app, 2), 0, "paused");
 
-    // Step: exactly one tick in the frame, and still paused afterwards.
+    // Step: exactly one tick in the frame, and still paused afterwards. Its own App: warm-up and pause (setup), then 3 frames.
+    let mut app = build_headless(&input, Duration::from_secs_f64(1.0 / 30.0)).expect("headless app");
+    run_frames(&mut app, 1); // warm-up
+    set_paused(&mut app, |c| press_pause(c));
+    run_frames(&mut app, 1); // settle (setup)
     let mut ctl = *app.world().resource::<SimControl>();
     ctl.step();
     app.world_mut().insert_resource(ctl);
@@ -192,4 +199,43 @@ fn g6_shapes() {
         assert!(p > PX * PX / 4 && p < PX * PX * 9 / 10, "seed {seed}: poop paints {p} px");
         assert!(m != grass_mask(seed + 1) && poop_mask(seed) != poop_mask(seed + 1), "seeds {seed} and the next look the same");
     }
+}
+
+/// Hidden tab: the low LOD preset keeps everything but min_shift, which goes to the coarsest value (3); the switch
+/// remembers the user's value while hidden and gives it back when visible.
+#[test]
+fn hidden_tab_low_lod() {
+    use game::visibility::{low_lod, step_min_shift, LOW_MIN_SHIFT};
+    let base = lod::LodSettings { min_shift: 1, shift_settle_s: 0.5, ..Default::default() };
+    let low = low_lod(&base);
+    assert_eq!(low.min_shift, LOW_MIN_SHIFT);
+    assert_eq!(LOW_MIN_SHIFT, 3);
+    assert_eq!((low.zoom_min, low.zoom_max, low.screen_px, low.chunk, low.shift_settle_s), (base.zoom_min, base.zoom_max, base.screen_px, base.chunk, base.shift_settle_s));
+    let (now, saved) = step_min_shift(true, 1, None);
+    assert_eq!((now, saved), (3, Some(1)));
+    assert_eq!(step_min_shift(true, 3, saved), (3, Some(1)));
+    assert_eq!(step_min_shift(false, 3, saved), (1, None));
+    assert_eq!(step_min_shift(false, 2, None), (2, None));
+}
+
+/// Menu > Open file: bad JSON, and JSON that is not a settings file, come back as an error text, not a panic; the
+/// page's open_file command parses.
+#[test]
+fn open_file_errors_and_command() {
+    assert!(game::input::check_text("{ not json").is_err());
+    assert!(game::input::check_text("{}").is_err());
+    assert!(!game::input::open_text("").unwrap_err().is_empty());
+    assert_eq!(
+        parse_commands(r#"[{"c":"open_file","text":"{}"}]"#),
+        vec![Command::OpenFile { text: "{}".into() }]
+    );
+}
+
+/// A creature and its corpse are drawn with the same rule: the footprint square of Transform2.size.
+#[test]
+fn sprite_size_is_footprint() {
+    use game::sprites::sprite_size;
+    assert_eq!(sprite_size(1.7), Vec2::splat(2.0));
+    assert_eq!(sprite_size(0.25), Vec2::splat(1.0));
+    assert_eq!(sprite_size(4.5), Vec2::splat(5.0));
 }

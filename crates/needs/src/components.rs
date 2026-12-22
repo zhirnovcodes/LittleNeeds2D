@@ -1,6 +1,7 @@
 use arrayvec::ArrayVec;
 use bevy_ecs::component::Component;
-use ln_core::{ActionId, ColorRange, Curve, LayerGroup};
+use bevy_math::Vec2;
+use ln_core::{ActionId, ColorMask, ColorRange, Curve, LayerGroup};
 use serde::{Deserialize, Serialize};
 use stats::StatKind;
 
@@ -49,4 +50,44 @@ pub struct NeedsState {
     pub last_safety: f32,
     /// Re-score on this tick whatever the slice says.
     pub rescore: bool,
+}
+
+/// Most failed attempts a creature remembers.
+pub const MAX_FAILED: usize = 8;
+
+/// One remembered failed attempt: the need's identifier is (action, mask, pos).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FailedTarget {
+    pub action: ActionId,
+    pub mask: ColorMask,
+    pub pos: Vec2,
+    /// SimTick at which the memory ends (the entry counts while now < until_tick).
+    pub until_tick: u64,
+}
+
+/// A creature's recent failed attempts (up to 8). choose() skips an advertiser whose target matches a live entry.
+/// Only attempts with a target are remembered: a self-advertiser (Sleep, Toilet) has no position, and forbidding it
+/// for 30 s would leave the creature unable to rest, so those are never recorded.
+#[derive(Component, Clone, Debug, Default)]
+pub struct FailedTargets(pub ArrayVec<FailedTarget, MAX_FAILED>);
+
+impl FailedTargets {
+    /// Remember a failure until `until_tick`. Expired entries are dropped first; when still full, the entry with the
+    /// earliest until_tick is replaced.
+    pub fn record(&mut self, action: ActionId, mask: ColorMask, pos: Vec2, now: u64, until_tick: u64) {
+        self.0.retain(|f| f.until_tick > now);
+        let e = FailedTarget { action, mask, pos, until_tick };
+        if self.0.is_full() {
+            if let Some(i) = (0..self.0.len()).min_by_key(|&i| self.0[i].until_tick) {
+                self.0[i] = e;
+            }
+        } else {
+            self.0.push(e);
+        }
+    }
+
+    /// True when a live entry has the same action and mask and lies within `radius` metres of `pos`.
+    pub fn matches(&self, action: ActionId, mask: ColorMask, pos: Vec2, now: u64, radius: f32) -> bool {
+        self.0.iter().any(|f| f.until_tick > now && f.action == action && f.mask == mask && f.pos.distance(pos) <= radius)
+    }
 }

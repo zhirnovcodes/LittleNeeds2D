@@ -93,7 +93,7 @@ pub fn run_input(
 }
 
 /// As run_input, with the wall clock given: `wall_s` returns the seconds of wall time since the run started. It is
-/// read once after every frame (for the FPS watchdog) and once at the end. Tests pass a fake clock to make a run slow.
+/// read once after every frame (for the map-time watchdog) and once at the end. Tests pass a fake clock to make a run slow.
 pub fn run_input_clocked(
     input: &Input,
     label: &str,
@@ -111,7 +111,6 @@ pub fn run_input_clocked(
     on_line(&config_line);
 
     let mut dog = Watchdog::for_cfg(&s.run.watchdog);
-    let mut frames: u64 = 0;
     let mut metrics: Vec<String> = Vec::new();
     let mut log: Vec<String> = Vec::new();
     let mut ended_by_extinction = false;
@@ -122,7 +121,6 @@ pub fn run_input_clocked(
             break;
         }
         app.update();
-        frames += 1;
         let (lines, notes, alive, started_rec) = {
             let mut rec = app.world_mut().resource_mut::<Recorder>();
             (std::mem::take(&mut rec.lines), std::mem::take(&mut rec.log), rec.alive, rec.started)
@@ -133,7 +131,11 @@ pub fn run_input_clocked(
         metrics.extend(lines);
         log.extend(notes);
         if let Some(d) = dog.as_mut() {
-            if let Some(st) = d.feed(wall_s(), frames) {
+            let (ms, ticks) = {
+                let m = app.world().resource::<crate::map_load::MapMeter>();
+                (m.total_ms, m.total_ticks)
+            };
+            if let Some(st) = d.feed(wall_s(), ms, ticks) {
                 stop = Some(st);
                 break;
             }

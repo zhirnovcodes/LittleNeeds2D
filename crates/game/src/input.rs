@@ -31,6 +31,23 @@ pub fn input_text(input: &Input) -> Result<String, String> {
     serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
 }
 
+/// Checks the text of a chosen settings file the way a start does: parse, prepare, validate, and its species. The
+/// error is text for the user; nothing panics.
+pub fn check_text(text: &str) -> Result<Input, String> {
+    let input = load_text(text)?;
+    let s = input.scenario.prepare();
+    s.validate().map_err(|e| e.0)?;
+    species_for(&input).map_err(|e| e.0)?;
+    Ok(input)
+}
+
+/// Menu > Open file: a chosen settings file replaces the game's input and the world restarts with it. An error comes
+/// back as text and leaves the game as it is.
+pub fn open_text(text: &str) -> Result<(), String> {
+    let input = check_text(text)?;
+    reload_browser(&input_text(&input)?)
+}
+
 /// Restart (None: the same seed) or New Run (a new seed): the input goes to sessionStorage, then the page reloads.
 pub fn restart(current: &CurrentInput, new_seed: Option<u64>) -> Result<(), String> {
     let mut input = current.input.clone();

@@ -5,10 +5,10 @@
 (
     god_seed: Some(7),
     machine: (platform: "", computer: ""),
-    // The lake runs at 8 to 13 FPS on one thread, so its watchdog limit is 3 FPS instead of 30.
+    // The lake spends far more map time per tick than the pond, so its watchdog limit is 200 ms instead of 40.
     run: (
         seconds: 3600, speed: 4.0, stop_on_extinction: true, curve_nodes: 64, sample_every_ticks: 30,
-        watchdog: Some((min_fps: 3.0, for_s: 10.0, grace_s: 5.0)),
+        watchdog: Some((max_ms: 200.0, for_s: 10.0, grace_s: 5.0)),
     ),
     world: (
         w: 1024,
@@ -29,8 +29,8 @@
     update_times: (vision_scan: 15, needs_score: 15, stats_nutrition: 30),
     // The lake always runs below 20 FPS on one thread, so here only the population starts a bacteria.
     bacteria: (
-        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, fps_grace_s: 5.0,
-        fps: [],
+        enabled: true, kill_share: 0.1, check_s: 3.0, life_s: 3.0, start_grace_s: 10.0, slow_grace_s: 5.0, slow_hold_s: 5.0,
+        slow: [],
         population: [
             (from: 1000, chance: 0.2, power: 0.1),
             (from: 2000, chance: 0.6, power: 0.2),

@@ -32,7 +32,7 @@ fn summary_key(root: &Path, key: &str, file: &str) -> Value {
     if !key.is_empty() && root.join(key).join(file).is_file() { json!(key) } else { Value::Null }
 }
 
-/// One run of the page: folder key, date, time, label, score, life lasted, sim time run, sim time planned, population, births, ended by,
+/// One run of the page: folder key, date, time, label, score, life lasted (sim s), wall time (s), sim time run, sim time planned, population, births, ended by,
 /// and the search's / chain's own folder when it has one.
 fn entry(root: &Path, row: &Row) -> Option<Value> {
     let k = text(row, "folder");
@@ -61,6 +61,7 @@ fn entry(root: &Path, row: &Row) -> Option<Value> {
         "label": label,
         "score": num(row, "score.total"),
         "life": num(row, "out.life_lasted_s"),
+        "wall": num(row, "out.wall_s"),
         "ran": num(row, "out.sim_s"),
         "plan": num(row, "out.requested_s"),
         "pop": pop,

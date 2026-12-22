@@ -7,11 +7,12 @@
       "check_s": 3.0,
       "life_s": 3.0,
       "start_grace_s": 10.0,
-      "fps_grace_s": 5.0,
-      "fps": [
-        { "below": 20.0, "power": 0.5 },
-        { "below": 15.0, "power": 0.8 },
-        { "below": 10.0, "power": 1.0 }
+      "slow_grace_s": 5.0,
+      "slow_hold_s": 5.0,
+      "slow": [
+        { "above_ms": 15.0, "power": 0.5 },
+        { "above_ms": 22.0, "power": 0.8 },
+        { "above_ms": 30.0, "power": 1.0 }
       ],
       "population": [
         { "from": 1000, "chance": 0.2, "power": 0.1 },
@@ -205,7 +206,7 @@
       "seconds": 600.0,
       "speed": 4.0,
       "stop_on_extinction": true,
-      "watchdog": { "min_fps": 30.0, "for_s": 10.0, "grace_s": 5.0 }
+      "watchdog": { "max_ms": 40.0, "for_s": 10.0, "grace_s": 5.0 }
     },
     "score_weights": {
       "behaviour": 0.15,

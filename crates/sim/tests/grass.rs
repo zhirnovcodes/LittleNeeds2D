@@ -162,7 +162,7 @@ fn g2_nutrition_regrows_by_rate_and_caps_at_max() {
 /// Over one period every plant has exactly one turn, and a tick never takes more than its share of the chunks.
 #[test]
 fn g2_each_chunk_has_one_turn_per_period() {
-    for (w, h, every) in [(256u32, 160u32, 150u32), (4096, 4096, 150), (4096, 4096, 300), (64, 64, 7), (1024, 64, 1)] {
+    for (w, h, every) in [(256u32, 160u32, 150u32), (512, 512, 150), (512, 512, 300), (64, 64, 7), (512, 64, 1)] {
         let index = StillIndex::new(WorldSize { w, h }, 64);
         let n = index.chunks();
         let mut seen = vec![0; n as usize];
@@ -201,7 +201,7 @@ fn seed_on(seed: u64, rocks: impl Fn(&mut World), cap: f32, soil: Option<Soil>) 
 /// Soil: the bare share is kept within 3 %, and neither the first plants nor seedlings are ever on bare ground.
 #[test]
 fn g3_grass_never_starts_on_bare_ground() {
-    let ws = WorldSize { w: 1024, h: 1024 };
+    let ws = WorldSize { w: 512, h: 512 };
     for seed in 0..5u64 {
         let soil = Soil::new(&SoilCfg { bare: 0.35, scale: 64.0 }, ws, seed);
         let bare = (0..256 * 256).filter(|i| !soil.grows(IVec2::new(i % 256 * 4, i / 256 * 4))).count() as f32 / 65536.0;

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use bevy_platform::time::Instant;
 use ln_core::{Decision, SimTick, TickSet, DT};
 use actions::{ActionChain, ActionSet, ActionsConfig};
-use needs::{NeedsConfig, NeedsSet, NeedsState};
+use needs::{FailedTargets, NeedsConfig, NeedsSet, NeedsState};
 use stats::Dead;
 
 use crate::components::{NeedAiParams, NeedAiState};
@@ -58,25 +58,40 @@ pub fn attach_system(mut commands: Commands, q: Query<Entity, (With<Decision>, W
 /// again). Then, for a fresh Decision (needs scored it this tick), the bridge rules.
 pub fn bridge_system(
     cfg: Res<NeedAiConfig>,
+    needs_cfg: Res<NeedsConfig>,
     tick: Res<SimTick>,
     mut m: ResMut<NeedAiMetrics>,
     mut q: Query<
-        (&Decision, &NeedsState, &mut ActionChain, &mut NeedAiState, Option<&NeedAiParams>),
+        (&Decision, &NeedsState, &mut ActionChain, &mut NeedAiState, Option<&NeedAiParams>, Option<&mut FailedTargets>),
         Without<Dead>,
     >,
 ) {
     let t0 = Instant::now();
     let (cfg, now) = (*cfg, tick.0);
+    let until = now + (needs_cfg.fail_memory_s / DT).round() as u64;
     let started = AtomicU32::new(0);
     let preempted = AtomicU32::new(0);
     let forced = AtomicU32::new(0);
     let timed_out = AtomicU32::new(0);
     let dropped = AtomicU32::new(0);
     let kept = AtomicU32::new(0);
-    q.par_iter_mut().for_each(|(d, ns, mut chain, mut st, params)| {
+    q.par_iter_mut().for_each(|(d, ns, mut chain, mut st, params, mut failed)| {
+        // Failed attempts the chain reports (each once: draining empties the list), then the timeout below.
+        if let Some(f) = failed.as_mut() {
+            for (a, t) in chain.fails.drain(..) {
+                f.record(a, t.mask, t.pos, now, until);
+            }
+        } else {
+            chain.fails.clear();
+        }
         if chain.current.is_some() && !chain.canceling {
             let age = now.saturating_sub(st.ordered_tick) as f32 * DT;
             if age >= cfg.action_timeout {
+                if let (Some(f), Some(run)) = (failed.as_mut(), chain.current.as_ref()) {
+                    if let (Some(t), true) = (run.order.target, run.order.action != ln_core::ActionId::WANDER) {
+                        f.record(run.order.action, t.mask, t.pos, now, until);
+                    }
+                }
                 chain.cancel();
                 timed_out.fetch_add(1, Ordering::Relaxed);
                 return;

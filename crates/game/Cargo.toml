@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 ln_core = { path = "../core" }
 maps = { path = "../maps" }
+lod = { path = "../lod" }
 stats = { path = "../stats" }
 actions = { path = "../actions" }
 vision = { path = "../vision" }
@@ -36,6 +37,6 @@ ron = "0.8"
 serde_path_to_error = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "Performance", "console"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Event", "EventTarget", "Storage", "Location", "Performance", "console"] }
 wasm-bindgen = "0.2"
 

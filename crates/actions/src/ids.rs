@@ -54,6 +54,8 @@ pub fn template(id: ActionId, c: &ActionsConfig) -> ArrayVec<Sub, MAX_STEPS> {
             v.push(Sub::Sleep { until_energy: REST_TO });
         }
         SOCIALIZE => {
+            // A route first, like Eat: a partner seen past a rock is reached around it, not swum into.
+            v.push(Sub::PathTo { point: ln_core::Vec2::ZERO });
             v.push(Sub::MoveTo { goal: Goal::Target, gait: Gait::Walk, point: ln_core::Vec2::ZERO });
             v.push(Sub::Intercourse { until_social: INTERCOURSE_TO, next_spray: 0.0, drift: Drift::NEW });
         }

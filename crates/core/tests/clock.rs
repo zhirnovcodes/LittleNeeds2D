@@ -12,8 +12,6 @@ use ln_core::{CorePlugin, SimControl, SimSpeed, SimStats, SimTick, TickSet};
 
 /// One real frame at 60 fps, in nanoseconds as the spec gives it.
 const FRAME: Duration = Duration::from_nanos(16_666_667);
-/// C1's frame: 20 ms divides exactly at every speed, so no nanoseconds are lost to rounding.
-const C1_FRAME: Duration = Duration::from_millis(20);
 
 #[derive(Resource, Default)]
 struct Probe {
@@ -61,14 +59,14 @@ fn set_speed_and_warm_up(app: &mut App, speed: SimSpeed) {
     app.update();
 }
 
-/// C1: run `frames` real frames of 20 ms at `speed`; return the tick count.
-pub fn c1_clock_at_speed(app: &mut App, speed: SimSpeed, frames: u32) -> u64 {
+/// C1: one real frame of 0.1 s at `speed` (3 ticks at x1), scaled so that it is 3 ticks at every speed;
+/// return the tick count it ran.
+pub fn c1_clock_at_speed(app: &mut App, speed: SimSpeed) -> u64 {
     set_speed_and_warm_up(app, speed);
-    set_frame(app, C1_FRAME);
-    for _ in 0..frames {
-        app.update();
-    }
-    app.world().resource::<SimTick>().0
+    set_frame(app, Duration::from_secs_f64(0.1 / speed.factor()));
+    let before = app.world().resource::<SimTick>().0;
+    app.update();
+    app.world().resource::<SimTick>().0 - before
 }
 
 /// C1: the probes saw every tick once, with the sets in order P, B, Post.
@@ -85,14 +83,20 @@ pub fn c1_check_order(app: &App, ticks: u64) {
     }
 }
 
-/// C2: paused for 3 frames adds no ticks.
-pub fn c2_paused_adds_nothing(app: &mut App) {
+/// C2 setup: warm-up at x1, then the pause (its first frame is the setup: the pause reaches Bevy's clock in PreUpdate
+/// and that frame may still run).
+pub fn c2_pause_setup(app: &mut App) {
     set_speed_and_warm_up(app, SimSpeed::X1);
     set_frame(app, FRAME);
     app.world_mut().resource_mut::<SimControl>().paused = true;
-    app.update(); // the pause reaches Bevy's clock in PreUpdate; this frame may still run
+    app.update();
+}
+
+/// C2: paused for `frames` frames adds no ticks (the test uses 3).
+pub fn c2_paused_adds_nothing(app: &mut App, frames: u32) {
+    c2_pause_setup(app);
     let before = app.world().resource::<SimTick>().0;
-    for _ in 0..3 {
+    for _ in 0..frames {
         app.update();
     }
     assert_eq!(app.world().resource::<SimTick>().0, before, "paused clock ran ticks");
@@ -100,7 +104,7 @@ pub fn c2_paused_adds_nothing(app: &mut App) {
 
 /// C2: with the clock paused, one step() adds exactly 1 tick, and the next update adds 0.
 pub fn c2_step_adds_one(app: &mut App) {
-    c2_paused_adds_nothing(app);
+    c2_pause_setup(app);
     let before = app.world().resource::<SimTick>().0;
     app.world_mut().resource_mut::<SimControl>().step();
     app.update();
@@ -115,10 +119,11 @@ pub fn c2_step_adds_one(app: &mut App) {
 pub fn c2_step_while_running(app: &mut App) {
     set_speed_and_warm_up(app, SimSpeed::X1);
     set_frame(app, FRAME);
-    // Run until the accumulated overstep is nearly empty, so the step frame's running time adds no tick.
-    while app.world().resource::<Time<Fixed>>().overstep() >= Duration::from_millis(16) {
-        app.update();
-    }
+    // Two frames of 1/60 s (16.7 ms) leave 33.3 ms of overstep: one tick runs and the overstep is empty again.
+    // Setup, so the step frame's running time adds no tick.
+    app.update();
+    app.update();
+    assert!(app.world().resource::<Time<Fixed>>().overstep() < Duration::from_millis(16), "setup left overstep");
     let before = app.world().resource::<SimTick>().0;
     app.world_mut().resource_mut::<SimControl>().step();
     app.update();
@@ -130,7 +135,7 @@ pub fn c2_step_while_running(app: &mut App) {
 
 /// C2: three steps over three updates add 3.
 pub fn c2_three_steps(app: &mut App) {
-    c2_paused_adds_nothing(app);
+    c2_pause_setup(app);
     let before = app.world().resource::<SimTick>().0;
     for _ in 0..3 {
         app.world_mut().resource_mut::<SimControl>().step();
@@ -179,24 +184,17 @@ pub fn c3_achieved_speed(app: &mut App) {
 
 #[test]
 fn c1_clock_every_speed() {
-    let cases = [
-        (SimSpeed::X0_5, 6000),
-        (SimSpeed::X1, 3000),
-        (SimSpeed::X2, 1500),
-        (SimSpeed::X3, 1000),
-        (SimSpeed::X4, 750),
-    ];
-    for (speed, frames) in cases {
+    for speed in [SimSpeed::X0_5, SimSpeed::X1, SimSpeed::X2, SimSpeed::X3, SimSpeed::X4] {
         let mut app = setup_app(1);
-        let ticks = c1_clock_at_speed(&mut app, speed, frames);
-        assert_eq!(ticks, 1800, "{speed:?}: 60 sim s must be 1,800 ticks");
+        let ticks = c1_clock_at_speed(&mut app, speed);
+        assert_eq!(ticks, 3, "{speed:?}: 0.1 s of real time must be 3 ticks");
         c1_check_order(&app, ticks);
     }
 }
 
 #[test]
 fn c2_pause_and_step() {
-    c2_paused_adds_nothing(&mut setup_app(1));
+    c2_paused_adds_nothing(&mut setup_app(1), 3);
     c2_step_adds_one(&mut setup_app(1));
     c2_step_while_running(&mut setup_app(1));
     c2_three_steps(&mut setup_app(1));

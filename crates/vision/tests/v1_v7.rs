@@ -81,11 +81,10 @@ fn result(app: &App, e: Entity) -> VisionResult {
     app.world().get::<VisionResult>(e).expect("no VisionResult").clone()
 }
 
+/// V1: range is inclusive at 19 texels and exclusive at 21, along +x, -y and the diagonal. Each case is its own App with
+/// two ticks: the target inside, then outside.
 #[test]
 fn v1_range() {
-    let mut app = app(1);
-    let v = viewer(&mut app, 128, 80, 20, Groups::Both, &[target(RED, LayerGroup::Lower)]);
-    let t = body(&mut app, 147, 80, 1.0, Layer::Ground, RED);
     // +x and -y at 19 in, 21 out. Diagonal: (14,14) is 19.8 texels (in), (15,15) is 21.2 (out).
     let cases = [
         ("+x", (19, 0), (21, 0)),
@@ -93,6 +92,9 @@ fn v1_range() {
         ("diagonal", (14, 14), (15, 15)),
     ];
     for (name, inside, outside) in cases {
+        let mut app = app(1);
+        let v = viewer(&mut app, 128, 80, 20, Groups::Both, &[target(RED, LayerGroup::Lower)]);
+        let t = body(&mut app, 147, 80, 1.0, Layer::Ground, RED);
         let (ix, iy) = (128 + inside.0, 80 + inside.1);
         place(&mut app, t, ix, iy);
         run_ticks(&mut app, 1);
@@ -104,11 +106,15 @@ fn v1_range() {
         run_ticks(&mut app, 1);
         assert_eq!(result(&app, v).hits[0].count, 0.0, "{name}: target at 21 texels should not be seen");
     }
-    // The viewer's own footprint is never seen.
+    // The viewer's own footprint is never seen (its own App, one tick).
+    let mut app = app(1);
+    let v = viewer(&mut app, 128, 80, 20, Groups::Both, &[target(RED, LayerGroup::Lower)]);
+    let t = body(&mut app, 147, 80, 1.0, Layer::Ground, RED);
     place(&mut app, t, 128, 80);
     run_ticks(&mut app, 1);
     assert_eq!(result(&app, v).hits[0].count, 0.0, "own footprint must not be seen");
 }
+
 
 #[test]
 fn v2_hiding() {

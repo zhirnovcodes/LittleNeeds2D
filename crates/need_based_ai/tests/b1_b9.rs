@@ -366,3 +366,40 @@ fn b9_action_timeout() {
     assert_eq!(chain_of(&app, e).last, Some((SLEEP, Outcome::Canceled)));
     assert!(app.world().get::<Decision>(e).unwrap().finished, "the chain ran dry: finished is set");
 }
+
+/// B10: a failure the chain reports (`fails`) is moved into the creature's FailedTargets once (the list is drained),
+/// until now + fail_memory_s; the same tick's later re-run adds nothing.
+#[test]
+fn b10_chain_fail_lands_in_failed_targets_once() {
+    let mut app = app();
+    let e = creature(&mut app, (3.0, 3.0), 1.0, [50.0; 7], 1.0, true);
+    let at = Vec2::new(6.0, 3.0);
+    app.world_mut().entity_mut(e).insert(needs::FailedTargets::default());
+    app.world_mut().get_mut::<ActionChain>(e).unwrap().fails.push((EAT, Target { pos: at, layer: G, mask: food_mask() }));
+    app.update();
+    let t = now(&app);
+    let f = app.world().get::<needs::FailedTargets>(e).unwrap();
+    assert_eq!(f.0.len(), 1);
+    assert_eq!((f.0[0].action, f.0[0].mask, f.0[0].pos), (EAT, food_mask(), at));
+    assert_eq!(f.0[0].until_tick, t + (needs::NeedsConfig::default().fail_memory_s / DT).round() as u64);
+    assert!(chain_of(&app, e).fails.is_empty(), "drained");
+    app.update();
+    assert_eq!(app.world().get::<needs::FailedTargets>(e).unwrap().0.len(), 1, "recorded once");
+}
+
+/// B11: an action cancelled by the action timeout is remembered with its target; a preempt is not.
+#[test]
+fn b11_timeout_cancel_is_remembered() {
+    let mut app = app();
+    app.world_mut().resource_mut::<NeedAiConfig>().action_timeout = 1.0 * DT;
+    let e = creature(&mut app, (3.0, 3.0), 1.0, [50.0; 7], 1.0, true);
+    app.world_mut().entity_mut(e).insert(needs::FailedTargets::default());
+    decide(&mut app, e, decision(EAT, Vec2::new(6.0, 3.0), food_mask(), 0.4, false));
+    app.update();
+    assert!(app.world().get::<needs::FailedTargets>(e).unwrap().0.is_empty());
+    app.update();
+    app.update();
+    let f = app.world().get::<needs::FailedTargets>(e).unwrap();
+    assert_eq!(f.0.len(), 1, "timed out once");
+    assert_eq!((f.0[0].action, f.0[0].mask), (EAT, food_mask()));
+}

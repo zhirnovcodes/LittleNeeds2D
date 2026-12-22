@@ -361,9 +361,10 @@ fn n6_drop_of_30_rescores_next_tick() {
     // Re-score every 3 ticks: the slice's score at t, the drop at t+1 re-scores at once, not at t+3.
     let mut app = bare_app(3);
     let e = flee_creature(&mut app);
-    // Tick 1: the attach's first score (Wander, no hit yet).
-    run_ticks(&mut app, 1);
-    let t = next_score(&mut app, e, 1); // the slice's score: t
+    // Tick 1 attaches; tick 2 is this creature's slice (Wander, no hit yet): t = 2, and the next slice is t + 3.
+    run_ticks(&mut app, 2);
+    let t = state(&app, e).last_tick;
+    assert_eq!(t, 2, "scored on the slice");
     assert_eq!(decision(&app, e).action, ActionId::WANDER);
     set_safety(&mut app, e, 70.0);
     set_vision(&mut app, e, hit(9, 2.0));
@@ -377,9 +378,12 @@ fn n6_drop_of_30_rescores_next_tick() {
 fn n6_drop_of_5_waits_for_the_slice() {
     let mut app = bare_app(3);
     let e = flee_creature(&mut app);
-    run_ticks(&mut app, 1);
-    let t = next_score(&mut app, e, 1);
+    run_ticks(&mut app, 2);
+    let t = state(&app, e).last_tick;
+    assert_eq!(t, 2, "scored on the slice");
     set_safety(&mut app, e, 95.0);
+
+
     set_vision(&mut app, e, hit(9, 2.0));
     app.update(); // t+1
     assert_eq!(state(&app, e).last_tick, t, "a drop of 5 does not re-score");

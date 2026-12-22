@@ -110,6 +110,37 @@ pub fn bars(title: &str, items: &[(String, f64)]) -> String {
     out
 }
 
+/// A duration as h/m/s: "1 h 00 m 00 s", "37 m 31 s", "5 s". Whole seconds, rounded; non-finite reads as 0.
+pub fn duration(secs: f64) -> String {
+    let total = if secs.is_finite() { secs.max(0.0).round() as u64 } else { 0 };
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 {
+        format!("{h} h {m:02} m {s:02} s")
+    } else if m > 0 {
+        format!("{m} m {s:02} s")
+    } else {
+        format!("{s} s")
+    }
+}
+
+/// The Extinctions section: the founder species that died out, with their sim time, and a count of the born ones.
+pub fn extinctions_section(r: &RunReport) -> String {
+    let mut out = String::from("<h2>Extinctions</h2>\n");
+    let founders: Vec<_> = r.extinctions.iter().filter(|e| e.founder).collect();
+    if founders.is_empty() {
+        out.push_str("<p><strong>No species went extinct</strong></p>\n");
+    } else {
+        out.push_str("<ul>\n");
+        for e in founders {
+            out.push_str(&format!("<li><strong>{}</strong> went extinct at {} sim</li>\n", esc(&e.species), duration(e.at_s)));
+        }
+        out.push_str("</ul>\n");
+    }
+    let born = r.extinctions.iter().filter(|e| !e.founder).count();
+    out.push_str(&format!("<p class=\"mute\">Born species that went extinct: {born}</p>\n"));
+    out
+}
+
 /// The report page of one run.
 pub fn report_html(s: &Scenario, r: &RunReport, score: &Score) -> String {
     let input = serde_json::to_value(s).unwrap_or(Value::Null);
@@ -119,25 +150,27 @@ pub fn report_html(s: &Scenario, r: &RunReport, score: &Score) -> String {
         s.seed()
     ));
     out.push_str(&format!(
-        "<h1>Run report: seed {}, {} s at x{}</h1>\n<p class=\"mute\">score {:.1} (sim score {:.1}) · ended by {} at {:.1} s · {} on {}</p>\n",
+        "<h1>Run report: seed {}, {} sim time at x{}</h1>\n<p class=\"mute\">took {} wall time · score {:.1} (sim score {:.1}) · ended by {} at {} sim · {} on {}</p>\n",
         s.seed(),
-        format_num(s.run.seconds),
+        duration(s.run.seconds),
         format_num(s.run.speed),
+        duration(r.wall_s),
         score.total,
         score.sim_score,
         esc(&r.ended_by),
-        r.sim_s,
+        duration(r.sim_s),
         esc(&s.machine.computer),
         esc(&s.machine.platform)
     ));
+    out.push_str(&extinctions_section(r));
     if let Some(g) = &score.gate {
         out.push_str(&format!("<p><strong>Score gate:</strong> {}</p>\n", esc(g)));
     }
     if let Some(st) = &r.stopped {
         out.push_str(&format!(
-            "<p class=\"stop\" style=\"color:#b00020;border:1px solid #b00020;padding:8px 10px;border-radius:4px\"><strong>Stopped by the FPS watchdog</strong> at {} s sim ({} s wall): {}. The score is computed as usual, with survival measured up to the stop.</p>\n",
-            format_num(st.at_sim_s),
-            format_num(st.at_wall_s),
+            "<p class=\"stop\" style=\"color:#b00020;border:1px solid #b00020;padding:8px 10px;border-radius:4px\"><strong>Stopped by the map-time watchdog</strong> at {} sim ({} wall): {}. The score is computed as usual, with survival measured up to the stop.</p>\n",
+            duration(st.at_sim_s),
+            duration(st.at_wall_s),
             esc(&st.reason)
         ));
     }
@@ -160,6 +193,15 @@ pub fn report_html(s: &Scenario, r: &RunReport, score: &Score) -> String {
 
     let fps_series = vec![("FPS".to_string(), "#3b6fb6".to_string(), r.fps.curve.clone())];
     out.push_str(&line_chart("FPS per wall second", "wall s", &fps_series));
+    let map_series = vec![("map ms per tick".to_string(), "#b6603b".to_string(), r.fps.map_ms_curve.clone())];
+    out.push_str(&line_chart(
+        &format!(
+            "Colour map + physics ms per tick, per wall second (avg {:.1}: colour {:.1}, physics {:.1}; worst second {:.1})",
+            r.fps.map_ms_avg, r.fps.color_ms_avg, r.fps.physics_ms_avg, r.fps.map_ms_max
+        ),
+        "wall s",
+        &map_series,
+    ));
 
     if let Value::Object(map) = &input {
         for (k, v) in map {

@@ -64,7 +64,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px so
 .ur{width:12px;height:36px;background:var(--panel);border:2px solid var(--line);position:relative;flex:none}
 .ur i{position:absolute;left:0;right:0;bottom:0;background:var(--low)}
 .dlg{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:9;display:grid;place-items:center;padding:16px}
-.dlg>div{width:min(380px,100%);padding:18px}.dlg h4{margin:0 0 8px;font-size:1.3em;font-weight:600}.dlg p{margin:0 0 18px;color:var(--muted)}
+.dlg>div{width:min(380px,100%);padding:18px}.dlg h4{margin:0 0 8px;font-size:1.3em;font-weight:600}.dlg p{margin:0 0 18px;color:var(--muted);overflow-wrap:anywhere;max-height:40vh;overflow:auto}
 .dlg div div{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .g .dlg button{min-height:44px;padding:0 16px;border:2px solid var(--line);border-radius:3px}.g .dlg .go{background:var(--accent);color:var(--on);border-color:var(--accent)}
 [hidden]{display:none!important}

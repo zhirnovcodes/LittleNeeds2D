@@ -63,7 +63,7 @@ const lvl=v=>v<30?'l':v<55?'m':'';
 function build(){
  const mob=small.matches,el=document.createElement('div');document.querySelector('.g')?.remove();el.className='g '+(mob?'mob':'desk');document.body.append(el);
  const sl=(n,min)=>`<div class="p sl"><button data-a="${n}-" aria-label="${n} down">${icon('minus')}</button><div class="tr"><i></i><u></u><span data-${n}></span><input type="range" min="${min}" max="1" step="any" data-r="${n}" aria-label="${n}"></div><button data-a="${n}+" aria-label="${n} up">${icon('plus')}</button></div>`;
- el.innerHTML=`<div class="world"></div><div class="tl"><div class="mb p"><button data-a="menu" aria-label="Menu" aria-expanded="false">${icon('menu')}${mob?'':'Menu'}</button><div class="drop p" hidden><button data-a="new">New Run</button><button data-a="restart">Restart</button></div></div>
+ el.innerHTML=`<div class="world"></div><div class="tl"><div class="mb p"><button data-a="menu" aria-label="Menu" aria-expanded="false">${icon('menu')}${mob?'':'Menu'}</button><div class="drop p" hidden><button data-a="new">New Run</button><button data-a="restart">Restart</button><button data-a="open">Open file</button></div></div>
  <div class="pb p"><button data-a="play"></button><button data-a="sp-" aria-label="Slower">${icon('slower')}</button><output class="num"></output><button data-a="sp+" aria-label="Faster">${icon('faster')}</button></div></div>
  <div class="fps p"><button data-a="fps"><span class="num"></span><b></b></button><dl hidden></dl></div>
  <div class="wi p"><button data-a="wi" aria-label="World info">${icon('world')}<span class="wt">World</span><span class="x">${icon('up')}</span></button><dl hidden></dl><canvas class="pg" width="206" height="48" hidden aria-label="Population over time"></canvas><div class="inf p" role="status" hidden></div></div>
@@ -103,12 +103,15 @@ function build(){
   // Infection tag: shown while a bacteria lives, and at least 3 s of real time, so a short one at x4 is seen.
   if(s.infection){infT=performance.now();infC=s.infection}const inf=$('.wi .inf'),on=performance.now()-infT<3000;inf.hidden=!on;if(on)put(inf,`<b>Bacteria infection</b><span>${infC==='slow'?'low FPS':'crowded pond'}</span>`);
   popAdd(s.time,s.population);const pg=$('.wi .pg');pg.hidden=!wiO;if(wiO)popDraw(pg);
-  ctl();cp()}
+  if(s.notice)note(s.notice);ctl();cp()}
  const menu=o=>{$('.drop').hidden=!o;$('[data-a=menu]').setAttribute('aria-expanded',o)};
  function dlg(n){const d=document.createElement('div');d.className='dlg';d.innerHTML=`<div class="p" role="dialog" aria-modal="true" aria-label="${n?'New run':'Restart'}"><h4>${n?'Start a new run?':'Restart this run?'}</h4><p>${n?'A new world is made from a random seed. The current run is lost.':'The world starts again from time 0 with the same seed.'}</p><div><button data-a="no">Cancel</button><button class="go" data-a="${n?'newyes':'resyes'}">${n?'New Run':'Restart'}</button></div></div>`;el.append(d);d.querySelector('button').focus()}
  const shut=()=>$('.dlg')?.remove();
+ // Menu > Open file: a settings JSON; the game checks it and restarts with it, or sends back an error (state.notice).
+ function pick(){const f=document.createElement('input');f.type='file';f.accept='.json,application/json';f.onchange=async()=>{const x=f.files[0];if(x)send('open_file',{text:await x.text()})};f.click()}
+ function note(m){shut();const d=document.createElement('div');d.className='dlg';d.innerHTML=`<div class="p" role="alertdialog" aria-modal="true" aria-label="Open file failed"><h4>Could not open the file</h4><p></p><div><button class="go" data-a="no">OK</button></div></div>`;d.querySelector('p').textContent=m;el.append(d);d.querySelector('button').focus()}
  const setL=x=>{layer=Math.abs(x)<.05?0:lim(Math.round(x*100)/100,-1,1);send('layer',{v:layer});ctl()},zoomAt=(z,x,y)=>{zoom=lim(z,Z0,Z1);send('zoom',{z:zoom,x,y});ctl()};
- const A={menu:()=>menu($('.drop').hidden),new:()=>dlg(true),restart:()=>dlg(false),no:shut,newyes:()=>send('new_run',{seed:crypto.getRandomValues(new Uint32Array(1))[0]}),resyes:()=>send('restart'),play:()=>send('play'),'sp-':()=>send('speed',{d:-1}),'sp+':()=>send('speed',{d:1}),
+ const A={menu:()=>menu($('.drop').hidden),new:()=>dlg(true),restart:()=>dlg(false),no:shut,open:pick,newyes:()=>send('new_run',{seed:crypto.getRandomValues(new Uint32Array(1))[0]}),resyes:()=>send('restart'),play:()=>send('play'),'sp-':()=>send('speed',{d:-1}),'sp+':()=>send('speed',{d:1}),
   'layer-':()=>setL(layer-.1),'layer+':()=>setL(layer+.1),'zoom-':()=>zoomAt(zoom/1.25,0,0),'zoom+':()=>zoomAt(zoom*1.25,0,0),fps:()=>{fpsO=!fpsO;show()},wi:()=>{wiO=!wiO;show()},nd:()=>{nd=!nd;cp()},find:()=>send('find')};
  el.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.a!=='menu')menu(false);A[b.dataset.a]?.()});
  el.addEventListener('input',e=>{const r=e.target,n=r.dataset.r;r._held=true;if(n==='layer')setL(+r.value);if(n==='zoom')zoomAt(tz(+r.value),0,0)});

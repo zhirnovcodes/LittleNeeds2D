@@ -12,6 +12,8 @@ ln_core = { path = "../core" }
 lod = { path = "../lod" }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
+# Metrics clock (colour pass time).
+bevy_platform = { version = "0.20.1", default-features = false, features = ["std", "web"] }
 
 [dev-dependencies]
 # The clock for tests and the example. Also keeps testkit on for `cargo test --workspace`, so M4 runs.

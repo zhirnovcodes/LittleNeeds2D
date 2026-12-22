@@ -78,6 +78,11 @@ pub fn sprite_z(layer: Layer, order: u8) -> f32 {
     layer.index() as f32 + 0.5 + order as f32 / 255.0 * 0.4
 }
 
+/// The drawn side of a body of `size`: its footprint square, in texels. The one rule for a creature and its corpse.
+pub fn sprite_size(size: f32) -> Vec2 {
+    Vec2::splat(footprint_side(size) as f32)
+}
+
 fn colour_of(c: [u8; 4]) -> Color {
     Color::srgba_u8(c[0], c[1], c[2], c[3])
 }
@@ -108,10 +113,9 @@ pub fn attach_sprites(
     >,
 ) {
     for (e, t, r, species, remains, alive, poop) in &q {
-        let side = footprint_side(t.size) as f32;
         let mut sprite = Sprite {
             color: sprite_colour(r, t.layer, &game, settings.colours.layer_min_alpha),
-            custom_size: Some(Vec2::splat(side)),
+            custom_size: Some(sprite_size(t.size)),
             ..default()
         };
         let turn = if poop { shapes.poop(&mut sprite, e) } else { turn_of(t.rot) };
@@ -154,6 +158,12 @@ pub fn interpolate_sprites(
         let p = world_to_screen(lerp_pos(prev.0, t.pos, alpha), *ws);
         tr.translation = Vec3::new(p.x, p.y, sprite_z(t.layer, r.order()));
         if let Some(Look([big, small, tiny])) = look {
+            // A creature grows (and shrinks) with its age: the sprite follows Transform2.size, so a corpse, which keeps
+            // the size at death, looks exactly like the creature did.
+            let want = Some(sprite_size(t.size));
+            if sprite.custom_size != want {
+                sprite.custom_size = want;
+            }
             let px = footprint_side(t.size) as f32 * view.texel_px;
             let image = if px < TINY_PX {
                 tiny

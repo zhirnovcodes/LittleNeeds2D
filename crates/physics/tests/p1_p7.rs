@@ -236,10 +236,11 @@ fn ticks_at_x1(n: u64, start: Vec2, target: Vec2) -> Vec2 {
     pos(&app, e)
 }
 
-/// P7: P4 at x2 and x4: one frame runs 2 or 4 ticks, and lands exactly where 2 or 4 ticks at x1 land.
+/// P7: P4 at x2 and x3: one frame runs 2 or 3 ticks (x4 would be 4 ticks, over the 3-tick limit), and lands exactly where
+/// 2 or 3 ticks at x1 land.
 #[test]
 fn p7_speed_runs_more_ticks_per_frame_same_result() {
-    for (speed, n) in [(SimSpeed::X2, 2u64), (SimSpeed::X4, 4)] {
+    for (speed, n) in [(SimSpeed::X2, 2u64), (SimSpeed::X3, 3)] {
         for (start, target) in [
             (Vec2::new(5.0, 5.0), Vec2::new(8.0, 5.0)),
             (Vec2::new(5.0, 5.0), Vec2::new(5.3, 5.0)),

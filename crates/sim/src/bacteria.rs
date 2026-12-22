@@ -1,6 +1,11 @@
 //! Bacteria: thins out the creatures when the sim is too slow or the pond too crowded. One bacteria lives at a time.
 //! It removes the DNA of a random share of the creatures the moment it appears, stays for life_s sim seconds, then
 //! dies. While it lives nothing can start another one. A creature without DNA dies at its next DNA check (stats).
+//!
+//! "Too slow" is judged on the map time, not on the FPS: the average wall ms per tick that the colour map and the
+//! physics took in a wall second (see `map_load`). The FPS depends on the time speed and on rendering, the map time
+//! does not. It must stay above the lowest `slow` step for `slow_hold_s` wall seconds in a row before a slow bacteria can
+//! appear.
 
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Commands, Query, Res, ResMut, With, Without};
@@ -9,14 +14,15 @@ use ln_core::{SimRng, SimTick, TICK_HZ};
 use serde::{Deserialize, Serialize};
 use stats::{Dead, DnaRef, Stats};
 
+use crate::map_load::{MapMeter, MapReading};
 use crate::metrics::{FrameLog, Recorder};
 
-/// Below this FPS a bacteria appears with this chance per FPS reading (one per wall second), with this power. The lowest
-/// matching `below` counts.
+/// From this map time (average wall ms per tick of colour map + physics over a wall second) a bacteria appears with this
+/// chance per reading (one per wall second), with this power. The highest matching `above_ms` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FpsStep {
-    pub below: f64,
+pub struct SlowStep {
+    pub above_ms: f64,
     pub power: f64,
     /// 0..=1. Left out of a file: 1 (always).
     #[serde(default = "always")]
@@ -49,17 +55,20 @@ pub struct BacteriaCfg {
     pub life_s: f64,
     /// Sim seconds at the start of the game in which no bacteria starts, whatever the FPS or the population.
     pub start_grace_s: f64,
-    /// Wall seconds at the start whose FPS is not judged (the start-up bake).
-    pub fps_grace_s: f64,
-    /// Empty: FPS never starts a bacteria.
-    pub fps: Vec<FpsStep>,
+    /// Wall seconds at the start whose map time is not judged (the start-up bake).
+    pub slow_grace_s: f64,
+    /// Wall seconds the map time must stay above the lowest step, in a row, before a slow bacteria can appear. The
+    /// count restarts when it drops back (or a hidden tab gives a gap).
+    pub slow_hold_s: f64,
+    /// Empty: the map time never starts a bacteria.
+    pub slow: Vec<SlowStep>,
     /// Empty: the population never starts a bacteria.
     pub population: Vec<PopulationStep>,
 }
 
 impl Default for BacteriaCfg {
     fn default() -> Self {
-        let f = |below, power, chance| FpsStep { below, power, chance };
+        let f = |above_ms, power, chance| SlowStep { above_ms, power, chance };
         let p = |from, chance, power| PopulationStep { from, chance, power };
         Self {
             enabled: true,
@@ -67,8 +76,10 @@ impl Default for BacteriaCfg {
             check_s: 3.0,
             life_s: 3.0,
             start_grace_s: 10.0,
-            fps_grace_s: 5.0,
-            fps: vec![f(20.0, 0.5, 0.15), f(15.0, 0.8, 0.3), f(10.0, 1.0, 0.6)],
+            slow_grace_s: 5.0,
+            slow_hold_s: 5.0,
+            // Typical map time is 5-10 ms per tick; one tick has 33 ms at x1.
+            slow: vec![f(15.0, 0.5, 0.15), f(22.0, 0.8, 0.3), f(30.0, 1.0, 0.6)],
             population: vec![p(1000, 0.2, 0.1), p(2000, 0.6, 0.2), p(4000, 0.8, 0.5), p(6000, 1.0, 1.0)],
         }
     }
@@ -84,17 +95,17 @@ impl BacteriaCfg {
         if !(self.check_s.is_finite() && self.check_s > 0.0) {
             return Err(format!("bacteria.check_s: must be above 0 (got {})", self.check_s));
         }
-        for (name, v) in [("life_s", self.life_s), ("start_grace_s", self.start_grace_s), ("fps_grace_s", self.fps_grace_s)] {
+        for (name, v) in [("life_s", self.life_s), ("start_grace_s", self.start_grace_s), ("slow_grace_s", self.slow_grace_s), ("slow_hold_s", self.slow_hold_s)] {
             if !(v.is_finite() && v >= 0.0) {
                 return Err(format!("bacteria.{name}: must be 0 or more (got {v})"));
             }
         }
-        for (i, s) in self.fps.iter().enumerate() {
-            if !(s.below.is_finite() && s.below > 0.0) {
-                return Err(format!("bacteria.fps[{i}].below: must be above 0 (got {})", s.below));
+        for (i, s) in self.slow.iter().enumerate() {
+            if !(s.above_ms.is_finite() && s.above_ms > 0.0) {
+                return Err(format!("bacteria.slow[{i}].above_ms: must be above 0 (got {})", s.above_ms));
             }
-            share(format!("bacteria.fps[{i}].power"), s.power)?;
-            share(format!("bacteria.fps[{i}].chance"), s.chance)?;
+            share(format!("bacteria.slow[{i}].power"), s.power)?;
+            share(format!("bacteria.slow[{i}].chance"), s.chance)?;
         }
         for (i, s) in self.population.iter().enumerate() {
             share(format!("bacteria.population[{i}].chance"), s.chance)?;
@@ -103,14 +114,19 @@ impl BacteriaCfg {
         Ok(())
     }
 
-    /// The power for an FPS reading. None: fast enough.
-    pub fn fps_power(&self, fps: f64) -> Option<f64> {
-        self.fps_step(fps).map(|(_, p)| p)
+    /// The power for a map time in ms per tick. None: fast enough.
+    pub fn slow_power(&self, ms: f64) -> Option<f64> {
+        self.slow_step(ms).map(|(_, p)| p)
     }
 
-    /// (chance, power) for an FPS reading. None: fast enough.
-    pub fn fps_step(&self, fps: f64) -> Option<(f64, f64)> {
-        self.fps.iter().filter(|s| fps < s.below).min_by(|a, b| a.below.total_cmp(&b.below)).map(|s| (s.chance, s.power))
+    /// (chance, power) for a map time in ms per tick. None: fast enough.
+    pub fn slow_step(&self, ms: f64) -> Option<(f64, f64)> {
+        self.slow.iter().filter(|s| ms >= s.above_ms).max_by(|a, b| a.above_ms.total_cmp(&b.above_ms)).map(|s| (s.chance, s.power))
+    }
+
+    /// The lowest `above_ms` of the steps: the map time from which the hold timer runs. None: no steps.
+    pub fn slow_floor(&self) -> Option<f64> {
+        self.slow.iter().map(|s| s.above_ms).min_by(f64::total_cmp)
     }
 
     /// (chance, power) for a population. None: not crowded.
@@ -131,20 +147,23 @@ impl BacteriaCfg {
 /// What made a bacteria appear.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cause {
-    Fps(f64),
+    /// The map time in ms per tick.
+    Slow(f64),
     Population(u32),
 }
 
-/// The report's `bacteria` block: kills and events by cause, and the highest FPS and population that caused one.
+/// The report's `bacteria` block: kills and events by cause, and the highest map time and population that caused one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BacteriaReport {
-    pub killed_fps: u64,
+    #[serde(alias = "killed_fps")]
+    pub killed_slow: u64,
     pub killed_population: u64,
-    pub events_fps: u64,
+    #[serde(alias = "events_fps")]
+    pub events_slow: u64,
     pub events_population: u64,
-    /// 0 when FPS never caused one.
-    pub max_fps: f64,
+    /// The highest map time (ms per tick) that caused one; 0 when the map time never did.
+    pub max_ms: f64,
     /// 0 when the population never caused one.
     pub max_population: u32,
 }
@@ -152,10 +171,10 @@ pub struct BacteriaReport {
 impl BacteriaReport {
     pub fn add(&mut self, cause: Cause, killed: u64) {
         match cause {
-            Cause::Fps(fps) => {
-                self.events_fps += 1;
-                self.killed_fps += killed;
-                self.max_fps = self.max_fps.max((fps * 10.0).round() / 10.0);
+            Cause::Slow(ms) => {
+                self.events_slow += 1;
+                self.killed_slow += killed;
+                self.max_ms = self.max_ms.max((ms * 10.0).round() / 10.0);
             }
             Cause::Population(n) => {
                 self.events_population += 1;
@@ -174,12 +193,31 @@ pub struct Bacteria {
     /// What started the living (or the last) bacteria.
     pub cause: Option<Cause>,
     pub report: BacteriaReport,
+    /// Wall second where the map time went above the lowest step and stayed there.
+    slow_since: Option<f64>,
     seed: u64,
 }
 
 impl Bacteria {
     pub fn new(cfg: BacteriaCfg, seed: u64) -> Self {
-        Self { cfg, until: None, cause: None, report: BacteriaReport::default(), seed }
+        Self { cfg, until: None, cause: None, report: BacteriaReport::default(), slow_since: None, seed }
+    }
+
+    /// Feeds the map meter's newest reading (None: no new one) and whether the meter saw a gap. Returns the reading's map
+    /// time when it is above the lowest step and has been for `slow_hold_s` wall seconds; else None. A reading below the
+    /// lowest step, or a gap, restarts the hold.
+    pub fn slow_check(&mut self, reading: Option<MapReading>, gap: bool) -> Option<f64> {
+        if gap || !self.cfg.enabled {
+            self.slow_since = None;
+        }
+        let r = reading?;
+        let floor = self.cfg.slow_floor().filter(|_| self.cfg.enabled);
+        if floor.is_none_or(|f| r.ms < f) {
+            self.slow_since = None;
+            return None;
+        }
+        let since = *self.slow_since.get_or_insert(r.start_s);
+        (r.end_s - since >= self.cfg.slow_hold_s - 1e-9).then_some(r.ms)
     }
 
     /// Whether one lives at this tick: what started it, else None.
@@ -187,10 +225,10 @@ impl Bacteria {
         self.until.filter(|&t| tick < t).and(self.cause)
     }
 
-    /// Whether a bacteria appears on this tick, why, and its power. `fps` is a new FPS reading, if there is one: below a
-    /// step it starts one with the step's chance. FPS goes first. Nothing appears while one lives, nor in the first
+    /// Whether a bacteria appears on this tick, why, and its power. `slow` is a held map time (from `slow_check`), if
+    /// there is one: at a step it starts one with the step's chance. The map time goes first. Nothing appears while one lives, nor in the first
     /// start_grace_s sim seconds.
-    pub fn appears(&mut self, tick: u64, fps: Option<f64>, population: u32, rng: &mut SimRng) -> Option<(Cause, f64)> {
+    pub fn appears(&mut self, tick: u64, slow: Option<f64>, population: u32, rng: &mut SimRng) -> Option<(Cause, f64)> {
         if !self.cfg.enabled {
             return None;
         }
@@ -201,9 +239,9 @@ impl Bacteria {
         if tick < ticks(self.cfg.start_grace_s) {
             return None;
         }
-        let slow = fps.and_then(|f| {
-            let (chance, power) = self.cfg.fps_step(f)?;
-            ((rng.next_f32() as f64) < chance).then_some((Cause::Fps(f), power))
+        let slow = slow.and_then(|ms| {
+            let (chance, power) = self.cfg.slow_step(ms)?;
+            ((rng.next_f32() as f64) < chance).then_some((Cause::Slow(ms), power))
         });
         let found = slow.or_else(|| {
             if tick == 0 || tick % ticks(self.cfg.check_s).max(1) != 0 {
@@ -224,41 +262,10 @@ fn ticks(s: f64) -> u64 {
     (s * TICK_HZ).round() as u64
 }
 
-/// The FPS per whole wall second, like the watchdog's. Each reading is handed out once.
-#[derive(Resource, Default, Clone, Debug)]
-pub struct FpsMeter {
-    /// Start of the current window: (wall s, frames).
-    mark: Option<(f64, u64)>,
-    last_s: f64,
-    pub reading: Option<f64>,
-}
-
-/// A longer gap than this between two frames is a stopped page (a hidden browser tab), not a slow sim.
-const GAP_S: f64 = 2.0;
-
-impl FpsMeter {
-    /// Feeds the wall seconds since the first frame and the cumulative frame count, once per frame.
-    pub fn feed(&mut self, wall_s: f64, frames: u64, grace_s: f64) {
-        let gap = wall_s - self.last_s > GAP_S;
-        self.last_s = wall_s;
-        let Some((t0, f0)) = self.mark.filter(|_| !gap) else {
-            self.mark = Some((wall_s, frames));
-            self.reading = None;
-            return;
-        };
-        let span = wall_s - t0;
-        if span < 1.0 {
-            return;
-        }
-        self.mark = Some((wall_s, frames));
-        self.reading = (t0 >= grace_s).then(|| frames.saturating_sub(f0) as f64 / span);
-    }
-}
-
 /// Last, after the frame is logged.
-pub fn fps_meter_system(log: Res<FrameLog>, bacteria: Res<Bacteria>, mut meter: ResMut<FpsMeter>) {
+pub fn map_meter_system(log: Res<FrameLog>, bacteria: Res<Bacteria>, mut meter: ResMut<MapMeter>) {
     if let Some(f) = log.frames.last() {
-        meter.feed(f.end_s, log.frames.len() as u64, bacteria.cfg.fps_grace_s);
+        meter.feed(f.end_s, bacteria.cfg.slow_grace_s);
     }
 }
 
@@ -266,16 +273,17 @@ pub fn fps_meter_system(log: Res<FrameLog>, bacteria: Res<Bacteria>, mut meter: 
 pub fn bacteria_system(
     mut commands: Commands,
     tick: Res<SimTick>,
-    mut meter: ResMut<FpsMeter>,
+    mut meter: ResMut<MapMeter>,
     mut bacteria: ResMut<Bacteria>,
     mut rec: ResMut<Recorder>,
     creatures: Query<Option<&DnaRef>, (With<Stats>, Without<Dead>)>,
     exists: Query<()>,
 ) {
-    let fps = meter.reading.take();
+    let (reading, gap) = (meter.reading.take(), std::mem::take(&mut meter.gap));
+    let slow = bacteria.slow_check(reading, gap);
     let mut rng = SimRng::derive(bacteria.seed ^ tick.0.wrapping_mul(0x9E37_79B9_7F4A_7C15), 0);
     let population = creatures.iter().count() as u32;
-    let Some((cause, power)) = bacteria.appears(tick.0, fps, population, &mut rng) else { return };
+    let Some((cause, power)) = bacteria.appears(tick.0, slow, population, &mut rng) else { return };
     // Creatures whose DNA is already gone are dying: they can't be killed again.
     let mut dnas: Vec<Entity> = creatures.iter().flatten().map(|d| d.0).filter(|&d| exists.contains(d)).collect();
     let n = bacteria.cfg.kills(dnas.len(), power);
@@ -286,7 +294,7 @@ pub fn bacteria_system(
     }
     bacteria.report.add(cause, n as u64);
     let why = match cause {
-        Cause::Fps(f) => format!("{f:.1} FPS"),
+        Cause::Slow(ms) => format!("maps {ms:.1} ms per tick"),
         Cause::Population(p) => format!("population {p}"),
     };
     rec.log.push(format!("t={:.1} bacteria ({why}, power {power}) killed {n} DNA", tick.0 as f64 / TICK_HZ));

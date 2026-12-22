@@ -24,7 +24,7 @@ use crate::ui::select::{pick, Selected};
 use crate::view::{world_to_screen, View, ViewTarget};
 
 /// A command from the page. Pixels are CSS px; x and y are offsets from the window centre, y down.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "c", rename_all = "snake_case")]
 pub enum Command {
     Play,
@@ -44,6 +44,8 @@ pub enum Command {
     /// A new world from the page's random seed.
     NewRun { seed: u32 },
     Restart,
+    /// Menu > Open file: the text of the chosen settings JSON.
+    OpenFile { text: String },
 }
 
 /// Parses the page's array. A bad array is logged and dropped.
@@ -84,6 +86,10 @@ pub mod page {
     pub fn map(_w: u32, _h: u32, _rgba: &[u8]) {}
 }
 
+/// A message for the page, sent with the next state and then cleared.
+#[derive(Resource, Default)]
+pub struct Notice(pub Option<String>);
+
 /// Set when the state must be sent this frame.
 #[derive(Resource, Default)]
 pub struct SendNow(pub bool);
@@ -104,6 +110,7 @@ pub fn commands(
     mut game: ResMut<GameSettings>,
     mut selected: ResMut<Selected>,
     mut now: ResMut<SendNow>,
+    mut notice: ResMut<Notice>,
 ) {
     let list = parse_commands(&page::take());
     if list.is_empty() {
@@ -143,9 +150,19 @@ pub fn commands(
                     target.0.centre = Vec2::new(ws.w as f32, ws.h as f32) / 2.0;
                 }
             }
-            Command::NewRun { .. } | Command::Restart => {
-                let seed = if let Command::NewRun { seed } = c { Some(seed as u64) } else { None };
-                if let Err(e) = restart(&current, seed) {
+            Command::OpenFile { text } => {
+                if let Err(e) = crate::input::open_text(&text) {
+                    emit(&serde_json::json!({ "open_failed": e }).to_string());
+                    notice.0 = Some(e);
+                }
+            }
+            Command::NewRun { seed } => {
+                if let Err(e) = restart(&current, Some(seed as u64)) {
+                    emit(&serde_json::json!({ "restart_failed": e }).to_string());
+                }
+            }
+            Command::Restart => {
+                if let Err(e) = restart(&current, None) {
                     emit(&serde_json::json!({ "restart_failed": e }).to_string());
                 }
             }
@@ -187,7 +204,7 @@ pub fn send_state(
     ctl: Res<SimControl>,
     sim_speed: Res<SimSpeed>,
     tick: Res<SimTick>,
-    (rec, bacteria): (Res<Recorder>, Res<sim::bacteria::Bacteria>),
+    (rec, bacteria, mut notice): (Res<Recorder>, Res<sim::bacteria::Bacteria>, ResMut<Notice>),
     game: Res<GameSettings>,
     registry: Res<SpeciesRegistry>,
     all: Query<(), With<Stats>>,
@@ -232,13 +249,14 @@ pub fn send_state(
         births: rec.births,
         deaths: rec.deaths_total,
         infection: bacteria.living(tick.0).map(|c| match c {
-            sim::bacteria::Cause::Fps(_) => "slow",
+            sim::bacteria::Cause::Slow(_) => "slow",
             sim::bacteria::Cause::Population(_) => "crowd",
         }),
         layer: game.layer_view,
         world: panel::world(*ws),
         zoom: (settings.view.zoom_min, settings.view.zoom_max),
         creature,
+        notice: notice.0.take(),
     };
     if let Ok(json) = serde_json::to_string(&state) {
         page::state(&json);

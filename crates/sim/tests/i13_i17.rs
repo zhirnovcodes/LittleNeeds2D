@@ -295,11 +295,11 @@ fn i15_a_newer_version_is_a_clear_error() {
     assert!(e.contains("format"), "{e}");
 }
 
-// ---- I16 FPS watchdog ---------------------------------------------------------------------------------------------
+// ---- I16 map-time watchdog ----------------------------------------------------------------------------------------
 
-/// Feeds the watchdog every 0.1 s of wall time up to `until`, with the cumulative frames given by `frames_at`.
-/// Returns the first stop.
-fn feed_until(cfg: &WatchdogCfg, frames_at: impl Fn(f64) -> f64, until: f64) -> Option<Stop> {
+/// Feeds the watchdog every 0.1 s of wall time up to `until`, 3 ticks per 0.1 s, with the cumulative map ms given by
+/// `ms_at` (a function of wall time). Returns the first stop.
+fn feed_until(cfg: &WatchdogCfg, ms_at: impl Fn(f64) -> f64, until: f64) -> Option<Stop> {
     let mut d = Watchdog::new(cfg);
     let mut k = 0u32;
     loop {
@@ -307,7 +307,7 @@ fn feed_until(cfg: &WatchdogCfg, frames_at: impl Fn(f64) -> f64, until: f64) -> 
         if t > until + 1e-9 {
             return None;
         }
-        if let Some(s) = d.feed(t, frames_at(t).round() as u64) {
+        if let Some(s) = d.feed(t, ms_at(t), k as u64 * 3) {
             return Some(s);
         }
         k += 1;
@@ -315,38 +315,57 @@ fn feed_until(cfg: &WatchdogCfg, frames_at: impl Fn(f64) -> f64, until: f64) -> 
 }
 
 fn cfg() -> WatchdogCfg {
-    WatchdogCfg { min_fps: 30.0, for_s: 10.0, grace_s: 5.0 }
+    WatchdogCfg { max_ms: 40.0, for_s: 10.0, grace_s: 5.0 }
+}
+
+/// Cumulative ms of a run that costs `ms` per tick (30 ticks per wall second) in each stretch of `slow_from..slow_to`.
+fn cost(slow_from: f64, slow_to: f64, fast: f64, slow: f64) -> impl Fn(f64) -> f64 {
+    move |t: f64| {
+        let per_s = |ms: f64| ms * 30.0;
+        let a = t.min(slow_from);
+        let b = (t.min(slow_to) - slow_from).max(0.0);
+        let c = (t - slow_to).max(0.0);
+        per_s(fast) * a + per_s(slow) * b + per_s(fast) * c
+    }
 }
 
 #[test]
 fn i16_no_stop_during_the_grace() {
-    // 1 frame per second the whole time, but everything up to 5 s is grace.
-    assert!(feed_until(&cfg(), |t| t, 5.0).is_none());
+    // 100 ms per tick the whole time, but everything up to 5 s is grace.
+    assert!(feed_until(&cfg(), cost(0.0, 1e9, 5.0, 100.0), 5.0).is_none());
 }
 
 #[test]
 fn i16_a_dip_shorter_than_for_s_does_not_stop() {
-    // 60 fps, then 10 fps for 8 s, then 60 fps again.
-    let frames = |t: f64| {
-        if t < 10.0 {
-            60.0 * t
-        } else if t < 18.0 {
-            600.0 + 10.0 * (t - 10.0)
-        } else {
-            680.0 + 60.0 * (t - 18.0)
-        }
-    };
-    assert!(feed_until(&cfg(), frames, 30.0).is_none());
+    // 5 ms per tick, then 100 ms for 8 s, then 5 ms again.
+    assert!(feed_until(&cfg(), cost(10.0, 18.0, 5.0, 100.0), 30.0).is_none());
 }
 
 #[test]
 fn i16_a_dip_of_for_s_stops_at_the_right_time() {
-    // 60 fps until 10 s, then 10 fps for ever. The slow stretch starts at 10 s and lasts for_s (10 s): stop at 20 s.
-    let frames = |t: f64| if t < 10.0 { 60.0 * t } else { 600.0 + 10.0 * (t - 10.0) };
-    let stop = feed_until(&cfg(), frames, 30.0).expect("a 10 s slow stretch must stop the run");
+    // 5 ms per tick until 10 s, then 100 ms for ever. The slow stretch starts at 10 s and lasts for_s (10 s): stop at 20 s.
+    let stop = feed_until(&cfg(), cost(10.0, 1e9, 5.0, 100.0), 30.0).expect("a 10 s slow stretch must stop the run");
     assert!((stop.at_wall_s - 20.0).abs() < 1e-6, "stopped at {}", stop.at_wall_s);
-    assert_eq!(stop.fps_window.len(), 10);
-    assert!(stop.fps_window.iter().all(|f| (f - 10.0).abs() < 1e-6));
+    assert_eq!(stop.ms_window.len(), 10);
+    assert!(stop.ms_window.iter().all(|f| (f - 100.0).abs() < 1e-6));
+    assert!(stop.reason.contains("40 ms per tick"), "{}", stop.reason);
+}
+
+#[test]
+fn i16_the_fps_does_not_matter_only_the_map_ms() {
+    // Few ticks per wall second (a low FPS) at a cheap tick never stops: 1 tick per 0.1 s at 5 ms.
+    let mut d = Watchdog::new(&cfg());
+    for k in 0..300u32 {
+        assert!(d.feed(k as f64 / 10.0, k as f64 * 5.0, k as u64).is_none());
+    }
+}
+
+#[test]
+fn i16_a_window_without_ticks_is_not_slow() {
+    let mut d = Watchdog::new(&WatchdogCfg { max_ms: 40.0, for_s: 1.0, grace_s: 0.0 });
+    for k in 0..40u32 {
+        assert!(d.feed(k as f64, 1000.0, 7).is_none());
+    }
 }
 
 #[test]
@@ -363,11 +382,11 @@ fn i16_none_is_no_watchdog() {
 
 #[test]
 fn i16_a_slow_run_ends_with_low_fps_in_its_report() {
-    // A fake wall clock: every frame takes 1 s, so the run goes at 1 fps, under min_fps 30 from the first frame.
-    // With no grace and for_s 2, the watchdog stops it on the third frame.
+    // A fake wall clock: every frame takes 1 s. max_ms is so small that any measured tick is above it; with no grace and
+    // for_s 2, the watchdog stops it on the third frame (the run is 0.1 s, 3 ticks, as all sim runs in tests).
     let mut s = test_pond();
-    s.run.seconds = 600.0;
-    s.run.watchdog = Some(WatchdogCfg { min_fps: 30.0, for_s: 2.0, grace_s: 0.0 });
+    s.run.seconds = 0.1;
+    s.run.watchdog = Some(WatchdogCfg { max_ms: 1e-9, for_s: 2.0, grace_s: 0.0 });
     let dir = temp_dir("i16");
     let dest = RunDest { root: &dir, extra: Vec::new() };
     let mut wall = 0.0;

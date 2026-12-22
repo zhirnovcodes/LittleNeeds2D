@@ -95,6 +95,8 @@ pub struct Recorder {
     pub alive: u32,
     pub alive_per_species: Vec<u32>,
     pub extinct_at: Vec<Option<u64>>,
+    /// Per species: had at least one creature alive at some tick (a born species is only extinct after this).
+    pub ever_alive: Vec<bool>,
     pub last_death: Option<u64>,
     pub deaths_total: u64,
     pub deaths_cause: BTreeMap<String, u64>,
@@ -319,7 +321,9 @@ pub fn record_tick(world: &mut World) {
         + world.query_filtered::<(), With<crate::grass::GrassTop>>().iter(world).count() as u64
         + world.query_filtered::<(), With<Corpse>>().iter(world).count() as u64
         + world.query_filtered::<(), With<Poop>>().iter(world).count() as u64
-        + world.query::<&Dna>().iter(world).count() as u64;
+        + world.query::<&Dna>().iter(world).count() as u64
+        // Bevy observers (add_observer) are entities too: made once at start-up, not leaks.
+        + world.query_filtered::<(), With<bevy_ecs::observer::Observer>>().iter(world).count() as u64;
     let leaked = entities.saturating_sub(known);
 
     let physics = world.resource::<PhysicsMetrics>();
@@ -367,8 +371,19 @@ pub fn record_tick(world: &mut World) {
         for name in bites {
             *rec.food.bites_per_species.entry(name).or_default() += 1;
         }
+        // Species born during the run join the lists when they appear (the registry grows).
+        if rec.extinct_at.len() < live_pop.len() {
+            rec.extinct_at.resize(live_pop.len(), None);
+        }
+        if rec.ever_alive.len() < live_pop.len() {
+            rec.ever_alive.resize(live_pop.len(), false);
+        }
         for (k, c) in live_pop.iter().enumerate() {
-            if rec.started && rec.extinct_at.len() > k && *c == 0 && rec.start_counts.get(k).copied().unwrap_or(0) > 0 && rec.extinct_at[k].is_none() {
+            if *c > 0 {
+                rec.ever_alive[k] = true;
+            }
+            let founder = rec.start_counts.get(k).copied().unwrap_or(0) > 0;
+            if rec.started && *c == 0 && (founder || rec.ever_alive[k]) && rec.extinct_at[k].is_none() {
                 rec.extinct_at[k] = Some(tick);
                 rec.log.push(format!("t={:.1} {} is extinct", tick as f64 / TICK_HZ, registry_names.get(k).cloned().unwrap_or_default()));
             }

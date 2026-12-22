@@ -62,6 +62,9 @@ pub struct ActionChain {
     pub cancel_in: f32,
     /// The last action that ended, and how.
     pub last: Option<(ActionId, Outcome)>,
+    /// Targets of actions that ended with Fail (self-actions have none), each once; the owner drains it
+    /// (need_based_ai moves them into the creature's failed-attempt memory). Holds at most 4.
+    pub fails: ArrayVec<(ActionId, Target), 4>,
     /// This tick's own bite, so Apply can skip self-damage.
     pub my_bite: Option<Bite>,
     /// The milling of an empty chain: anchored where the chain ran dry, None while an action runs.
@@ -233,6 +236,9 @@ fn finish(chain: &mut ActionChain, ctx: &Ctx, out: &mut Emit, outcome: Outcome, 
         Outcome::Fail(c) => out.counts.fail[c.index()] += 1,
     }
     chain.last = Some((run.order.action, outcome));
+    if let (Outcome::Fail(_), Some(t)) = (outcome, run.order.target) {
+        let _ = chain.fails.try_push((run.order.action, t));
+    }
     chain.canceling = false;
     chain.cancel_in = 0.0;
     if let Some(p) = chain.pending.take() {

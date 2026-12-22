@@ -7,7 +7,7 @@ use arrayvec::ArrayVec;
 use bevy_app::App;
 use bevy_ecs::entity::Entity;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use ln_core::{
+use ln_core::{ColorMask,
     texel_centre, ActionId, ColorRange, Curve, CorePlugin, Decision, HueSpan, IVec2, Layer, LayerGroup, LongVisionResult, Lod, Render,
     Rgba8, SimTick, Transform2, Vec2, VisionHit, VisionResult,
 };
@@ -155,4 +155,80 @@ fn n11_vision_long_result_reaches_needs() {
     let at = app.world().get::<Transform2>(algae).unwrap().pos;
     assert!(d.target.distance(at) < 0.3, "target {:?} not on the algae at {:?}", d.target, at);
     assert_eq!(app.world().resource::<NeedsMetrics>().long, 1);
+}
+
+// ---- N12–N13: the failed-attempt memory (FailedTargets). Pure calls. ----
+
+use needs::FailedTargets;
+
+fn mask_a() -> ColorMask {
+    ColorMask(0b01)
+}
+
+/// N12: FailedTargets keeps at most 8 entries (a full list replaces the one that expires first), an entry counts
+/// only while now < until_tick, and a match needs the same action, the same colour mask and a position within the radius.
+#[test]
+fn n12_failed_targets_cap_expiry_and_match() {
+    let mut f = FailedTargets::default();
+    for i in 0..8u64 {
+        f.record(EAT, mask_a(), Vec2::new(i as f32 * 10.0, 0.0), 0, 100 + i);
+    }
+    assert_eq!(f.0.len(), 8);
+    // Ninth: the earliest-expiring (until 100, at x = 0) goes.
+    f.record(EAT, mask_a(), Vec2::new(500.0, 0.0), 0, 200);
+    assert_eq!(f.0.len(), 8);
+    assert!(!f.matches(EAT, mask_a(), Vec2::new(0.0, 0.0), 0, 1.0), "oldest entry replaced");
+    assert!(f.matches(EAT, mask_a(), Vec2::new(500.0, 0.0), 0, 1.0));
+
+    // Expiry at until_tick: live at 107, gone at 108 (x = 70 had until 107).
+    assert!(f.matches(EAT, mask_a(), Vec2::new(70.0, 0.0), 106, 1.0));
+    assert!(!f.matches(EAT, mask_a(), Vec2::new(70.0, 0.0), 107, 1.0));
+
+    // Radius, mask and action must all agree.
+    assert!(f.matches(EAT, mask_a(), Vec2::new(500.6, 0.0), 0, 1.0));
+    assert!(!f.matches(EAT, mask_a(), Vec2::new(502.0, 0.0), 0, 1.0), "beyond the radius");
+    assert!(!f.matches(EAT, ColorMask(0b10), Vec2::new(500.0, 0.0), 0, 1.0), "other mask");
+    assert!(!f.matches(ActionId(9), mask_a(), Vec2::new(500.0, 0.0), 0, 1.0), "other action");
+
+    // Writing drops expired entries first, so a stale list never forces a live replacement.
+    f.record(EAT, mask_a(), Vec2::new(900.0, 0.0), 150, 300);
+    assert_eq!(f.0.len(), 2, "only the until-200 and the new entry are live");
+}
+
+/// N13: choose_with skips an advertiser whose target matches a live failed entry (so the other one wins), and takes
+/// it again once the entry has expired. Two Eat advertisers on different colours; the nearer one is remembered.
+#[test]
+fn n13_choose_skips_a_remembered_failed_target() {
+    let blue = ColorRange { hue: Some(HueSpan { min: 900, max: 1100 }), val_min: 40, val_max: 255, include_grey: false };
+    let mut deltas = ArrayVec::new();
+    deltas.push((StatKind::Satiety, 40.0));
+    let other = Advertiser { look_for: Some(LookFor { color: blue, group: LayerGroup::Lower }), action: EAT, deltas, atten: 10.0, full_count: 12, force_at: None };
+    let list = ads(vec![eat_with(10.0), other]);
+    let mut t = ArrayVec::new();
+    t.push(vision::VisionTarget { mask: green().to_mask(), group: LayerGroup::Lower });
+    t.push(vision::VisionTarget { mask: blue.to_mask(), group: LayerGroup::Lower });
+    let t = VisionTargets(t);
+    let green_cell = IVec2::new(30, 40);
+    let blue_cell = IVec2::new(60, 40);
+    let near = VisionResult {
+        hits: [hit(12.0, Some(green_cell), 1.0, Lod::L3), hit(12.0, Some(blue_cell), 4.0, Lod::L3)].into_iter().collect(),
+        scanned: 0,
+        tick: 0,
+    };
+    let seen = Seen { near: &near, long: None };
+    let (s, c) = (hungry(), curves());
+    let cfg = NeedsConfig::default();
+
+    let none = FailedTargets::default();
+    let d = needs::choose_with(&list, &t, seen, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg, 10, &none).decision;
+    assert_eq!(d.target_mask, green().to_mask(), "nothing remembered: the nearer green wins");
+
+    let mut f = FailedTargets::default();
+    f.record(EAT, green().to_mask(), texel_centre(green_cell), 10, 50);
+    let d = needs::choose_with(&list, &t, seen, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg, 10, &f).decision;
+    assert_eq!(d.action, EAT);
+    assert_eq!(d.target_mask, blue.to_mask(), "the remembered green target is skipped");
+
+    let d = needs::choose_with(&list, &t, seen, &s, &c, ActionId::WANDER, Vec2::ZERO, &cfg, 50, &f).decision;
+    assert_eq!(d.target_mask, green().to_mask(), "expired: green is back");
 }

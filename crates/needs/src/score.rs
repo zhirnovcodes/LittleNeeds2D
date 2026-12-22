@@ -5,7 +5,7 @@ use ln_core::{texel_centre, ActionId, ColorMask, Decision, Layer, LayerGroup, Lo
 use stats::{StatKind, Stats};
 use vision::VisionTargets;
 
-use crate::components::{Advertiser, Advertisers, NeedCurves};
+use crate::components::{Advertiser, Advertisers, FailedTargets, NeedCurves};
 use crate::plugin::NeedsConfig;
 
 /// Stat value 0..=100 -> urgency 0..=1 through the stat's curve.
@@ -115,6 +115,23 @@ pub fn choose(
     pos: Vec2,
     cfg: &NeedsConfig,
 ) -> Choice {
+    choose_with(ads, targets, seen, s, c, current, pos, cfg, 0, &FailedTargets::default())
+}
+
+/// `choose` with the creature's failed-attempt memory: an advertiser whose (action, colour, target position) matches
+/// a live entry of `failed` at tick `now` (within cfg.fail_radius) is not eligible, forced rule included.
+pub fn choose_with(
+    ads: &Advertisers,
+    targets: &VisionTargets,
+    seen: Seen,
+    s: &Stats,
+    c: &NeedCurves,
+    current: ActionId,
+    pos: Vec2,
+    cfg: &NeedsConfig,
+    now: u64,
+    failed: &FailedTargets,
+) -> Choice {
     let mut forced: Option<(usize, f32)> = None;
     let mut best: Option<(usize, f32)> = None; // (index, stickiness-adjusted score)
     let mut best_raw = 0.0f32;
@@ -123,6 +140,11 @@ pub fn choose(
         let eligible = a.look_for.is_none() || hit.is_some_and(|h| h.nearest.is_some());
         if !eligible {
             continue;
+        }
+        if let (Some(lf), Some(p)) = (a.look_for.as_ref(), hit.and_then(|h| h.nearest).map(texel_centre)) {
+            if failed.matches(a.action, lf.color.to_mask(), p, now, cfg.fail_radius) {
+                continue;
+            }
         }
         if let (Some(f), Some(&(k, _))) = (a.force_at, a.deltas.first()) {
             let u = urgency(c, k, s.get(k));

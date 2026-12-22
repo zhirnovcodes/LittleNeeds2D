@@ -10,6 +10,7 @@ pub mod grass;
 pub mod html;
 pub mod input;
 pub mod lifecycle;
+pub mod map_load;
 pub mod metrics;
 pub mod report;
 pub mod runner;
@@ -21,7 +22,7 @@ pub mod tuning;
 pub mod watchdog;
 pub mod world_gen;
 
-use bevy_app::{App, FixedUpdate, First, Last, Plugin, PreUpdate};
+use bevy_app::{App, FixedLast, FixedUpdate, First, Last, Plugin, PreUpdate};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_time::{TimePlugin, Time, Virtual};
 use ln_core::{apply_controls, measure_speed, CorePlugin, TickSet};
@@ -35,7 +36,8 @@ use vision::VisionPlugin;
 use actions::ActionsPlugin;
 use dna::DnaPlugin;
 
-use bacteria::{bacteria_system, fps_meter_system, Bacteria, FpsMeter};
+use bacteria::{bacteria_system, map_meter_system, Bacteria};
+use map_load::{map_tick_system, MapMeter};
 use grass::{GrassPlugin, GrassSet};
 use lifecycle::{birth_system, corpse_system, decay_system, poop_system, pregnancy_system, SimSettings};
 use metrics::{action_tally, frame_end, frame_start, record_tick, species_born_system, FrameLog, Recorder};
@@ -90,7 +92,7 @@ impl Plugin for SimPlugin {
         app.insert_resource(SimSettings { objects: s.params.objects.clone(), speed: s.run.speed })
             .insert_resource(recorder)
             .insert_resource(Bacteria::new(s.bacteria.clone(), s.seed()))
-            .init_resource::<FpsMeter>()
+            .init_resource::<MapMeter>()
             .init_resource::<FrameLog>();
 
         // The one edge between crates that core and the crates do not give: pathing after the AI bridge.
@@ -108,8 +110,9 @@ impl Plugin for SimPlugin {
             )
             .add_systems(FixedUpdate, (action_tally, species_born_system, record_tick).chain().in_set(SimSet::Record))
             .add_systems(PreUpdate, apply_speed.after(apply_controls))
+            .add_systems(FixedLast, map_tick_system)
             .add_systems(First, frame_start)
-            .add_systems(Last, (frame_end, fps_meter_system).chain().after(measure_speed));
+            .add_systems(Last, (frame_end, map_meter_system).chain().after(measure_speed));
     }
 }
 

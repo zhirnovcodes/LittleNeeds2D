@@ -69,7 +69,8 @@
           <th class="sort" data-k="ver">Version</th>
           <th>Run</th>
           <th class="sort num" data-k="score">Score</th>
-          <th class="sort num" data-k="life">Life lasted</th>
+          <th class="sort num" data-k="life">Life lasted (sim)</th>
+          <th class="sort num" data-k="wall">Wall time</th>
           <th class="num">Ran / planned</th>
           <th class="num">Population</th>
           <th class="num">Births</th>
@@ -88,14 +89,14 @@
 </div>
 <script>
 // Written by sim after every run (from index.csv). Each run: k folder key, v sim version (0.0.0 before versions), d date, t time, label, score, life and
-// ran and plan (sim seconds), pop, births, end (ended_by), search / chain (their own folder key, when it has one).
+// wall (wall seconds, the time the run took), ran and plan (sim seconds), pop, births, end (ended_by), search / chain (their own folder key, when it has one).
 const RUNS = /*RUNS_JSON*/[];
 
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, "0");
 const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const fmtS = (s) => s == null ? "" : s >= 60 ? `${Math.floor(s / 60)}m ${pad(Math.round(s % 60))}s` : `${s.toFixed(0)}s`;
+const fmtS = (s) => s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m` : s >= 60 ? `${Math.floor(s / 60)}m ${pad(Math.round(s % 60))}s` : `${s.toFixed(0)}s`;
 // Life had not ended when the run did (its time was up, or it was too slow): "Life lasted" is then a lower bound.
 const alive = (r) => r.end !== "extinction";
 const scoreColor = (v) => `hsl(${Math.max(0, Math.min(120, v * 1.2))} 55% 40%)`;
@@ -164,7 +165,7 @@ function drawList() {
   const ver = $("ver").value;
   if (ver) rows = rows.filter((r) => r.v === ver);
   if (q) rows = rows.filter((r) => `${r.label} ${r.end} ${r.k}`.toLowerCase().includes(q));
-  const val = { when: (r) => r.d + " " + r.t, ver: (r) => vkey(r.v) + " " + r.d + " " + r.t, score: (r) => r.score ?? -1, life: (r) => r.life ?? -1 }[sortKey];
+  const val = { when: (r) => r.d + " " + r.t, ver: (r) => vkey(r.v) + " " + r.d + " " + r.t, score: (r) => r.score ?? -1, life: (r) => r.life ?? -1, wall: (r) => r.wall ?? -1 }[sortKey];
   rows.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sortDir);
   $("title").textContent = !from ? "All runs" : from === to ? parse(from).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : `${from} … ${to}`;
   $("count").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"}`;
@@ -182,13 +183,14 @@ function drawList() {
       <td>${esc(r.label)}</td>
       <td class="num">${r.score == null ? "" : `<span class="score" style="background:${scoreColor(r.score)}">${r.score.toFixed(1)}</span>`}</td>
       <td class="num"${alive(r) ? ' title="Creatures were still alive when the run stopped"' : ""}>${fmtS(r.life)}${alive(r) ? "+" : ""}</td>
+      <td class="num">${fmtS(r.wall)}</td>
       <td class="num">${fmtS(r.ran)} / ${fmtS(r.plan)}</td>
       <td class="num">${esc(r.pop)}</td>
       <td class="num">${r.births ?? ""}</td>
       <td class="end-${esc(r.end)}">${esc(r.end)}</td>
       <td><a href="${r.k}/" target="_blank" data-stop>Open folder</a> ${extra.join(" ")}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="10" class="hint">No runs in this range.</td></tr>`;
+  }).join("") || `<tr><td colspan="11" class="hint">No runs in this range.</td></tr>`;
 }
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }

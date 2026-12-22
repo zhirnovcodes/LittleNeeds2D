@@ -12,8 +12,8 @@ use ln_core::{in_slice, ActionId, Decision, LongVisionResult, SimTick, TickSet, 
 use stats::{Dead, StatKind, Stats};
 use vision::{VisionSet, VisionTarget, VisionTargets};
 
-use crate::components::{Advertisers, NeedCurves, NeedsState};
-use crate::score::{choose, Seen};
+use crate::components::{Advertisers, FailedTargets, NeedCurves, NeedsState};
+use crate::score::{choose_with, Seen};
 use crate::NeedsSet;
 
 /// Cadence and thresholds. Defaults: re-score every 15 ticks (0.5 sim s), like vision.
@@ -32,11 +32,15 @@ pub struct NeedsConfig {
     /// Wander is a built-in self-advertiser for every need a little: it scores wander_share × the highest urgency of
     /// the seven stats, so a needy creature that sees nothing better goes looking. 0: Wander only when nothing scores.
     pub wander_share: f32,
+    /// Sim s a failed attempt is remembered (FailedTargets): 30.
+    pub fail_memory_s: f32,
+    /// Metres: a candidate target this close to a remembered failed one (same action and colour) counts as it: 1.
+    pub fail_radius: f32,
 }
 
 impl Default for NeedsConfig {
     fn default() -> Self {
-        Self { every: 15, idle_threshold: 0.05, stickiness: 0.15, safety_drop: 15.0, wander_share: 0.1 }
+        Self { every: 15, idle_threshold: 0.05, stickiness: 0.15, safety_drop: 15.0, wander_share: 0.1, fail_memory_s: 30.0, fail_radius: 1.0 }
     }
 }
 
@@ -56,9 +60,9 @@ pub struct NeedsMetrics {
 /// every creature with advertisers a Decision and a NeedsState. Runs on Added and Changed Advertisers.
 pub fn attach_system(
     mut commands: Commands,
-    mut q: Query<(Entity, &Advertisers, Option<&mut VisionTargets>, Has<Decision>, Has<NeedsState>), Changed<Advertisers>>,
+    mut q: Query<(Entity, &Advertisers, Option<&mut VisionTargets>, Has<Decision>, Has<NeedsState>, Has<FailedTargets>), Changed<Advertisers>>,
 ) {
-    for (e, ads, targets, has_decision, has_state) in &mut q {
+    for (e, ads, targets, has_decision, has_state, has_failed) in &mut q {
         let mut ec = commands.entity(e);
         match targets {
             Some(mut t) => register(&mut t.0, ads, e),
@@ -70,6 +74,9 @@ pub fn attach_system(
         }
         if !has_decision {
             ec.insert(Decision::default());
+        }
+        if !has_failed {
+            ec.insert(FailedTargets::default());
         }
         if !has_state {
             // A new creature scores on its first tick, not when its slice comes round.
@@ -128,6 +135,7 @@ pub fn score_system(
             Option<&LongVisionResult>,
             &mut Decision,
             &mut NeedsState,
+            Option<&FailedTargets>,
         ),
         Without<Dead>,
     >,
@@ -140,12 +148,13 @@ pub fn score_system(
     let wander = AtomicU32::new(0);
     let long = AtomicU32::new(0);
     let empty = VisionResult::default();
-    q.par_iter_mut().for_each(|(e, t, s, c, ads, targets, seen, long_seen, mut dec, mut st)| {
+    let no_fails = FailedTargets::default();
+    q.par_iter_mut().for_each(|(e, t, s, c, ads, targets, seen, long_seen, mut dec, mut st, failed)| {
         if !st.rescore && !in_slice(e.index_u32(), every, now) {
             return;
         }
         let near = seen.unwrap_or(&empty);
-        let ch = choose(ads, targets, Seen { near, long: long_seen }, s, c, dec.action, t.pos, &cfg);
+        let ch = choose_with(ads, targets, Seen { near, long: long_seen }, s, c, dec.action, t.pos, &cfg, now, failed.unwrap_or(&no_fails));
         let d = ch.decision;
         if ch.forced {
             forced.fetch_add(1, Ordering::Relaxed);

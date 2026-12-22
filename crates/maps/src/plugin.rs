@@ -87,6 +87,23 @@ pub struct MapsMetrics {
     /// Bytes of the two rock bit maps (whole map, not per level).
     pub rock_bytes: usize,
     pub bytes: MapBytes,
+    /// Wall ms the colour map passes took since the host last zeroed this (the host adds it up every tick and sets it
+    /// back to 0). A tick that skips the colour pass adds nothing.
+    pub color_ms: f64,
+}
+
+/// Start of the colour pass in the current tick.
+#[derive(Resource, Default)]
+struct ColorClock(Option<bevy_platform::time::Instant>);
+
+fn color_clock_start(mut c: ResMut<ColorClock>) {
+    c.0 = Some(bevy_platform::time::Instant::now());
+}
+
+fn color_clock_end(mut c: ResMut<ColorClock>, mut m: ResMut<MapsMetrics>) {
+    if let Some(t0) = c.0.take() {
+        m.color_ms += t0.elapsed().as_secs_f64() * 1000.0;
+    }
 }
 
 fn add4(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
@@ -196,6 +213,7 @@ impl Plugin for MapsPlugin {
             .init_resource::<RasterJobs>()
             .init_resource::<ColourPasses>()
             .init_resource::<MapsMetrics>()
+            .init_resource::<ColorClock>()
             .configure_sets(FixedUpdate, (MapsSet::Bake, MapsSet::Hash).chain().in_set(TickSet::Physics))
             .configure_sets(FixedUpdate, (MapsSet::Color, MapsSet::Comfort, MapsSet::Nutrition).chain().in_set(TickSet::Behaviour))
             .add_observer(on_static_removed)
@@ -220,7 +238,9 @@ impl Plugin for MapsPlugin {
                         .chain()
                         .in_set(MapsSet::Bake)
                         .after(static_raster_system),
+                    color_clock_start.in_set(MapsSet::Color).run_if(every_speed_ticks(1.0)).before(color_fill_system),
                     color_fill_system.in_set(MapsSet::Color).run_if(every_speed_ticks(1.0)),
+                    color_clock_end.in_set(MapsSet::Color).run_if(every_speed_ticks(1.0)).after(color_fill_system),
                     comfort_map_fill_system.in_set(MapsSet::Comfort).run_if(every_speed_ticks(1.0)).run_if(
                         every_ticks(self.comfort_every as u64, self.comfort_offset as u64).or_eager(still_look_changed),
                     ),

@@ -13,3 +13,4 @@ pub mod sprites;
 pub mod statics;
 pub mod ui;
 pub mod view;
+pub mod visibility;

@@ -21,14 +21,16 @@ use crate::scenario::{flatten, Scenario, SimError};
 use crate::score::Score;
 use crate::watchdog::Stop;
 
-/// Set when the FPS watchdog stopped the run (spec 12.4). at_sim_s is the sim time of the stop.
+/// Set when the map-time watchdog stopped the run (spec 12.4). at_sim_s is the sim time of the stop.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stopped {
     pub reason: String,
     pub at_sim_s: f64,
     pub at_wall_s: f64,
-    pub fps_window: Vec<f64>,
+    /// Map ms per tick (colour map + physics) of each wall second of the slow stretch. Old reports hold FPS here.
+    #[serde(alias = "fps_window")]
+    pub ms_window: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -37,6 +39,35 @@ pub struct SpeciesOutcome {
     pub start: u32,
     pub end: u32,
     pub extinct_at_s: Option<f64>,
+}
+
+/// One species that died out: its name, the sim second it hit 0, and whether it was a founder (in the scenario at
+/// the start) or born during the run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extinction {
+    pub species: String,
+    pub at_s: f64,
+    pub founder: bool,
+}
+
+/// The extinctions of a run, sorted by time (ties by name). `start[k]` is the count at the start (0 for a species
+/// born during the run), `extinct_at[k]` the tick it hit 0. Species names are indexed like both slices.
+pub fn extinctions_from(names: &[String], start: &[u32], extinct_at: &[Option<u64>]) -> Vec<Extinction> {
+    let mut out: Vec<Extinction> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(k, name)| {
+            let tick = extinct_at.get(k).copied().flatten()?;
+            Some(Extinction {
+                species: name.clone(),
+                at_s: tick as f64 / TICK_HZ,
+                founder: start.get(k).copied().unwrap_or(0) > 0,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s).then_with(|| a.species.cmp(&b.species)));
+    out
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -131,6 +162,15 @@ pub struct Fps {
     pub achieved_speed: f64,
     /// FPS per wall second, simplified.
     pub curve: Vec<[f64; 2]>,
+    /// Map time (what the bacteria and the watchdog judge): ms per tick of the colour map + the physics, over the run.
+    pub map_ms_avg: f64,
+    /// The worst whole wall second's map ms per tick.
+    pub map_ms_max: f64,
+    /// The colour map's and the physics' share of map_ms_avg (ms per tick each).
+    pub color_ms_avg: f64,
+    pub physics_ms_avg: f64,
+    /// Map ms per tick per wall second, simplified.
+    pub map_ms_curve: Vec<[f64; 2]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -188,7 +228,7 @@ pub struct RunReport {
     pub requested_s: f64,
     pub requested_speed: f64,
     pub sim_s: f64,
-    /// "extinction", "time" or "low_fps".
+    /// "extinction", "time" or "low_fps" (the name is kept for old reports: it means the map-time watchdog stopped it).
     pub ended_by: String,
     /// Only when the watchdog stopped the run.
     pub stopped: Option<Stopped>,
@@ -196,6 +236,8 @@ pub struct RunReport {
     pub species_at_start: u32,
     pub species_alive_end: u32,
     pub species: BTreeMap<String, SpeciesOutcome>,
+    /// Every species that hit 0 during the run, by time. `founder` tells the scenario's species from born ones.
+    pub extinctions: Vec<Extinction>,
     pub grass: Grass,
     pub curve: Vec<[f64; 2]>,
     pub curves: BTreeMap<String, Vec<[f64; 2]>>,
@@ -322,6 +364,7 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
     let alive_at_end: u32 = world.resource::<Recorder>().alive;
     let rec = world.resource::<Recorder>();
     let log = world.resource::<FrameLog>();
+    let world_meter = world.resource::<crate::map_load::MapMeter>();
 
     let sim_s = tick as f64 / TICK_HZ;
     let duration = s.run.seconds;
@@ -339,7 +382,7 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
     } else {
         "time"
     };
-    let stopped = stop.map(|st| Stopped { reason: st.reason, at_sim_s: sim_s, at_wall_s: st.at_wall_s, fps_window: st.fps_window });
+    let stopped = stop.map(|st| Stopped { reason: st.reason, at_sim_s: sim_s, at_wall_s: st.at_wall_s, ms_window: st.ms_window });
 
     let mut species = BTreeMap::new();
     let mut species_at_start = 0u32;
@@ -358,6 +401,10 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
             SpeciesOutcome { start, end, extinct_at_s: rec.extinct_at.get(k).copied().flatten().map(|t| t as f64 / TICK_HZ) },
         );
     }
+
+    let start_v: Vec<u32> = (0..names.len()).map(|k| rec.start_counts.get(k).copied().unwrap_or(0)).collect();
+    let extinct_v: Vec<Option<u64>> = (0..names.len()).map(|k| rec.extinct_at.get(k).copied().flatten()).collect();
+    let extinctions = extinctions_from(&names, &start_v, &extinct_v);
 
     let nodes = s.run.curve_nodes as usize;
     let total_pts: Vec<[f64; 2]> = rec.samples.iter().map(|(t, c)| [*t as f64 / TICK_HZ, c.iter().sum::<u32>() as f64]).collect();
@@ -396,7 +443,8 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
         ratio: if start_total > 0 { end_total as f64 / start_total as f64 } else { 0.0 },
     };
 
-    let fps = frame_stats(&log.frames, nodes);
+    let mut fps = frame_stats(&log.frames, nodes);
+    add_map_time(&mut fps, world_meter, nodes);
     let ms = MS_GROUPS
         .iter()
         .enumerate()
@@ -421,6 +469,7 @@ pub fn build_report(world: &mut World, s: &Scenario, wall_s: f64, ended_by_extin
         species_at_start,
         species_alive_end,
         species,
+        extinctions,
         grass,
         curve,
         curves,
@@ -553,7 +602,18 @@ fn frame_stats(frames: &[crate::metrics::FrameRec], nodes: usize) -> Fps {
         p99_frame_ms: finite(p99),
         achieved_speed: finite(ticks as f64 / TICK_HZ / wall),
         curve: simplify_curve(&pts, nodes),
+        ..Fps::default()
     }
+}
+
+/// Fills the map-time fields of the fps block from the map meter: run averages, the worst window, the curve.
+pub fn add_map_time(fps: &mut Fps, m: &crate::map_load::MapMeter, nodes: usize) {
+    let per_tick = |ms: f64| if m.total_ticks > 0 { finite(ms / m.total_ticks as f64) } else { 0.0 };
+    fps.map_ms_avg = per_tick(m.total_ms);
+    fps.color_ms_avg = per_tick(m.color_ms);
+    fps.physics_ms_avg = per_tick(m.physics_ms);
+    fps.map_ms_max = finite(m.history.iter().map(|p| p[1]).fold(0.0, f64::max));
+    fps.map_ms_curve = simplify_curve(&m.history, nodes);
 }
 
 /// The config id: a short hash of the input without the god seed and the machine. The creature paths are hashed by
@@ -720,7 +780,8 @@ pub fn index_row(s: &Scenario, report: &RunReport, score: &Score, folder: &str, 
     let mut o = BTreeMap::new();
     flatten(&out, "", &mut o);
     for (k, v) in o {
-        if k.starts_with("curve") || k.contains("curves") {
+        // The extinctions list repeats species.<name>.extinct_at_s: kept out of the index (it would add columns per species).
+        if k.starts_with("curve") || k.contains("curves") || k.starts_with("extinctions") {
             continue;
         }
         row.insert(format!("out.{k}"), v);

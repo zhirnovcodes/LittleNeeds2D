@@ -53,7 +53,7 @@ pub struct Run {
     pub curve_nodes: u32,
     /// Ticks between two curve samples.
     pub sample_every_ticks: u32,
-    /// The FPS watchdog (spec 12.4). Left out: on, with its defaults. None: the run is never stopped for being slow.
+    /// The map-time watchdog (spec 12.4). Left out: on, with its defaults. None: the run is never stopped for being slow.
     #[serde(default = "watchdog_on", deserialize_with = "plain_option")]
     pub watchdog: Option<WatchdogCfg>,
 }
@@ -308,8 +308,8 @@ impl Scenario {
             return err("run.sample_every_ticks: must be at least 1");
         }
         if let Some(w) = &r.watchdog {
-            if !(w.min_fps.is_finite() && w.min_fps > 0.0) {
-                return err(format!("run.watchdog.min_fps: must be above 0 (got {})", w.min_fps));
+            if !(w.max_ms.is_finite() && w.max_ms > 0.0) {
+                return err(format!("run.watchdog.max_ms: must be above 0 (got {})", w.max_ms));
             }
             if !(w.for_s.is_finite() && w.for_s > 0.0) {
                 return err(format!("run.watchdog.for_s: must be above 0 (got {})", w.for_s));
