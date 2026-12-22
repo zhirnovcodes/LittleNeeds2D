@@ -357,7 +357,7 @@ impl MapsHost {
                     "comfort" => {
                         let mut sum = 0.0f32;
                         for &g in gs {
-                            sum += comfort.layers[g].get(st, lod, cell).unwrap_or(0.0);
+                            sum += comfort.layers[g].sample(st, lod.min(maps::COMFORT_TOP), cell).map_or(0.0, |(v, _)| v);
                         }
                         let v = (sum / gs.len() as f32).clamp(-1.0, 1.0);
                         // -1 red, 0 white, +1 green.
@@ -447,7 +447,7 @@ impl MapsHost {
                     .collect();
                 let comfort_v: Vec<Value> = [("Ground", 0usize), ("Crowd", 1usize)]
                     .iter()
-                    .map(|&(name, i)| json!({ "layer": name, "value": comfort.layers[i].get(st, l, cell) }))
+                    .map(|&(name, i)| json!({ "layer": name, "value": comfort.layers[i].sample(st, l.min(maps::COMFORT_TOP), cell).map(|(v, _)| v) }))
                     .collect();
                 let nut_v: Vec<Value> = [("Ground", 0usize), ("Crowd", 1usize)]
                     .iter()

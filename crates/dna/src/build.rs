@@ -122,6 +122,7 @@ pub fn build_parts(cmd: &mut Commands, creature: Entity, dna: &Dna, sex: Sex, po
     let colour = lerp_colour(d.render.color, tint, tint_w);
     let aging = Aging {
         lifespan: d.aging.lifespan,
+        maturity: d.aging.maturity,
         curves: d.ages.clone(),
         base: AgedBase {
             size: d.bio.size * size_mul,
@@ -140,6 +141,12 @@ pub fn build_parts(cmd: &mut Commands, creature: Entity, dna: &Dna, sex: Sex, po
         Dynamic { inertia: d.body.inertia, velocity: Vec2::ZERO, friction: d.body.friction },
     ));
     cmd.entity(creature).insert(NeedAiParams { cancel_margin: d.need_ai.cancel_margin });
+    // Comfort: the sex's own value, so a male lowers the comfort of his place and a female raises it.
+    let comfort = match sex {
+        Sex::Male => d.male.comfort,
+        Sex::Female => d.female.comfort,
+    };
+    cmd.entity(creature).insert(ComfortSource::new(comfort));
     cmd.entity(creature).insert((
         NearSightedVision { range: d.vision.range, groups: d.vision.sees.groups() },
         Render::new(colour),

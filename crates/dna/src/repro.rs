@@ -1,4 +1,5 @@
-//! Reproduction. A ready female looks at the samples under her footprint (blind to species and to who else is there).
+//! Reproduction. A ready, mature female looks at the samples under her footprint (blind to species and to who else is
+//! there). An immature one (age below her maturity) takes nothing.
 //! Her own DNA is checked first. Then, in a shuffled order, she tries her candidates newest first, each with a chance
 //! equal to its share; the first success is claimed and removed. A claimed sample whose DNA is gone fails the take. A
 //! matched sample makes a fetus (ChildOf the mother, Age -gestation); a mismatch drops it and the female waits a quarter
@@ -18,7 +19,7 @@ use maps::grid::footprint;
 use maps::collision_of;
 use stats::{Dead, DnaRef, Sex};
 
-use crate::aging::Age;
+use crate::aging::{is_mature, Age, Aging};
 use crate::build::build_parts;
 use crate::chain::{signature, ChainKind, Dna};
 use crate::genes::{AgingGene, FemaleGene, Gene};
@@ -98,7 +99,7 @@ pub fn take_system(
     mut cands: Local<Parallel<Vec<(Entity, Vec<(u32, f32)>)>>>,
     refs: Query<&DnaRef>,
     dnas: Query<&Dna>,
-    females: Query<(Entity, &Transform2, &Fertile), (Without<Pregnant>, Without<Dead>)>,
+    females: Query<(Entity, &Transform2, &Fertile, &Age, &Aging), (Without<Pregnant>, Without<Dead>)>,
 ) {
     let t0 = Instant::now();
     let (k, now) = (cfg.take_every_ticks.max(1), tick.0);
@@ -106,8 +107,8 @@ pub fn take_system(
         let map_ref: &DnaMap = &map;
         let st_ref: &LodState = &st;
         let cands_ref = &*cands;
-        females.par_iter().for_each(|(e, t, f)| {
-            if f.ready_in > 0.0 || !in_slice(e.index_u32(), k, now) {
+        females.par_iter().for_each(|(e, t, f, age, aging)| {
+            if f.ready_in > 0.0 || !is_mature(aging, age.0) || !in_slice(e.index_u32(), k, now) {
                 return;
             }
             let fp = footprint(t.pos, t.size, st_ref.world);

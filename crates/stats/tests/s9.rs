@@ -1,4 +1,4 @@
-//! S9: the comfort mean over cells, each cell read at its own hi level (S-D1). Pure: a LOD-on LodState (512 x 512 map,
+//! S9: the comfort mean over cells, each cell read at its comfort level (level_at, at most level 1; S-D1). Pure: a LOD-on LodState (512 x 512 map,
 //! zoom 8, camera at cell 256, chunk 16 and a 240 x 135 screen so zone D exists), ComfortMap texels set by hand and downsampled. No frames.
 
 use ln_core::{IVec2, Vec2, WorldSize};
@@ -17,15 +17,15 @@ fn value(k: u8, t: IVec2) -> f32 {
 /// S9: a creature in zone B, and a rect across the A/B border: the mean over cells equals the brute-force mean of the
 /// per-cell reads.
 #[test]
-fn s9_comfort_mean_is_over_cells_each_at_its_finest_level() {
+fn s9_comfort_mean_is_over_cells_each_at_its_level_at() {
     let vp = Viewport { centre: Vec2::splat(CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
     let settings = LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() };
     let st = LodState::build(&settings, WS, &vp);
     let mut map = ComfortMap::new(&st);
-    // Fill every cell's hi-level texel by hand (the value depends only on the texel), then downsample the chain.
+    // Fill every cell's comfort texel (its level_at) by hand (the value depends only on the texel), then downsample the chain.
     for y in 0..512 {
         for x in 0..512 {
-            let h = st.hi_at(IVec2::new(x, y));
+            let h = ComfortMap::level_at(&st, IVec2::new(x, y));
             let t = h.texel_of(IVec2::new(x, y));
             *map.layers[0].texel_mut(h, t) = value(h.0, t);
             *map.layers[1].texel_mut(h, t) = -value(h.0, t);

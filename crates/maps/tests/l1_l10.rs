@@ -284,8 +284,8 @@ fn l7_exposed_chunk_equals_full_resolution() {
         for x in 288..304 {
             let c = IVec2::new(x, y);
             for g in 0..2 {
-                let ca = comf_on[g].get(&s_on, Lod::L3, c).unwrap();
-                let cb = comf_off[g].get(&s_off, Lod::L3, c).unwrap();
+                let ca = comf_on[g].get(&s_on, maps::ComfortMap::level_at(&s_on, c), c).unwrap();
+                let cb = comf_off[g].get(&s_off, maps::ComfortMap::level_at(&s_off, c), c).unwrap();
                 assert_eq!(ca, cb, "comfort {g} at {c}");
             }
             checked += 1;
@@ -323,10 +323,20 @@ fn l8_level0_baseline_is_the_reduce_of_full_resolution() {
     run(&mut on, 1);
 
     let s_on = st(&on);
-    let s_off = st(&off);
     let base_on = on.world().resource::<StaticBase>();
-    let base_off = off.world().resource::<StaticBase>();
     let bits = off.world().resource::<RockBits>();
+    // The full-resolution comfort, cell by cell: the only source is GREEN (0.6, footprint fp), which gives 0.6 on its
+    // footprint and half of it on the 1-cell ring. The rocks and the blue have no comfort.
+    let fp = maps::footprint_raw(Vec2::new(5.9, 6.3), 2.0);
+    let cell_comfort = |c: IVec2| {
+        if fp.contains(c.x, c.y) {
+            0.6
+        } else if fp.expand(1).contains(c.x, c.y) {
+            0.3
+        } else {
+            0.0
+        }
+    };
     let mut partial = 0;
     for ty in 6..=7 {
         for tx in 6..=7 {
@@ -341,7 +351,7 @@ fn l8_level0_baseline_is_the_reduce_of_full_resolution() {
                     for x in r.x0..r.x1 {
                         let c = IVec2::new(x, y);
                         count += bits.get(LayerGroup::Lower, c) as u32;
-                        comf_sum += base_off.comfort[g].get(&s_off, Lod::L3, c).unwrap();
+                        comf_sum += cell_comfort(c);
                     }
                 }
                 assert_eq!(on.world().resource::<RockBits>().count(LayerGroup::Lower, Lod::L0, t), count, "bit count of texel {t}");
@@ -438,9 +448,12 @@ fn l11_lower_levels_mix_a_quarter_of_each_finer_texel() {
         for y in (232..264).step_by(n as usize) {
             for x in (232..264).step_by(n as usize) {
                 let four = [(0, 0), (n / 2, 0), (0, n / 2), (n / 2, n / 2)].map(|(i, j)| IVec2::new(x + i, y + j));
-                let want = four.iter().map(|&c| comfort.get(&s, fine, c).unwrap()).sum::<f32>() / 4.0;
-                let got = comfort.get(&s, k, IVec2::new(x, y)).unwrap();
-                assert!((got - want).abs() <= 1e-6, "L11 comfort {k:?} ({x}, {y}): {got}, want {want}");
+                // Comfort has levels 0 and 1 only: its mix is checked at level 0 from level 1.
+                if k == Lod::L0 {
+                    let want = four.iter().map(|&c| comfort.get(&s, fine, c).unwrap()).sum::<f32>() / 4.0;
+                    let got = comfort.get(&s, k, IVec2::new(x, y)).unwrap();
+                    assert!((got - want).abs() <= 1e-6, "L11 comfort {k:?} ({x}, {y}): {got}, want {want}");
+                }
                 let p = colour_at(&app, LayerGroup::Lower, k, x, y);
                 for b in 0..32u8 {
                     let sum: u32 = four.iter().map(|c| colour_at(&app, LayerGroup::Lower, fine, c.x, c.y).get(b) as u32).sum();
@@ -518,8 +531,11 @@ fn l12_kept_maps_equal_a_fresh_fill() {
                         assert_eq!(colour(a), colour(b), "colour, group {g}, {k:?}, {cell}");
                         let food = |w: &bevy_ecs::world::World| w.resource::<NutritionMap>().layers[g].get(&s, k, cell).unwrap();
                         assert!((food(a) - food(b)).abs() < 1e-4, "food, group {g}, {k:?}, {cell}");
-                        let comfort = |w: &bevy_ecs::world::World| w.resource::<maps::ComfortMap>().layers[g].get(&s, k, cell).unwrap();
-                        assert!((comfort(a) - comfort(b)).abs() < 1e-4, "comfort, group {g}, {k:?}, {cell}");
+                        // Comfort has levels 0 and 1 only: it is compared where it is stored, at most level 1.
+                        let comfort = |w: &bevy_ecs::world::World| w.resource::<maps::ComfortMap>().layers[g].get(&s, k.min(maps::COMFORT_TOP), cell).unwrap();
+                        if k <= maps::COMFORT_TOP {
+                            assert!((comfort(a) - comfort(b)).abs() < 1e-4, "comfort, group {g}, {k:?}, {cell}");
+                        }
                         seen[k.0 as usize] += (food(a) > 0.0) as u32;
                     }
                 }

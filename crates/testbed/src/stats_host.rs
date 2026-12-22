@@ -400,19 +400,19 @@ pub struct StatsHost {
     pub resumed: bool,
     n: u32,
     seed: u64,
-    /// The level the map is shown at, 0..=3.
+    /// The level the comfort map is shown at: 0 or 1 (comfort has no finer level).
     level: u32,
 }
 
 impl StatsHost {
     pub fn new(n: u32, seed: u64) -> Self {
-        let mut host = StatsHost { app: build_app(seed), resumed: true, n, seed, level: 3 };
+        let mut host = StatsHost { app: build_app(seed), resumed: true, n, seed, level: 1 };
         host.respawn(n, seed);
         host
     }
 
     pub fn set_level(&mut self, level: u32) {
-        self.level = level.min(3);
+        self.level = level.min(maps::COMFORT_TOP.0 as u32);
     }
 
     /// Called from the top bar's respawn with its N and seed (the page's own N slider is separate).
@@ -771,7 +771,7 @@ impl StatsHost {
         for y in r.y0..r.y1 {
             for x in r.x0..r.x1 {
                 let cell = IVec2::new(x, y);
-                let lod = st.hi_at(cell);
+                let lod = ComfortMap::level_at(st, cell);
                 let tx = lod.texel_of(cell);
                 if seen.insert((lod.0, tx.x, tx.y)) {
                     let tr = lod.texel_rect(tx);

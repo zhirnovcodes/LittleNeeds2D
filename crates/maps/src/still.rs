@@ -14,7 +14,7 @@ use ln_core::{IVec2, Layer, Lod, Render, TexRect, Transform2, WorldSize};
 use lod::{LodState, LodTex, LodValue, Reduce};
 
 use crate::color_map::{ColourHide, ColourPasses, GrassHide};
-use crate::comfort::ComfortSource;
+use crate::comfort::{ComfortSource, COMFORT_TOP};
 use crate::cover::TexelCover;
 use crate::grid::{centre_texel, clamp_to_world, footprint_from_centre};
 use crate::nutrition::Edible;
@@ -426,12 +426,11 @@ pub struct StillMaps {
 
 impl StillMaps {
     pub fn new(st: &LodState) -> Self {
-        let zero = || [LodTex::new(st, 0.0f32), LodTex::new(st, 0.0)];
         Self {
             keep: [LodTex::new(st, 1.0), LodTex::new(st, 1.0)],
             colour: [LodTex::new(st, Presence32::default()), LodTex::new(st, Presence32::default())],
-            comfort: zero(),
-            food: zero(),
+            comfort: [LodTex::new_upto(st, 0.0f32, COMFORT_TOP), LodTex::new_upto(st, 0.0, COMFORT_TOP)],
+            food: [LodTex::new(st, 0.0f32), LodTex::new(st, 0.0)],
             touched_colour: Default::default(),
             touched_comfort: Default::default(),
             touched_food: Default::default(),

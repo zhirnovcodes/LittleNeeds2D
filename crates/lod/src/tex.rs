@@ -58,19 +58,38 @@ pub struct LodTex<T> {
     sides: [UVec2; 4],
     generation: u32,
     clear: T,
+    /// The finest level that has a texture. Finer levels are empty (see new_upto).
+    top: Lod,
 }
 
 impl<T: LodValue> LodTex<T> {
     /// Allocates texels(k) per level, filled with clear.
     pub fn new(st: &LodState, clear: T) -> Self {
-        let sides = Lod::ALL.map(|l| st.texels(l));
+        Self::new_upto(st, clear, Lod::L3)
+    }
+
+    /// As new, but levels finer than `top` get an empty texture (0 texels). Reads and writes must stay at or below
+    /// `top`; ensure keeps the same top.
+    pub fn new_upto(st: &LodState, clear: T, top: Lod) -> Self {
+        let sides = Lod::ALL.map(|l| if l > top { UVec2::ZERO } else { st.texels(l) });
         let levels = sides.map(|s| vec![clear; (s.x * s.y) as usize].into_boxed_slice());
         Self {
             levels,
             sides,
             generation: st.generation,
             clear,
+            top,
         }
+    }
+
+    /// The finest level with a texture (L3 for new).
+    pub fn top(&self) -> Lod {
+        self.top
+    }
+
+    /// True when every level has the side the state gives it (empty levels above the top count as 0 x 0).
+    pub fn fits(&self, st: &LodState) -> bool {
+        Lod::ALL.iter().all(|&l| self.sides[l.0 as usize] == if l > self.top { UVec2::ZERO } else { st.texels(l) })
     }
 
     /// Reallocates (filled with clear) if the state's generation differs. True if it did.
@@ -78,7 +97,7 @@ impl<T: LodValue> LodTex<T> {
         if st.generation == self.generation {
             return false;
         }
-        *self = Self::new(st, self.clear);
+        *self = Self::new_upto(st, self.clear, self.top);
         true
     }
 

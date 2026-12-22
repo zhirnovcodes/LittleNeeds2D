@@ -21,7 +21,7 @@ use vision::LongRangeVision;
 use dna::aging::Age;
 use dna::build::{build_creature, read_back};
 use dna::chain::{ChainKind, Dna, Gene};
-use dna::genes::{RenderGene, VisionGene};
+use dna::genes::{AgingGene, RenderGene, VisionGene};
 use dna::mix::{blend, Mutation};
 use dna::repro::{dna_of, roll, Born, Fetus, Fertile, Pregnant};
 use dna::species::{load_species, SpeciesId};
@@ -39,7 +39,13 @@ const CAMERA: f32 = 25.65;
 // ---- helpers ------------------------------------------------------------------------------------
 
 fn load(text: &str, species: u16) -> Dna {
-    load_species(text).expect("species file loads").with_species(SpeciesId(species))
+    let mut d = load_species(text).expect("species file loads").with_species(SpeciesId(species));
+    // These tests are about the DNA steps, not age: every creature breeds from birth (maturity 0). The maturity rules
+    // are in mc_maturity.rs.
+    let mut aging = AgingGene::from_mat(&d.mat(ChainKind::Aging, 0));
+    aging.maturity = 0.0;
+    set_chain(&mut d, ChainKind::Aging, 0, aging.to_mat());
+    d
 }
 
 fn minnow() -> Dna {

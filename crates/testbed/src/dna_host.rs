@@ -16,7 +16,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::world::CommandQueue;
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
-use dna::aging::{aged, Age, Aging};
+use dna::aging::{aged, is_mature, Age, Aging};
 use dna::build::Species;
 use dna::chain::{signature, ChainKind, Dna, Gene};
 use dna::founders::{spawn_grown, GodParents, GOD_SPREAD};
@@ -497,6 +497,7 @@ impl DnaHost {
             "pregnant": world.get::<Pregnant>(e).is_some(),
             "fertile_in": world.get::<Fertile>(e).map(|f| f.ready_in),
             "age_s": age, "lifespan_s": lifespan,
+            "maturity_s": aging.as_ref().map(|a| a.maturity), "mature": aging.as_ref().map(|a| is_mature(a, age)),
             "dna_id": dna_id.map(|d| d.to_string()), "dna_missing": dna.is_none(),
             "aged": aged_v, "base": base_v,
             "chains": chains,

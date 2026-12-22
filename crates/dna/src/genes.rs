@@ -764,6 +764,15 @@ pub struct MaleGene {
     pub size_mul: f32,
     pub tint: Rgba8,
     pub tint_w: f32,
+    /// Comfort this male adds to the map (negative: a male lowers the comfort of his place). Each creature gets its
+    /// sex's value as a ComfortSource.
+    #[serde(default = "male_comfort")]
+    pub comfort: f32,
+}
+
+/// The default comfort of a male: -0.1.
+fn male_comfort() -> f32 {
+    -0.1
 }
 
 impl Gene for MaleGene {
@@ -779,11 +788,24 @@ impl Gene for MaleGene {
         r(0.0, 255.0),
         r(0.0, 255.0),
         r(0.0, 1.0),
+        r(-1.0, 1.0),
     ]);
     fn to_mat(&self) -> Mat4 {
         let c = rgba_f(self.tint);
         let idx = ((self.spray_size.max(1) - 1) / 2).min(2) as f32;
-        pack(&[self.spray_social, self.spray_every, idx, self.sample_life, self.size_mul, c[0], c[1], c[2], c[3], self.tint_w])
+        pack(&[
+            self.spray_social,
+            self.spray_every,
+            idx,
+            self.sample_life,
+            self.size_mul,
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            self.tint_w,
+            self.comfort,
+        ])
     }
     fn from_mat(m: &Mat4) -> Self {
         let f = m.to_cols_array();
@@ -795,48 +817,61 @@ impl Gene for MaleGene {
             size_mul: f[4],
             tint: rgba_from(&f[5..9]),
             tint_w: f[9],
+            comfort: f[10],
         }
     }
 }
 
-/// The female expression: the cooldown after a birth or a rejection, size and tint.
+/// The female expression: the cooldown after a birth or a rejection, size, tint and comfort.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FemaleGene {
     pub cooldown: f32,
     pub size_mul: f32,
     pub tint: Rgba8,
     pub tint_w: f32,
+    /// Comfort this female adds to the map (positive). Each creature gets its sex's value as a ComfortSource.
+    #[serde(default = "female_comfort")]
+    pub comfort: f32,
+}
+
+/// The default comfort of a female: +0.1.
+fn female_comfort() -> f32 {
+    0.1
 }
 
 impl Gene for FemaleGene {
     const KIND: ChainKind = ChainKind::Female;
-    const LAYOUT: [Elem; 16] = pad([r(1.0, 120.0), r(0.5, 1.5), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 1.0)]);
+    const LAYOUT: [Elem; 16] = pad([r(1.0, 120.0), r(0.5, 1.5), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 255.0), r(0.0, 1.0), r(-1.0, 1.0)]);
     fn to_mat(&self) -> Mat4 {
         let c = rgba_f(self.tint);
-        pack(&[self.cooldown, self.size_mul, c[0], c[1], c[2], c[3], self.tint_w])
+        pack(&[self.cooldown, self.size_mul, c[0], c[1], c[2], c[3], self.tint_w, self.comfort])
     }
     fn from_mat(m: &Mat4) -> Self {
         let f = m.to_cols_array();
-        Self { cooldown: f[0], size_mul: f[1], tint: rgba_from(&f[2..6]), tint_w: f[6] }
+        Self { cooldown: f[0], size_mul: f[1], tint: rgba_from(&f[2..6]), tint_w: f[6], comfort: f[7] }
     }
 }
 
-/// Aging: pregnancy length and lifespan, in sim seconds.
+/// Aging: pregnancy length, lifespan and maturity, in sim seconds. A creature breeds from its maturity age on (0 = from
+/// birth).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgingGene {
     pub gestation: f32,
     pub lifespan: f32,
+    /// Age (sim s) from which the creature breeds. 0 = from birth.
+    #[serde(default)]
+    pub maturity: f32,
 }
 
 impl Gene for AgingGene {
     const KIND: ChainKind = ChainKind::Aging;
-    const LAYOUT: [Elem; 16] = pad([r(1.0, 120.0), r(30.0, 3600.0)]);
+    const LAYOUT: [Elem; 16] = pad([r(1.0, 120.0), r(30.0, 3600.0), r(0.0, 3600.0)]);
     fn to_mat(&self) -> Mat4 {
-        pack(&[self.gestation, self.lifespan])
+        pack(&[self.gestation, self.lifespan, self.maturity])
     }
     fn from_mat(m: &Mat4) -> Self {
         let f = m.to_cols_array();
-        Self { gestation: f[0], lifespan: f[1] }
+        Self { gestation: f[0], lifespan: f[1], maturity: f[2] }
     }
 }
 

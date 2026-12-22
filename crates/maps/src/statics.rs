@@ -13,7 +13,7 @@ use ln_core::{Lod, Render, TexRect, Transform2, WorldSize};
 use lod::{ChunksExposed, LodState, LodTex};
 
 use crate::color_map::ColourHide;
-use crate::comfort::ComfortSource;
+use crate::comfort::{ComfortSource, COMFORT_TOP};
 use crate::cover::TexelCover;
 use crate::grid::footprint_raw;
 use crate::plugin::MapsMetrics;
@@ -55,7 +55,7 @@ pub struct StaticBase {
 impl StaticBase {
     pub fn new(st: &LodState) -> Self {
         Self {
-            comfort: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
+            comfort: [LodTex::new_upto(st, 0.0, COMFORT_TOP), LodTex::new_upto(st, 0.0, COMFORT_TOP)],
             density: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
             version: 0,
         }
@@ -244,11 +244,13 @@ pub fn static_raster_system(
                 let cells = raster_chunk(&index, c, scratch, ids, StaticCell::CLEAR, |e, cc| {
                     paint_static(e, cc, *ws)
                 });
-                let origin = IVec2::new(cx >> lod.shift(), cy >> lod.shift());
-                reduce_chunk(cells, chunk, lod, |local, cf| {
+                // Comfort has no level finer than COMFORT_TOP: a finer job reduces the chunk to that level.
+                let clod = if lod > COMFORT_TOP { COMFORT_TOP } else { lod };
+                let origin = IVec2::new(cx >> clod.shift(), cy >> clod.shift());
+                reduce_chunk(cells, chunk, clod, |local, cf| {
                     let t = origin + local;
                     for g in 0..2 {
-                        *base.comfort[g].texel_mut(lod, t) = cf[g];
+                        *base.comfort[g].texel_mut(clod, t) = cf[g];
                     }
                 });
                 m.raster_chunks += 1;

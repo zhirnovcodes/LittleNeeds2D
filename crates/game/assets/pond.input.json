@@ -440,7 +440,8 @@
         ],
         "aging": {
           "gestation": 20.0,
-          "lifespan": 300.0
+          "lifespan": 300.0,
+          "maturity": 60.0
         },
         "bio": {
           "layer": "Crowd",
@@ -473,6 +474,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -492,6 +494,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -799,7 +802,8 @@
         ],
         "aging": {
           "gestation": 20.0,
-          "lifespan": 300.0
+          "lifespan": 300.0,
+          "maturity": 60.0
         },
         "bio": {
           "layer": "Crowd",
@@ -832,6 +836,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -851,6 +856,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -1182,7 +1188,8 @@
         ],
         "aging": {
           "gestation": 25.0,
-          "lifespan": 400.0
+          "lifespan": 400.0,
+          "maturity": 80.0
         },
         "bio": {
           "layer": "Ground",
@@ -1199,6 +1206,7 @@
         },
         "dangers": [],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -1218,6 +1226,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -1547,7 +1556,8 @@
         ],
         "aging": {
           "gestation": 25.0,
-          "lifespan": 400.0
+          "lifespan": 400.0,
+          "maturity": 80.0
         },
         "bio": {
           "layer": "Ground",
@@ -1564,6 +1574,7 @@
         },
         "dangers": [],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -1583,6 +1594,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -1914,7 +1926,8 @@
         ],
         "aging": {
           "gestation": 20.0,
-          "lifespan": 300.0
+          "lifespan": 300.0,
+          "maturity": 60.0
         },
         "bio": {
           "layer": "Crowd",
@@ -1947,6 +1960,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -1966,6 +1980,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -2295,7 +2310,8 @@
         ],
         "aging": {
           "gestation": 20.0,
-          "lifespan": 300.0
+          "lifespan": 300.0,
+          "maturity": 60.0
         },
         "bio": {
           "layer": "Crowd",
@@ -2328,6 +2344,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -2347,6 +2364,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -2656,7 +2674,8 @@
         ],
         "aging": {
           "gestation": 30.0,
-          "lifespan": 400.0
+          "lifespan": 400.0,
+          "maturity": 80.0
         },
         "bio": {
           "layer": "Crowd",
@@ -2673,6 +2692,7 @@
         },
         "dangers": [],
         "female": {
+          "comfort": 0.1,
           "cooldown": 40.0,
           "size_mul": 1.0,
           "tint": {
@@ -2692,6 +2712,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -2999,7 +3020,8 @@
         ],
         "aging": {
           "gestation": 30.0,
-          "lifespan": 400.0
+          "lifespan": 400.0,
+          "maturity": 80.0
         },
         "bio": {
           "layer": "Crowd",
@@ -3016,6 +3038,7 @@
         },
         "dangers": [],
         "female": {
+          "comfort": 0.1,
           "cooldown": 40.0,
           "size_mul": 1.0,
           "tint": {
@@ -3035,6 +3058,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -3344,7 +3368,8 @@
         ],
         "aging": {
           "gestation": 40.0,
-          "lifespan": 600.0
+          "lifespan": 600.0,
+          "maturity": 120.0
         },
         "bio": {
           "layer": "Ground",
@@ -3377,6 +3402,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -3396,6 +3422,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,
@@ -3703,7 +3730,8 @@
         ],
         "aging": {
           "gestation": 40.0,
-          "lifespan": 600.0
+          "lifespan": 600.0,
+          "maturity": 120.0
         },
         "bio": {
           "layer": "Ground",
@@ -3736,6 +3764,7 @@
           }
         ],
         "female": {
+          "comfort": 0.1,
           "cooldown": 30.0,
           "size_mul": 1.0,
           "tint": {
@@ -3755,6 +3784,7 @@
           "species_jump": 3.0
         },
         "male": {
+          "comfort": -0.1,
           "sample_life": 60.0,
           "size_mul": 1.0,
           "spray_every": 2.0,

@@ -4,7 +4,7 @@ use bevy_app::{App, FixedUpdate, Plugin, Startup};
 use bevy_ecs::prelude::{Res, ResMut};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemCondition, SystemSet};
-use ln_core::{every_speed_ticks, every_ticks, Lod, TickSet, Transform2, WorldSize};
+use ln_core::{every_speed_ticks, every_ticks, TickSet, Transform2, WorldSize};
 use lod::{lod_init_system, LodPlugin, LodSettings, LodState, LodTex, LodValue};
 
 use crate::color_map::{color_fill_system, ColorMap, ColourPasses, GrassHide};
@@ -95,10 +95,10 @@ fn add4(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
 
 /// Reallocates a texture (filled with clear) when its level sides no longer match the state. True if it did.
 fn fit<T: LodValue>(t: &mut LodTex<T>, st: &LodState, clear: T) -> bool {
-    if Lod::ALL.iter().all(|&l| t.side(l) == st.texels(l)) {
+    if t.fits(st) {
         return false;
     }
-    *t = LodTex::new(st, clear);
+    *t = LodTex::new_upto(st, clear, t.top());
     true
 }
 

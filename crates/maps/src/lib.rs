@@ -22,7 +22,7 @@ pub mod write;
 pub mod testkit;
 
 pub use color_map::{color_fill_system, ColorMap, ColourHide, ColourItem, ColourPasses, GrassHide};
-pub use comfort::{comfort_map_fill_system, ComfortMap, ComfortSource};
+pub use comfort::{comfort_map_fill_system, ComfortMap, ComfortSource, COMFORT_TOP};
 pub use cover::{cover_hit, TexelCover};
 pub use density::{collision_of, CollisionLayer, CollisionMask, DensityMap, PushOutMap};
 pub use grid::{footprint, footprint_raw, side, LayerGrid, TexRect, WorldSize, MARGIN, TILE};

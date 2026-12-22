@@ -3,12 +3,16 @@
 //! (hosts take differences) and nothing in the simulation reads them.
 
 use bevy_app::{App, FixedUpdate, Plugin};
+use bevy_ecs::lifecycle::Add;
+use bevy_ecs::observer::On;
+use bevy_ecs::prelude::Commands;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use serde::{Deserialize, Serialize};
 use ln_core::TickSet;
 use lod::{ChunksExposed, LodState};
-use maps::WorldSize;
+use maps::{ComfortSource, WorldSize};
+use stats::Dead;
 use actions::{ActionSet, SpawnRequest};
 
 use crate::aging::{age_creature_system, age_fetus_system};
@@ -61,6 +65,8 @@ pub struct DnaMetrics {
     pub match_sum: f32,
     /// Sprays by a parent with no DNA.
     pub failed_sprays: u64,
+    /// Sprays by a male that is not mature yet: no sample (see spray_system).
+    pub immature_sprays: u64,
     /// Takes that failed on DNA: the female's, or the claimed sample's father.
     pub failed_takes: u64,
     /// Female-tries where no candidate passed its roll. The samples stay.
@@ -88,6 +94,7 @@ impl Plugin for DnaPlugin {
             .insert_resource(DnaMap::new(&LodState::default()))
             .init_resource::<SpeciesRegistry>()
             .init_resource::<DnaMetrics>()
+            .add_observer(on_creature_dead)
             .add_message::<SpawnRequest>()
             .add_message::<Born>()
             .add_message::<DnaMissing>()
@@ -99,4 +106,10 @@ impl Plugin for DnaPlugin {
             .add_systems(FixedUpdate, take_system.in_set(DnaSet::Take))
             .add_systems(FixedUpdate, (age_fetus_system, birth_system, age_creature_system).chain().in_set(DnaSet::Age));
     }
+}
+
+/// Observer: a creature that dies gives up its comfort, so its corpse adds nothing to the map (a poop keeps its own
+/// source).
+pub fn on_creature_dead(on: On<Add<Dead>>, mut commands: Commands) {
+    commands.entity(on.entity).try_remove::<ComfortSource>();
 }

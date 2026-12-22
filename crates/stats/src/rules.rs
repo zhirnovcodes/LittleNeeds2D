@@ -44,7 +44,7 @@ pub fn comfort_rect(pos: Vec2, size: f32, ring: i32, ws: WorldSize) -> TexRect {
     footprint_raw(pos, size).expand(ring).clip(ws)
 }
 
-/// Mean comfort over the rect's cells (S-D1, 5). Each cell reads its own hi-level texel, clamped to -1..=1, so the rect is
+/// Mean comfort over the rect's cells (S-D1, 5). Each cell reads its own comfort texel (level_at), clamped to -1..=1, so the rect is
 /// computed per texel x the rect's cells in it (exact across a zone border). 0 for an empty rect.
 pub fn comfort_mean(map: &ComfortMap, st: &LodState, cl: CollisionLayer, r: TexRect) -> f32 {
     comfort_mean_counted(map, st, cl, r, &mut [0; 4])
@@ -53,9 +53,10 @@ pub fn comfort_mean(map: &ComfortMap, st: &LodState, cl: CollisionLayer, r: TexR
 /// comfort_mean, also adding the cells read at each level to `reads` (index = level 0..=3).
 pub fn comfort_mean_counted(map: &ComfortMap, st: &LodState, cl: CollisionLayer, r: TexRect, reads: &mut [u64; 4]) -> f32 {
     let (mut sum, mut n) = (0.0f32, 0.0f32);
-    maps::write::for_hi_texels(
+    maps::write::for_hi_texels_upto(
         st,
         r,
+        maps::COMFORT_TOP,
         |_| 1.0,
         |k, t, cells, _| {
             let v = map.layers[cl as usize].texel_ref(k, t).clamp(-1.0, 1.0);

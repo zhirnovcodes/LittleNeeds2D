@@ -44,7 +44,13 @@ const BROKEN: &str = include_str!("../assets/broken.ron");
 // ---- helpers ------------------------------------------------------------------------------------
 
 fn load(text: &str, species: u16) -> Dna {
-    load_species(text).expect("species file loads").with_species(SpeciesId(species))
+    let mut d = load_species(text).expect("species file loads").with_species(SpeciesId(species));
+    // These tests are about the DNA steps, not age: every creature breeds from birth (maturity 0). The maturity rules
+    // are in mc_maturity.rs.
+    let mut aging = AgingGene::from_mat(&d.mat(ChainKind::Aging, 0));
+    aging.maturity = 0.0;
+    set_chain(&mut d, ChainKind::Aging, 0, aging.to_mat());
+    d
 }
 
 fn minnow() -> Dna {
@@ -640,6 +646,7 @@ fn d15_ageing_changes_settings() {
     let flat = Curve::new(&[(0.0, 1.0), (100.0, 1.0)]).unwrap();
     let a = Aging {
         lifespan: 200.0,
+        maturity: 0.0,
         curves: [size_c.clone(), speed_c.clone(), flat.clone(), flat.clone(), flat.clone()],
         base: AgedBase { size: 10.0, max_speed: 2.0, metabolism: 1.0, recovery: 1.0, health_regen: 0.5 },
     };

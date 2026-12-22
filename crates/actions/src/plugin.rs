@@ -70,7 +70,8 @@ pub struct ActionsConfig {
     pub idle_speed: f32,
     /// Seconds (min, max) standing between two milling moves.
     pub idle_pause: (f32, f32),
-    /// Chance (0..=1) that an Intercourse spray that is due really sends DNA. A miss waits spray_every for the next try.
+    /// Chance (0..=1) that an Intercourse spray that is due really sends DNA at Comfort 50: the chance at Comfort 50.
+    /// It scales with Comfort (spray_chance_at). A miss waits spray_every for the next try.
     pub spray_chance: f32,
     /// Metres: Flee's distance.
     pub flee_dist: f32,

@@ -34,12 +34,19 @@ pub struct AgedValues {
     pub health_regen: f32,
 }
 
-/// The five age curves (size, max_speed, metabolism, recovery, health_regen), the lifespan and the base.
+/// The five age curves (size, max_speed, metabolism, recovery, health_regen), the lifespan, the maturity age and the base.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Aging {
     pub lifespan: f32,
+    /// Age (sim s) from which the creature breeds (see is_mature).
+    pub maturity: f32,
     pub curves: [Curve; 5],
     pub base: AgedBase,
+}
+
+/// Pure: the creature breeds at this age (age >= maturity).
+pub fn is_mature(a: &Aging, age: f32) -> bool {
+    age >= a.maturity
 }
 
 /// x = clamp(age / lifespan, 0, 1), read on the curves' 0..=100 axis as x × 100; each value = base × curve(x).
@@ -102,6 +109,7 @@ mod tests {
         let flat = Curve::new(&[(0.0, 1.0), (100.0, 1.0)]).unwrap();
         Aging {
             lifespan: 100.0,
+            maturity: 0.0,
             curves: [flat.clone(), flat.clone(), flat.clone(), flat.clone(), flat],
             base: AgedBase { size: 8.0, max_speed: 1.5, metabolism: 1.0, recovery: 1.0, health_regen: 0.5 },
         }

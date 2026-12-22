@@ -18,6 +18,7 @@ use maps::raster::CHUNK_CELLS;
 use maps::{collision_of, CollisionLayer};
 use stats::DnaRef;
 
+use crate::aging::{is_mature, Age, Aging};
 use crate::chain::{ChainKind, Dna};
 use crate::genes::{Gene, MaleGene};
 use crate::plugin::{DnaConfig, DnaMetrics};
@@ -344,7 +345,8 @@ pub fn map_ensure_system(st: Res<LodState>, mut map: ResMut<DnaMap>, mut exposed
 }
 
 /// Stamps one sample per SpawnRequest of kind Dna: the parent's DNA, on a spray_size square at the request's
-/// position. A parent without DNA sprays nothing (failed_sprays). Single thread (sprays are rare).
+/// position. A parent without DNA sprays nothing (failed_sprays). A parent not yet mature sprays nothing either
+/// (immature_sprays): the action layer does not know ages. Single thread (sprays are rare).
 pub fn spray_system(
     mut map: ResMut<DnaMap>,
     tick: Res<SimTick>,
@@ -352,6 +354,7 @@ pub fn spray_system(
     mut requests: MessageReader<SpawnRequest>,
     refs: Query<&DnaRef>,
     dnas: Query<&Dna>,
+    ages: Query<(&Age, &Aging)>,
     mut missing: MessageWriter<DnaMissing>,
     mut metrics: ResMut<DnaMetrics>,
 ) {
@@ -371,6 +374,12 @@ pub fn spray_system(
             metrics.failed_sprays += 1;
             continue;
         };
+        if let Ok((age, aging)) = ages.get(req.parent) {
+            if !is_mature(aging, age.0) {
+                metrics.immature_sprays += 1;
+                continue;
+            }
+        }
         let male = MaleGene::from_mat(&dna.mat(ChainKind::Male, 0));
         let centre = clamp_to_world(to_texel(req.pos), st.world);
         let n = male.spray_size.max(1) as i32;

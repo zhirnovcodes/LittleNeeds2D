@@ -294,53 +294,72 @@ pub fn m5_oversize(_: &mut App) {
 
 /// M6: covered cells get the value, neighbours get half; sums clamp only when read.
 pub fn m6_comfort_spread() {
-    // +0.5, size 2 at (1.05, 1.05): 4 covered texels 0.5, 12 ring texels 0.25, others 0.
+    // +0.5, size 2 at (1.05, 1.05): the cells hold 0.5 on the 2 x 2 footprint and 0.25 on the ring. Comfort is stored at
+    // level 1, so each level-1 texel (4 x 4 cells) holds the mean of its cells.
+    let cell_value = |x: i32, y: i32| {
+        if (10..12).contains(&x) && (10..12).contains(&y) {
+            0.5
+        } else if (9..=12).contains(&x) && (9..=12).contains(&y) {
+            0.25
+        } else {
+            0.0
+        }
+    };
     let mut app = app_with(WorldSize::V0, 1);
     spawn_comfort(&mut app, (1.05, 1.05), 2.0, Layer::Ground, 0.5);
     run_ticks(&mut app, 1);
     for y in 0..16i32 {
         for x in 0..16i32 {
-            let want = if (10..12).contains(&x) && (10..12).contains(&y) {
-                0.5
-            } else if (9..=12).contains(&x) && (9..=12).contains(&y) {
-                0.25
-            } else {
-                0.0
-            };
+            let (bx, by) = (x.div_euclid(4) * 4, y.div_euclid(4) * 4);
+            let mut want = 0.0f32;
+            for j in by..by + 4 {
+                for i in bx..bx + 4 {
+                    want += cell_value(i, j);
+                }
+            }
+            let want = want / 16.0;
             let got = comfort(&app, CollisionLayer::Ground, x, y);
             assert!((got - want).abs() <= 1e-6, "spread at ({x},{y}): {got}, want {want}");
         }
     }
 
-    // -0.5: ring -0.25.
+    // -0.5: the level-1 texel of the core (cells 8..=11) holds (4 x -0.5 + 5 x -0.25) / 16 = -3.25 / 16. Cells 9 and 10
+    // share it.
     let mut app = app_with(WorldSize::V0, 1);
     spawn_comfort(&mut app, (1.05, 1.05), 2.0, Layer::Ground, -0.5);
     run_ticks(&mut app, 1);
-    assert!((comfort(&app, CollisionLayer::Ground, 10, 10) + 0.5).abs() <= 1e-6, "negative source core");
-    assert!((comfort(&app, CollisionLayer::Ground, 9, 9) + 0.25).abs() <= 1e-6, "negative source ring");
+    let want = -(4.0 * 0.5 + 5.0 * 0.25) / 16.0;
+    assert!((comfort(&app, CollisionLayer::Ground, 10, 10) - want).abs() <= 1e-6, "negative source core texel");
+    assert!((comfort(&app, CollisionLayer::Ground, 9, 9) - want).abs() <= 1e-6, "negative source ring texel");
 
-    // Two +0.8 sources on one texel: read clamps to 1.0, the raw sum is 1.6.
+    // Four +1.0 sources on one texel: each adds (1 + 8 x 0.5) / 16 = 5/16 to its level-1 texel, so the raw sum is 1.25.
+    // Read clamps to 1.0.
     let mut app = app_with(WorldSize::V0, 1);
-    spawn_comfort(&mut app, (1.05, 1.05), 1.0, Layer::Ground, 0.8);
-    spawn_comfort(&mut app, (1.05, 1.05), 1.0, Layer::Ground, 0.8);
+    for _ in 0..4 {
+        spawn_comfort(&mut app, (1.05, 1.05), 1.0, Layer::Ground, 1.0);
+    }
     run_ticks(&mut app, 1);
     assert_eq!(comfort(&app, CollisionLayer::Ground, 10, 10), 1.0, "read must clamp");
     let st = app.world().resource::<LodState>().clone();
-    let raw = app.world().resource::<ComfortMap>().layers[0].get(&st, Lod::L3, IVec2::new(10, 10)).unwrap();
-    assert!((raw - 1.6).abs() <= 1e-6, "raw sum must not clamp");
+    let raw = app.world().resource::<ComfortMap>().layers[0].get(&st, Lod::L1, IVec2::new(10, 10)).unwrap();
+    assert!((raw - 1.25).abs() <= 1e-6, "raw sum must not clamp");
 
     // Source at (0, 0): the ring is clipped at the world edge, no panic.
     let mut app = app_with(WorldSize::V0, 1);
     spawn_comfort(&mut app, (0.0, 0.0), 3.0, Layer::Ground, 0.5);
     run_ticks(&mut app, 1);
-    assert!((comfort(&app, CollisionLayer::Ground, 1, 1) - 0.5).abs() <= 1e-6, "clipped source core");
-    assert!((comfort(&app, CollisionLayer::Ground, 2, 2) - 0.25).abs() <= 1e-6, "clipped source ring");
+    // The source (size 3 centred on cell 0) keeps only its cells 0..=1 in the world: 4 cells at 0.5. Its ring inside the
+    // world is 5 cells at 0.25 (x or y = 2). All of them share level-1 texel (0, 0): (4 x 0.5 + 5 x 0.25) / 16.
+    let texel0 = (4.0 * 0.5 + 5.0 * 0.25) / 16.0;
+    assert!((comfort(&app, CollisionLayer::Ground, 1, 1) - texel0).abs() <= 1e-6, "clipped source core texel");
+    assert!((comfort(&app, CollisionLayer::Ground, 2, 2) - texel0).abs() <= 1e-6, "clipped source texel, same texel");
 
     // A LowerGrass source writes the Ground map.
     let mut app = app_with(WorldSize::V0, 1);
     spawn_comfort(&mut app, (1.05, 1.05), 2.0, Layer::LowerGrass, 0.5);
     run_ticks(&mut app, 1);
-    assert!((comfort(&app, CollisionLayer::Ground, 10, 10) - 0.5).abs() <= 1e-6, "grass comfort must reach Ground");
+    // Level-1 texel (2, 2) of the 2 x 2 grass source: (4 x 0.5 + 5 x 0.25) / 16, as for a moving source.
+    assert!((comfort(&app, CollisionLayer::Ground, 10, 10) - (4.0 * 0.5 + 5.0 * 0.25) / 16.0).abs() <= 1e-6, "grass comfort must reach Ground");
     assert_eq!(comfort(&app, CollisionLayer::Crowd, 10, 10), 0.0, "grass comfort must not reach Crowd");
 }
 

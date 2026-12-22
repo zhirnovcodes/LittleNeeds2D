@@ -2012,10 +2012,11 @@ function drawDnaSelected() {
     $('dn_info').textContent = '';
     return;
   }
+  const mat = c.mature ? 'mature' : `mature in ${(c.maturity_s - c.age_s).toFixed(1)} s`;
   const fert = c.fertile_in === null || c.fertile_in === undefined ? '' : `   fertile in ${c.fertile_in} ticks`;
   const dna = c.dna_missing ? 'DNA missing' : `DNA ${c.dna_id}`;
   $('dn_sel').textContent =
-    `${c.species} ${c.sex}${c.pregnant ? ', pregnant' : ''}   ${dna}   age ${c.age_s.toFixed(1)} s of ${c.lifespan_s.toFixed(1)} s${fert}`;
+    `${c.species} ${c.sex}${c.pregnant ? ', pregnant' : ''}   ${dna}   age ${c.age_s.toFixed(1)} s of ${c.lifespan_s.toFixed(1)} s   ${mat}${fert}`;
   const rows = ['size', 'max_speed', 'metabolism', 'recovery', 'health_regen'].map((k) =>
     `${k.padEnd(13)} base ${(c.base[k] ?? 0).toFixed(2)}   aged ${(c.aged[k] ?? 0).toFixed(2)}`);
   const chains = c.chains.map((x) =>
