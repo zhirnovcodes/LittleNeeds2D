@@ -1,5 +1,5 @@
 //! P10–P14: facing, push-out at a coarse level, the moving density chain, static max plus moving mean, and the push-out
-//! formula at every texel. Each test runs at most 1 tick after set-up (P14 none). P10 is LOD off; P11–P13 are LOD on (2048 x 2048 map, zoom 8, camera at cell 1024).
+//! formula at every texel. Each test runs at most 3 ticks after set-up (P14 none). P10 is LOD off; P11–P15 are LOD on (512 x 512 map, zoom 8, camera at cell 256).
 
 use std::time::Duration;
 
@@ -14,7 +14,13 @@ use physics::scenario::spawn_rock;
 use physics::{Dynamic, PhysicsConfig, PhysicsPlugin, RigidBody};
 
 const TICK_NS: u64 = 33_333_334;
-const CAMERA: f32 = 102.45;
+/// The camera centre (metres) of the 512 x 512 LOD maps: cell 256.
+const CAMERA: f32 = 25.65;
+
+/// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells (zone A 64, B 128, C 256 cells).
+fn lod_settings(enabled: bool) -> LodSettings {
+    LodSettings { enabled, zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
+}
 
 fn app(lod: bool, ws: WorldSize, cfg: PhysicsConfig) -> App {
     let mut app = App::new();
@@ -24,7 +30,7 @@ fn app(lod: bool, ws: WorldSize, cfg: PhysicsConfig) -> App {
             size: ws,
             comfort_every: 1,
             comfort_offset: 0,
-            lod: LodSettings { enabled: lod, ..LodSettings::default() },
+            lod: lod_settings(lod),
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin { config: cfg })
@@ -84,12 +90,12 @@ fn p10_facing_follows_velocity_and_is_kept_below_min_speed() {
 /// P11: push-out at a level-0 wall points away from the wall.
 #[test]
 fn p11_push_out_at_a_level_0_wall_points_away() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let mut a = app(true, ws, PhysicsConfig::default());
-    // A ground rock 2 m (20 cells) wide, density 50, centred on cell (1900, 1900): zone D.
-    spawn_rock(a.world_mut(), Vec2::new(190.0, 190.0), 20.0, CollisionMask::GROUND);
-    // A body just right of it, at cell 1915 (zone D, level 0).
-    let e = body(&mut a, Vec2::new(191.5, 190.0), 1.0, 1.0, Vec2::ZERO, 0.0);
+    // A ground rock 2 m (20 cells) wide, density 50, centred on cell (28, 28): zone D.
+    spawn_rock(a.world_mut(), Vec2::new(2.8, 2.8), 20.0, CollisionMask::GROUND);
+    // A body just right of it, at cell 43 (zone D, level 0).
+    let e = body(&mut a, Vec2::new(4.3, 2.8), 1.0, 1.0, Vec2::ZERO, 0.0);
     run(&mut a, 1);
     let s = st(&a);
     let cell = a.world().get::<Transform2>(e).unwrap().pos * 10.0;
@@ -104,32 +110,32 @@ fn p11_push_out_at_a_level_0_wall_points_away() {
 /// children (the full chain). Density 4, edge share 1 (flat squares).
 #[test]
 fn p12_moving_density_is_the_mean_of_its_cells_down_the_chain() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let cfg = PhysicsConfig { edge_share: 1.0, ..PhysicsConfig::default() };
     let mut a = app(true, ws, cfg);
-    // Zone D: 8 x 8 cells on one level-0 texel (cells 1920..1928 x 1920..1928).
-    body(&mut a, Vec2::new(192.4, 192.4), 8.0, 4.0, Vec2::ZERO, 0.0);
+    // Zone D: 8 x 8 cells on one level-0 texel (cells 48..56 x 48..56).
+    body(&mut a, Vec2::new(5.2, 5.2), 8.0, 4.0, Vec2::ZERO, 0.0);
     run(&mut a, 1);
     let s = st(&a);
     let dm = a.world().resource::<DensityMap>();
-    let v = dm.layers[0].get(&s, Lod::L0, IVec2::new(1924, 1924)).unwrap();
+    let v = dm.layers[0].get(&s, Lod::L0, IVec2::new(52, 52)).unwrap();
     assert!((v - 4.0).abs() <= 1e-5, "P12: 8x8 cells on one level-0 texel give {v}, want 4.0");
 
     // Zone D, 4 x 4 cells on the same texel: 1.0.
     let mut a = app(true, ws, PhysicsConfig { edge_share: 1.0, ..PhysicsConfig::default() });
-    body(&mut a, Vec2::new(192.2, 192.2), 4.0, 4.0, Vec2::ZERO, 0.0);
+    body(&mut a, Vec2::new(5.0, 5.0), 4.0, 4.0, Vec2::ZERO, 0.0);
     run(&mut a, 1);
     let s = st(&a);
-    let v = a.world().resource::<DensityMap>().layers[0].get(&s, Lod::L0, IVec2::new(1924, 1924)).unwrap();
+    let v = a.world().resource::<DensityMap>().layers[0].get(&s, Lod::L0, IVec2::new(52, 52)).unwrap();
     assert!((v - 1.0).abs() <= 1e-5, "P12: 4x4 cells on one level-0 texel give {v}, want 1.0");
 
-    // Zone B: 2 x 2 cells on one level-2 texel (cells 720..722 x 720..722). The full chain: L2 4, L1 1, L0 0.25.
+    // Zone B: 2 x 2 cells on one level-2 texel (cells 200..202 x 200..202). The full chain: L2 4, L1 1, L0 0.25.
     let mut a = app(true, ws, PhysicsConfig { edge_share: 1.0, ..PhysicsConfig::default() });
-    body(&mut a, Vec2::new(72.1, 72.1), 2.0, 4.0, Vec2::ZERO, 0.0);
+    body(&mut a, Vec2::new(20.1, 20.1), 2.0, 4.0, Vec2::ZERO, 0.0);
     run(&mut a, 1);
     let s = st(&a);
     let dm = a.world().resource::<DensityMap>();
-    let c = IVec2::new(720, 720);
+    let c = IVec2::new(200, 200);
     assert_eq!(s.hi_at(c), Lod::L2, "P12: zone B");
     let l2 = dm.layers[0].get(&s, Lod::L2, c).unwrap();
     let l1 = dm.layers[0].get(&s, Lod::L1, c).unwrap();
@@ -144,15 +150,15 @@ fn p12_moving_density_is_the_mean_of_its_cells_down_the_chain() {
 /// level 0 = 50 (Max, not a mean). The 4 x 4 body of P12 on the same texel adds 1.0: DensityMap = 51.
 #[test]
 fn p13_statics_reduce_by_max_and_add_to_moving() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let cfg = PhysicsConfig { edge_share: 1.0, ..PhysicsConfig::default() };
     let mut a = app(true, ws, cfg);
-    // A 1-cell rock at cell (1920, 1920), density 50, on the Ground layer.
-    spawn_rock(a.world_mut(), Vec2::new(192.05, 192.05), 1.0, CollisionMask::GROUND);
-    body(&mut a, Vec2::new(192.2, 192.2), 4.0, 4.0, Vec2::ZERO, 0.0);
+    // A 1-cell rock at cell (48, 48), density 50, on the Ground layer.
+    spawn_rock(a.world_mut(), Vec2::new(4.85, 4.85), 1.0, CollisionMask::GROUND);
+    body(&mut a, Vec2::new(5.0, 5.0), 4.0, 4.0, Vec2::ZERO, 0.0);
     run(&mut a, 1);
     let s = st(&a);
-    let c = IVec2::new(1921, 1921);
+    let c = IVec2::new(49, 49);
     let base = a.world().resource::<StaticBase>().density[CollisionLayer::Ground as usize].get(&s, Lod::L0, c).unwrap();
     assert!((base - 50.0).abs() <= 1e-4, "P13: static level 0 {base}, want 50 (Max)");
     let map = a.world().resource::<DensityMap>().layers[CollisionLayer::Ground as usize].get(&s, Lod::L0, c).unwrap();
@@ -161,7 +167,7 @@ fn p13_statics_reduce_by_max_and_add_to_moving() {
     // Two overlapping rocks on one cell add up at cell resolution, as in v0: 100.
     let mut a = app(true, ws, cfg);
     for _ in 0..2 {
-        spawn_rock(a.world_mut(), Vec2::new(192.05, 192.05), 1.0, CollisionMask::GROUND);
+        spawn_rock(a.world_mut(), Vec2::new(4.85, 4.85), 1.0, CollisionMask::GROUND);
     }
     run(&mut a, 1);
     let s = st(&a);
@@ -176,11 +182,12 @@ fn p13_statics_reduce_by_max_and_add_to_moving() {
 fn p14_push_out_is_the_gradient_at_every_texel() {
     let cfg = PhysicsConfig::default();
     let screen = LodSettings { zoom_min: 8.0, zoom_max: 8.0, screen_px: [1024, 256].into(), ..LodSettings::default() };
+    let zoomed = LodSettings { zoom_min: 4.0, zoom_max: 4.0, ..lod_settings(true) };
     for (name, settings, ws, centre, zoom) in [
         ("LOD off", LodSettings { enabled: false, ..LodSettings::default() }, WorldSize::V0, Vec2::new(12.8, 8.0), 8.0),
         ("whole map", screen.clone(), WorldSize::V0, Vec2::new(12.8, 8.0), 8.0),
-        ("zones", screen.clone(), WorldSize { w: 2048, h: 2048 }, Vec2::splat(CAMERA), 8.0),
-        ("zoomed out", LodSettings::default(), WorldSize { w: 2048, h: 2048 }, Vec2::new(70.0, 130.0), 4.0),
+        ("zones", lod_settings(true), WorldSize { w: 512, h: 512 }, Vec2::splat(CAMERA), 8.0),
+        ("zoomed out", zoomed, WorldSize { w: 512, h: 512 }, Vec2::new(7.0, 13.0), 4.0),
     ] {
         let st = LodState::build(&settings, ws, &Viewport { centre, size_m: Vec2::ZERO, zoom });
         let mut density = DensityMap::new(&st);
@@ -219,16 +226,16 @@ fn p14_push_out_is_the_gradient_at_every_texel() {
 /// body jumped, one was removed and a rock went away, they equal the maps of a fresh app with the same things in it.
 #[test]
 fn p15_busy_chunks_give_the_maps_of_a_full_redo() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let rock = |a: &mut App, at: f32| spawn_rock(a.world_mut(), Vec2::splat(at), 20.0, CollisionMask::GROUND);
     for lod in [true, false] {
         let mut a = app(lod, ws, PhysicsConfig::default());
-        let jumper = body(&mut a, Vec2::new(102.4, 102.4), 6.0, 5.0, Vec2::ZERO, 0.0);
-        let gone = body(&mut a, Vec2::new(150.0, 96.1), 9.0, 5.0, Vec2::ZERO, 0.0);
-        rock(&mut a, 60.0);
-        let melts = rock(&mut a, 108.8);
+        let jumper = body(&mut a, Vec2::new(30.4, 30.4), 6.0, 5.0, Vec2::ZERO, 0.0);
+        let gone = body(&mut a, Vec2::new(40.0, 9.6), 9.0, 5.0, Vec2::ZERO, 0.0);
+        rock(&mut a, 20.0);
+        let melts = rock(&mut a, 10.8);
         run(&mut a, 1);
-        a.world_mut().get_mut::<Transform2>(jumper).unwrap().pos = Vec2::new(12.75, 190.3);
+        a.world_mut().get_mut::<Transform2>(jumper).unwrap().pos = Vec2::new(12.75, 40.3);
         a.world_mut().get_mut::<Dynamic>(jumper).unwrap().velocity = Vec2::ZERO;
         a.world_mut().despawn(gone);
         run(&mut a, 1);
@@ -238,8 +245,9 @@ fn p15_busy_chunks_give_the_maps_of_a_full_redo() {
         run(&mut a, 1);
 
         let mut b = app(lod, ws, PhysicsConfig::default());
-        body(&mut b, Vec2::new(12.75, 190.3), 6.0, 5.0, Vec2::ZERO, 0.0);
-        rock(&mut b, 60.0);
+        body(&mut b, Vec2::new(12.75, 40.3), 6.0, 5.0, Vec2::ZERO, 0.0);
+        rock(&mut b, 20.0);
+
         run(&mut b, 1);
         for k in Lod::ALL {
             for c in 0..2 {

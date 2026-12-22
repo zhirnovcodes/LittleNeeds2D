@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use arrayvec::ArrayVec;
 use bevy_app::{App, FixedUpdate};
+use bevy_math::UVec2;
+
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
@@ -25,10 +27,22 @@ use actions::sub::Sub;
 use actions::{ActionRates, ActionSet, ActionsConfig, ActionsPlugin, BiteMap};
 
 const TICK_NS: u64 = 33_333_334;
-/// The camera centre (metres) that puts cell 1024 at the viewport centre.
-const CAMERA: f32 = 102.45;
+/// The camera centre (metres) that puts cell 256 at the viewport centre (the 512 x 512 world's middle).
+const CAMERA: f32 = 25.65;
 const G: Layer = Layer::Ground;
-const BIG: WorldSize = WorldSize { w: 2048, h: 2048 };
+const BIG: WorldSize = WorldSize { w: 512, h: 512 };
+/// LOD settings for a 512 world: the screen is 240 x 135 px at zoom 8 and the chunk 16 cells, so the zone windows
+/// (A 64, B 128, C 256 cells) are smaller than the world and zone D exists. The same zone order as 1920 x 1080 and 64.
+fn lod_settings() -> LodSettings {
+    LodSettings {
+        enabled: true,
+        zoom_min: 8.0,
+        zoom_max: 8.0,
+        screen_px: UVec2::new(240, 135),
+        chunk: 16,
+        ..LodSettings::default()
+    }
+}
 
 // ---- A16: the hit factor ------------------------------------------------------------------------
 
@@ -103,7 +117,7 @@ fn app_on(ws: WorldSize, centre: f32) -> App {
             size: ws,
             comfort_every: 15,
             comfort_offset: 0,
-            lod: LodSettings { enabled: true, zoom_min: 8.0, zoom_max: 8.0, ..LodSettings::default() },
+            lod: lod_settings(),
             ..MapsPlugin::default()
         })
         .add_plugins(PhysicsPlugin::default())
@@ -131,8 +145,9 @@ fn creature(app: &mut App, pos: Vec2, size: f32, stats: [f32; 7]) -> Entity {
             MapStatic,
         ))
         .id();
-    for _ in 0..5 {
+    for _ in 0..3 {
         if app.world().get::<ActionChain>(id).is_some() {
+
             break;
         }
         app.update();
@@ -164,12 +179,12 @@ fn at_cell(x: i32, y: i32) -> Vec2 {
 #[test]
 fn a17_attack_bite_is_written_and_felt_at_the_hi_level() {
     let mut app = app_on(BIG, CAMERA);
-    let cell = IVec2::new(1274, 1024);
+    let cell = IVec2::new(296, 256);
     let colour = Rgba8::rgb(40, 200, 240);
     let prey = creature(&mut app, texel_centre(cell), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
     // Not a MapStatic: those are rocks, drawn grey in the colour map.
     app.world_mut().entity_mut(prey).remove::<MapStatic>().insert(Render::new(colour));
-    let pike = creature(&mut app, at_cell(1271, 1024), 3.0, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    let pike = creature(&mut app, at_cell(293, 256), 3.0, [20.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
     app.world_mut().entity_mut(pike).insert(ActionRates { bite_power: 20.0, bite_size: 1, ..quiet_actions() });
     let aim = Order { action: ATTACK, target: Some(Target { pos: texel_centre(cell), layer: G, mask: ColorMask::of(colour) }) };
     set_running(&mut app, pike, aim, Sub::Bite { bites_left: 3, done: 0, next_in: 0.0, attack: true });
@@ -195,18 +210,18 @@ fn a17_attack_bite_is_written_and_felt_at_the_hi_level() {
 #[test]
 fn a18_food_is_conserved_at_every_level_and_eat_hurts_nobody() {
     let mut app = app_on(BIG, CAMERA);
-    // Zone D: cell (300, 300) is outside windows B and C, so its texel is level 0 (8 x 8 cells).
-    let food_d = app.world_mut().spawn((Transform2 { pos: at_cell(300, 300), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 10.0 })).id();
-    let actor_d = creature(&mut app, at_cell(303, 300), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
-    let bystander = creature(&mut app, at_cell(297, 297), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
-    // The border: cell 832 is the first of zone A; cell 831 is zone B.
-    let food_ab = app.world_mut().spawn((Transform2 { pos: at_cell(832, 1024), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 10.0 })).id();
-    let actor_ab = creature(&mut app, at_cell(831, 1024), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    // Zone D: cell (100, 100) is outside windows B and C (156 cells from the camera), so its texel is level 0.
+    let food_d = app.world_mut().spawn((Transform2 { pos: at_cell(100, 100), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 10.0 })).id();
+    let actor_d = creature(&mut app, at_cell(103, 100), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    let bystander = creature(&mut app, at_cell(97, 97), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    // The border: cell 224 is the first of zone A; cell 223 is zone B.
+    let food_ab = app.world_mut().spawn((Transform2 { pos: at_cell(224, 256), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 10.0 })).id();
+    let actor_ab = creature(&mut app, at_cell(223, 256), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
     let eat = |cell: IVec2| Bite { cell, layer: CollisionLayer::Ground, size: 3, power: 6.0, hurt: 0.0 };
     {
         let mut inj = app.world_mut().resource_mut::<Inject>();
-        inj.0.push((actor_d, eat(IVec2::new(300, 300))));
-        inj.0.push((actor_ab, eat(IVec2::new(832, 1024))));
+        inj.0.push((actor_d, eat(IVec2::new(100, 100))));
+        inj.0.push((actor_ab, eat(IVec2::new(224, 256))));
     }
     let sat0 = (stat(&app, actor_d, StatKind::Satiety), stat(&app, actor_ab, StatKind::Satiety));
     let hp0 = stat(&app, bystander, StatKind::Health);
@@ -230,7 +245,7 @@ fn a18_food_is_conserved_at_every_level_and_eat_hurts_nobody() {
 fn a19_no_old_bite_survives_a_camera_move() {
     let mut app = app_on(BIG, CAMERA);
     app.update();
-    let cell = IVec2::new(1024, 1024);
+    let cell = IVec2::new(256, 256);
     let b = Bite { cell, layer: CollisionLayer::Ground, size: 3, power: 6.0, hurt: 6.0 };
     app.world().resource::<Gathered>().bites.scope(|v| v.push(b));
     app.update();
@@ -238,7 +253,7 @@ fn a19_no_old_bite_survives_a_camera_move() {
     assert!(stamped > 0.0, "the bite was stamped in zone A");
 
     // Move the camera 30 m east: the cell's finest level is now 2.
-    app.world_mut().resource_mut::<Viewport>().centre = Vec2::new(CAMERA + 30.0, CAMERA);
+    app.world_mut().resource_mut::<Viewport>().centre = Vec2::new(CAMERA + 5.0, CAMERA);
     app.update();
     assert_eq!(app.world().resource::<LodState>().hi_at(cell), Lod::L2, "the cell left zone A");
     let map = app.world().resource::<BiteMap>();
@@ -391,15 +406,15 @@ fn a23_an_attack_follows_prey_that_slips_out_of_reach() {
 fn a24_a_bite_step_succeeds_only_when_the_target_is_used_up() {
     let mut app = app_on(BIG, CAMERA);
     let colour = Rgba8::rgb(40, 200, 240);
-    let cell = IVec2::new(1024, 1024);
+    let cell = IVec2::new(256, 256);
     let prey = creature(&mut app, texel_centre(cell), 1.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
     app.world_mut().entity_mut(prey).remove::<MapStatic>().insert(Render::new(colour));
-    app.world_mut().spawn((Transform2 { pos: at_cell(1024, 1040), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 100.0 }));
-    let hunter = creature(&mut app, at_cell(1021, 1024), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
-    let eater = creature(&mut app, at_cell(1021, 1040), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    app.world_mut().spawn((Transform2 { pos: at_cell(256, 272), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 100.0 }));
+    let hunter = creature(&mut app, at_cell(253, 256), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
+    let eater = creature(&mut app, at_cell(253, 272), 3.0, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 0.0]);
     let bite = |attack| Sub::Bite { bites_left: 100, done: 1, next_in: 0.5, attack };
     set_running(&mut app, hunter, Order { action: ATTACK, target: Some(Target { pos: texel_centre(cell), layer: G, mask: ColorMask::of(colour) }) }, bite(true));
-    set_running(&mut app, eater, Order { action: EAT, target: Some(Target { pos: at_cell(1024, 1040), layer: G, mask: ColorMask::EMPTY }) }, bite(false));
+    set_running(&mut app, eater, Order { action: EAT, target: Some(Target { pos: at_cell(256, 272), layer: G, mask: ColorMask::EMPTY }) }, bite(false));
     let limit = app.world().resource::<ActionsConfig>().step_time.bite;
     for e in [hunter, eater] {
         app.world_mut().get_mut::<ActionChain>(e).unwrap().current.as_mut().unwrap().in_step = limit;
@@ -424,7 +439,8 @@ fn a24_a_bite_step_succeeds_only_when_the_target_is_used_up() {
 #[test]
 fn a25_crumbs_are_used_up() {
     let mut app = app_on(BIG, CAMERA);
-    let cells = [IVec2::new(1024, 1024), IVec2::new(1024, 1040)];
+    let cells = [IVec2::new(256, 256), IVec2::new(256, 272)];
+
     let left = [CRUMBS * 0.5, CRUMBS * 2.0];
     let foods = [0, 1].map(|k| app.world_mut().spawn((Transform2 { pos: texel_centre(cells[k]), size: 1.0, layer: G, rot: 0.0 }, Edible { nutrition: 6.0 + left[k] })).id());
     for c in cells {
@@ -458,7 +474,7 @@ struct Fx {
 impl Fx {
     /// LOD on (maps' layout, zoom 8, the camera at `centre` metres) or off.
     fn new(ws: WorldSize, lod: bool, centre: f32) -> Self {
-        let settings = LodSettings { enabled: lod, zoom_min: 8.0, zoom_max: 8.0, ..LodSettings::default() };
+        let settings = LodSettings { enabled: lod, ..lod_settings() };
         let vp = Viewport { centre: Vec2::splat(centre), size_m: Vec2::ZERO, zoom: 8.0 };
         let st = LodState::build(&settings, ws, &vp);
         Self {

@@ -387,10 +387,8 @@ fn o11_zones_nest_at_every_zoom() {
             };
             let [a, b, cc] = st.zone_rects;
             let tag = format!("zoom {zoom} centre {centre}");
-            if st.shift < 3 {
-                // The window of level 3 - shift holds the viewport (zone index = shift).
-                assert!(inside(view, st.zone_rects[st.shift as usize]), "viewport in its zone, {tag}");
-            }
+            // Zone A is the window of level 3 - shift, and it holds the viewport.
+            assert!(inside(view, st.zone_rects[0]), "viewport in zone A, {tag}");
             assert!(inside(a, b) && inside(b, cc) && inside(cc, wr), "A in B in C, {tag}");
             for (z, r) in [Zone::A, Zone::B, Zone::C].into_iter().zip(st.zone_rects) {
                 for k in (0..=max_level(z, st.shift).0).map(Lod) {

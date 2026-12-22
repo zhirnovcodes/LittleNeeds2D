@@ -29,8 +29,8 @@ pub struct LodState {
     pub enabled: bool,
     /// Zoom steps the zoom is below, 0..=3.
     pub shift: u8,
-    /// Zone rects A, B, C in cells at the current shift, centred on the camera chunk, clamped into
-    /// the world. Nested: A ⊆ B ⊆ C, and each inside the textures of its levels.
+    /// Zone rects A, B, C in cells at the current shift: zone z is the window of level 3 - z - shift
+    /// (the whole world when that level is 0 or less), centred on the camera chunk. Nested: A ⊆ B ⊆ C.
     pub zone_rects: [TexRect; 3],
     /// Bumped when the settings or the world change; textures reallocate when it differs.
     pub generation: u32,
@@ -87,12 +87,20 @@ pub fn centred_rect(s: &LodSettings, world: WorldSize, vp: &Viewport, size: UVec
     TexRect { x0: o.x * chunk, y0: o.y * chunk, x1: (o.x + size.x) * chunk, y1: (o.y + size.y) * chunk }
 }
 
-/// Zone rects A, B, C: the windows of levels 3, 2 and 1, centred on the camera. Empty when LOD is off.
-pub fn zone_rects(s: &LodSettings, world: WorldSize, vp: &Viewport) -> [TexRect; 3] {
+/// Zone rects A, B, C at a shift: zone z is the window of level 3 - z - shift, centred on the camera. An index
+/// of 0 or less is the whole world. So zone A always holds the viewport plus its margin, at every zoom. Empty when
+/// LOD is off.
+pub fn zone_rects(s: &LodSettings, world: WorldSize, vp: &Viewport, shift: u8) -> [TexRect; 3] {
     if !s.enabled {
         return [TexRect::default(); 3];
     }
-    [0, 1, 2].map(|z| centred_rect(s, world, vp, window_cells(Lod(3 - z as u8), s, world)))
+    [0, 1, 2].map(|z| {
+        let index = 3 - z as i32 - shift as i32;
+        if index <= 0 {
+            return TexRect { x0: 0, y0: 0, x1: world.w as i32, y1: world.h as i32 };
+        }
+        centred_rect(s, world, vp, window_cells(Lod(index as u8), s, world))
+    })
 }
 
 /// Level k is used at a shift when k <= 3 - shift (level 0 always).
@@ -145,7 +153,7 @@ impl LodState {
             chunk: s.chunk,
             enabled: s.enabled,
             shift,
-            zone_rects: zone_rects(s, world, vp),
+            zone_rects: zone_rects(s, world, vp, shift),
             generation: 0,
         }
     }

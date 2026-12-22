@@ -10,7 +10,7 @@ use std::thread::ThreadId;
 use bevy_app::{FixedMain, FixedUpdate};
 use bevy_ecs::prelude::*;
 use bevy_math::IVec2;
-use ln_core::WorldSize;
+use ln_core::{Lod, WorldSize};
 use lod::{zone_rects, LodState, Viewport, Zone};
 use sim::report::{append_index, data_dir_from, read_index, runs_dir_from, Row};
 use sim::runner::{build_app, run_scenario};
@@ -120,10 +120,9 @@ fn i19_viewport_reaches_the_maps_and_stays() {
     let vp = s.viewport();
     let world = WorldSize { w: s.world.w, h: s.world.h };
     let st = app.world().resource::<LodState>();
-    assert_eq!(st.zone_rects, zone_rects(&settings, world, &vp));
-    // The default centre is the middle of the lake: (512, 320) cells, zone A is the 384 x 320 window around it.
-    assert_eq!(st.zone_rects[0].w(), 384);
-    assert_eq!(st.zone_rects[0].h(), 320);
+    assert_eq!(st.zone_rects, zone_rects(&settings, world, &vp, st.shift));
+    // The default centre is the middle of the lake: (512, 320) cells. Zone A is the window of level 3 - shift around it.
+    assert_eq!(st.zone_rects[0], st.level_rect(Lod(3 - st.shift)));
     assert_eq!(st.zone_of(IVec2::new(512, 320)), Zone::A);
     assert_eq!(*app.world().resource::<Viewport>(), vp);
 }

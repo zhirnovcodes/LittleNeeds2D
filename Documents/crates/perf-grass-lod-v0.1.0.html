@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Optimisation plan: grass sprites, LOD off-screen, panning</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1818);--ink:light-dark(#11201f,#e4eeec);--mute:light-dark(#4d6260,#9db3b0);--rule:light-dark(#d3e1de,#24403e);--code:light-dark(#f4f8f7,#0f1f1f);--koi:light-dark(#d4580b,#ff8a3d)}
+body{margin:0 auto;max-width:980px;padding:24px 20px 60px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:34px;margin:0 0 6px}h2{font-size:23px;margin:34px 0 10px;border-top:1px solid var(--rule);padding-top:18px}h3{font-size:18px;margin:20px 0 6px}
+p,ul,ol{max-width:76ch}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:14px}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:12px;overflow-x:auto;line-height:1.45}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}th,td{border:1px solid var(--rule);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--code)}
+.lead{color:var(--mute);font-size:17px}.tag{display:inline-block;font-size:13px;padding:1px 9px;border:1px solid var(--koi);color:var(--koi);border-radius:10px}
+</style>
+</head>
+<body>
+<span class="tag">draft 2026-12-21 · rev 2 · perf step 1</span>
+<div style="border-left:3px solid #d4580b;padding:6px 12px;margin:10px 0">
+<b>Rev 2 (2026-12-21), after review.</b> Overrides the sections below where they differ.
+<ul>
+<li><b>Physics and vision keep running everywhere</b>, at lower density off-screen. B1 only stops a camera move from redoing
+<i>all</i> chunks; every busy chunk is still redone every tick, as now.</li>
+<li><b>Physics cadence unchanged.</b> C3 (zone cadence) applies to the colour map only. C1 for density stays: it gives the
+same result, only faster.</li>
+<li><b>Higher detail may arrive late after a camera move.</b> Chunks that come into view or move to a finer level may fill in
+over a few ticks (grass sprites and colour use a per-tick chunk budget, nearest the camera first).</li>
+<li><b>D1 decided:</b> one tint per plant.</li>
+<li><b>D3 explained:</b> the grass window is simply the LOD-3 area: plants inside it are drawn as sprites, and further out the
+grass comes from the far-view chunk pictures. See D4 for how that area is sized.</li>
+<li><b>B1 confirmed:</b> on a camera move, only the chunks the move changed are redone (exposed, or hi level changed).</li>
+<li><b>D4 decided: (a) zones follow the shift.</b> Textures stay fixed size. Zone z's rect becomes
+<code>window(3 − z − shift)</code> (the whole map once that index reaches 0), so zone A always holds viewport + margin.
+At normal zoom the viewport is all L3. Zooming out moves it whole to L2, L1, L0. <code>max_level</code> is unchanged, and the
+cells that have level k are now exactly level k's texture window (<code>has_rect(k) = window_rect(k)</code>).
+Change: <code>lod::state::zone_rects</code> takes the shift, and <code>lod_camera_system</code> recomputes the rects after the
+shift settles. New test <b>L-zone-1</b>: for every zoom in [zoom_min, zoom_max] and a camera anywhere, the viewport rect
+lies inside <code>zone_rects[0]</code>, and every cell of it has the same <code>hi_at</code>.</li>
+</ul>
+</div>
+<h1>Optimisation plan: grass, off-screen LOD, panning</h1>
+<p class="lead">Goal: 1024 × 1024 world, 1000 creatures, browser build. Today about 16 fps, and panning makes it worse.
+This plan makes grass drawing almost free, stops camera moves from redoing whole maps, and makes the colour map and
+physics cost less for things outside the viewport. No multithreading.</p>
+
+<h2>1. What the code does today</h2>
+<table>
+<tr><th>#</th><th>Where</th><th>Cost</th><th>When</th></tr>
+<tr><td>F1</td><td><code>game/src/shapes.rs</code> <code>draw_grass</code></td>
+<td>Paints each chunk's plants pixel by pixel on the CPU: at zoom ≥ 6 a chunk is 640 × 640 px × 2 layers ≈ 3.3 MB, up to 3 chunks per frame, new buffers, an extra copy, then a full WebGL texture upload.</td>
+<td>Panning, zooming across 6, any plant change in view</td></tr>
+<tr><td>F2</td><td><code>game/src/statics.rs</code> <code>repaint_statics</code></td>
+<td>Far view: whole-world 1024² RGBA plant pictures (4 MB each), one re-sent every second while plants change (they always do).</td>
+<td>Always, zoom &lt; 2.5</td></tr>
+<tr><td>F3</td><td><code>physics/src/busy.rs:124</code> <code>busy_system</code></td>
+<td><code>same</code> compares the whole <code>LodState</code>, including zone rects and window origins. Whenever the camera crosses a chunk edge, <b>all 256 chunks on every level</b> are cleared, filled, summed and pushed out.</td>
+<td>Panning (every 64 cells)</td></tr>
+<tr><td>F4</td><td><code>dna/src/world.rs:270</code> <code>map_ensure_system</code></td>
+<td>Any <code>ChunksExposed</code> rebuilds the whole DNA map: clears every level and rewrites every sample.</td>
+<td>Panning</td></tr>
+<tr><td>F5</td><td><code>maps/src/write.rs:13</code> <code>for_hi_texels</code> (colour fill)</td>
+<td>Writes go to the cell's level (good), but the work is per <i>cell</i>: every footprint cell runs <code>covers()</code> (cover hash + blob depth), every texel runs <code>hi_at</code> (up to 3 rect tests), across all 4 levels. A creature far off-screen costs as much as one on screen.</td>
+<td>Every tick, every creature</td></tr>
+<tr><td>F6</td><td><code>physics/src/density.rs:55</code> <code>add_moving</code> + push-out</td>
+<td>Same pattern: a <code>Coverage</code> and a <code>hi_at</code> per texel on all 4 levels. With 1000 creatures spread out, almost every chunk is "busy", so density, sum and push-out run nearly everywhere every tick.</td>
+<td>Every tick</td></tr>
+</table>
+<p>Before and after each step, record the FPS panel rows (colour, physics density, push, frame) with the camera still and
+while panning, plus <code>PhysicsMetrics.busy_chunks</code> and <code>raster_jobs</code>.</p>
+
+<h2>2. Part A: grass as sprites</h2>
+<h3>A1. Grass sheet image</h3>
+<p><code>Shapes</code> gets <code>grass_sheet: Handle&lt;Image&gt;</code>, built with the existing <code>sheet()</code> from the
+64 grass masks (white, alpha = mask), like the poop sheet. <code>dress()</code> already handles the picture, flips and
+90° turn from <code>pick(e)</code>, so plants look exactly as they do now.</p>
+
+<h3>A2. Draw window = the finest LOD zone, which is already bigger than the viewport</h3>
+<p><code>shift_of</code> picks the smallest window that holds <i>viewport + 2 chunks</i>, so
+<code>st.zone_rects[st.shift]</code> (the zone with the finest level in use) always holds the viewport plus at least one
+chunk on each side. It is chunk-aligned and centred on the camera. That rect is the grass draw window, so chunks get
+drawn before they scroll into view, with no change to LOD sizes. Two guards:</p>
+<ul>
+<li>While a new shift is settling (<code>shift_settle_s</code> = 0.3 s), the window can briefly be smaller than the view.
+Use the union of that rect and <i>viewport + <code>grass_margin_chunks</code></i> (render.ron, default 1).</li>
+<li>Only when zoomed in (<code>texel_px ≥ GRASS_ZOOM</code>). Further out, part A3.</li>
+</ul>
+
+<h3>A3. One sprite per plant, pooled by chunk</h3>
+<pre>/// Plant sprites of one chunk, in a pool. Plants are not given sprites themselves: the visibility pass would then walk every
+/// plant in the world each frame.
+struct ChunkSprites { ids: Vec&lt;Entity&gt;, version: u32 }
+
+#[derive(Resource, Default)]
+pub struct GrassSprites { chunks: HashMap&lt;u32, ChunkSprites&gt;, spare: Vec&lt;Entity&gt; }
+
+/// Update, after the camera: chunks leaving the window return their sprites to `spare` (Hidden); chunks entering it,
+/// and chunks in GrassChanged, take sprites from `spare` (spawn when empty) and set them from StillIndex::at_home(c).
+pub fn sync_grass_sprites(...);</pre>
+<ul>
+<li>Per plant: <code>Sprite { image: grass_sheet, rect, flip, custom_size: fp side in cells, color }</code>,
+<code>Transform</code> at the footprint centre, z = <code>layer.index() + 0.05</code>. All plants on a layer share the image
+and the z, so Bevy draws each layer as <b>one batch</b>.</li>
+<li>A chunk entering view costs only setting about N sprite fields: no pixels, no texture upload. Remove
+<code>draw_grass</code>, <code>GrassShown</code>, <code>paint_grass</code>, <code>detail()</code> and <code>PAINTS_PER_FRAME</code>.</li>
+<li>Colour: today each <i>cell</i> gets its own Perlin shade (<code>grass_shade</code>). A sprite has one tint. See decision D1.</li>
+<li>HigherGrass alpha (<code>weed_alpha × upper</code>) and <code>lower_dim</code> go into the sprite colour. A look change only
+re-tints the sprites in the window.</li>
+</ul>
+
+<h3>A4. Far view: per-chunk pictures</h3>
+<p>Replace the two whole-world plant pictures with one 64 × 64 px image per chunk and layer (16 KB each, 1 texel per cell,
+painted as today). Only chunks in <code>PlantChanges</code> are repainted and re-uploaded, so no 4 MB upload any more. The
+minimap keeps reading the CPU buffers.</p>
+
+<h2>3. Part B: a camera move redoes only what it must</h2>
+<h3>B1. Physics busy chunks (F3)</h3>
+<ul>
+<li><code>seen</code> stores <code>(generation, enabled, chunk, shift, PhysicsConfig)</code>, not the whole <code>LodState</code>.
+Everything is still redone when one of these changes.</li>
+<li>Keep <code>hi: Vec&lt;u8&gt;</code> per chunk (as <code>StillMaps.built</code> does). A chunk whose <code>hi_at</code> changed is
+added to <code>todo</code>. So are the chunks of <code>ChunksExposed</code> rects, since their texels are new in the wrapped
+textures. <code>density_raster_system</code> already refills exposed statics through <code>RasterJobs</code>.</li>
+<li>A one-chunk pan then redoes a ring of about 2 × (zones × window side) chunks instead of 256 × 4 levels.</li>
+</ul>
+<h3>B2. DNA map (F4)</h3>
+<p><code>map_ensure_system</code> rebuilds whole only on a size or generation change. For <code>ChunksExposed</code>, it clears the
+exposed rects on their level and rewrites only the samples inside them. For chunks whose hi level changed, it rewrites
+the samples in them (one pass over <code>samples</code>, filtered by chunk).</p>
+<h3>B3. Audit</h3>
+<p>Grep every <code>LodState</code> equality and every <code>ChunksExposed</code> reader (pathfinding grid, statics raster, vision,
+comfort, nutrition) for the same "any change → redo all" pattern. Fix the same way. Pathfinding and the statics raster
+already handle only the exposed rects.</p>
+
+<h2>4. Part C: off-screen creatures cost less</h2>
+<h3>C1. Resolve the level once per footprint (colour, density)</h3>
+<p>Zones are chunk-aligned and a creature footprint is far smaller than a chunk, so nearly every footprint lies in one zone.
+New helper in <code>maps/src/write.rs</code>:</p>
+<pre>/// The one level all cells of `region` are written at, or None when it straddles a zone edge (then use for_hi_texels).
+pub fn single_hi(st: &amp;LodState, region: TexRect) -&gt; Option&lt;Lod&gt;;</pre>
+<p><code>texel_counts</code> (colour) and <code>add_moving</code> (density) loop only over that level's texels: no 4-level loop, no
+<code>hi_at</code> per texel.</p>
+<h3>C2. No per-cell work at coarse levels</h3>
+<p>At levels with ≥ 4 cells per texel (L1, L0), a texel's count is <code>overlap_cells × fill</code>, where
+<code>fill</code> is the entity's painted share (cover × blob), computed once per entity:</p>
+<pre>/// Share of the footprint's cells the entity paints (cover and blob shape), 0..=1. Redone when size, cover or shape change.
+#[derive(Component, Clone, Copy)]
+pub struct FillShare(pub f32);</pre>
+<p>Within the cell's own zone, L3 and L2 keep the exact per-cell rule, so on-screen colour is unchanged. Off-screen
+presence nibbles may differ by about 1 at texel edges. Vision there already reads coarse levels.</p>
+<h3>C3. Zone cadence: far things refresh less often</h3>
+<p>The tick work for moving things runs by zone: <b>A every tick, B every 2, C every 4, D every 8</b> (setting
+<code>LodSettings.zone_every: [u8; 4]</code>). Entities are spread across ticks by entity index, so the cost stays even.
+This is the same idea as <code>speed_shift</code>, applied in space instead of speed.</p>
+<ul>
+<li><b>Colour:</b> <code>TouchedTexels</code> is split into 4 groups. A group is undone and re-stamped only on its tick, and
+the other groups' stamps stay. Then <code>raise</code> runs over that group's touched texels.</li>
+<li><b>Density / push-out:</b> <code>busy.todo</code> takes a chunk on its zone's tick only (zone A chunks every tick). Bodies
+still <i>move</i> every tick and read the last push. Far bodies read L1 / L0 push, which is coarse already.</li>
+<li>Off-screen, the colour and density lag by up to 8 ticks. A creature walking from zone D into A is re-stamped on its
+first tick in A, because the zone is checked each tick.</li>
+</ul>
+
+<h2>5. Part D: free build wins (independent)</h2>
+<ul>
+<li><code>[profile.release]</code>: <code>lto = "fat"</code>, <code>codegen-units = 1</code>, <code>panic = "abort"</code>
+(check native tests still pass with <code>panic = "abort"</code>; if not, set it only for the wasm build).</li>
+<li><code>.cargo/config.toml</code>: <code>[target.wasm32-unknown-unknown] rustflags = ["-C", "target-feature=+simd128"]</code>.</li>
+<li><code>index.html</code>: <code>&lt;link data-trunk rel="rust" data-wasm-opt="3" /&gt;</code>.</li>
+</ul>
+
+<h2>6. Order</h2>
+<ol>
+<li>D: build flags, then measure the baseline.</li>
+<li>B1 + B2: small fixes that remove the panning spikes in sim. Measure while panning.</li>
+<li>A1–A3: grass sprites. Measure panning at zoom 4 and 8.</li>
+<li>A4: far-view chunk pictures.</li>
+<li>C1 + C2: per-footprint level and fill share. Measure the colour and density rows.</li>
+<li>C3: zone cadence (largest change, done last, behind the setting so it can be set to <code>[1,1,1,1]</code>).</li>
+</ol>
+
+<h2>7. Decisions for you</h2>
+<table>
+<tr><th>#</th><th>Question</th><th>Options</th><th>Recommendation</th></tr>
+<tr><td>D1</td><td>Grass shading on sprites</td>
+<td>(a) one tint per plant: <code>grass_shade</code> at its centre. Patches still show across plants, but not inside one plant.<br>
+(b) a small <code>Material2d</code> that samples the 64² shade texture by world position: the exact current look, but a
+custom shader on WebGL2 and its own batching.</td>
+<td>(a). It's the cheapest, and at 4–8 px per cell a plant is small enough that one tone per plant reads the same.</td></tr>
+<tr><td>D2</td><td>Zone cadence</td><td>[1,2,4,8] / [1,1,2,4] / off</td><td>[1,2,4,8]; tune after measuring.</td></tr>
+<tr><td>D3</td><td>Grass margin</td><td>finest zone only / + N chunks</td><td>Finest zone ∪ viewport + 1 chunk.</td></tr>
+<tr><td>D4</td><td>Zones vs zoom. Today the zone rects have fixed sizes: A = the level-3 texture window (screen at zoom 8 +
+2 chunks = 384 × 320 cells), and zooming out lowers every zone's level (shift). At the start zoom 4 the viewport is
+480 × 270 cells, so its centre is zone A at L2 and its left and right edges are zone B at <b>L1</b>.</td>
+<td>(a) Zones follow the shift: zone A = window(3 − shift), which always holds viewport + 1 chunk per side. The whole
+viewport has one level: L3 at zoom ≥ 8, L2 at 4–8, … Only <code>zone_rects</code> changes; texture sizes stay fixed.<br>
+(b) The viewport is always L3: zone A = viewport + margin at every zoom, B = 2×, C = 4×. Textures grow as you zoom out
+(the whole map at L3 when far), so the cost rises with zoom-out.<br>
+(c) Keep as is.</td>
+<td>(a). It matches "viewport + margin → finest, then rings coarser" at every zoom, with fixed memory and cost.</td></tr>
+</table>
+
+<h2>8. Tests (guarantees only, ≤ 3 frames)</h2>
+<ul>
+<li><b>G-grass-1</b>: after 1 frame at zoom 8, every grass entity whose home chunk is in the draw window has exactly one
+visible grass sprite, and no visible grass sprite belongs to a chunk outside it.</li>
+<li><b>G-grass-2</b>: the draw window contains the viewport rect for every zoom in [GRASS_ZOOM, zoom_max] (pure function).</li>
+<li><b>P-busy-1</b>: moving the viewport by one chunk with no bodies gives <code>busy.todo</code> = exactly the chunks whose
+hi level changed plus the exposed ones, never all of them (2 frames).</li>
+<li><b>P-busy-2</b>: after a one-chunk move, DensityMap at every texel of every chunk equals a full redo (compare with a
+fresh app at the new viewport).</li>
+<li><b>DNA-1</b>: after a one-chunk move, every sample reads the same at its cell as after a full rebuild.</li>
+<li><b>M-fill-1</b>: <code>single_hi</code> returns Some for every footprint inside one zone and None when it straddles
+(pure).</li>
+<li><b>M-fill-2</b>: in zone A, the colour map with C1/C2 equals the old per-cell result texel for texel.</li>
+<li><b>C3-1</b>: with <code>zone_every = [1,1,1,1]</code>, the colour and density maps equal the current ones after 1 tick.</li>
+</ul>
+
+<h2>9. Definition of done</h2>
+<ul>
+<li>All tests pass: <code>cargo test --workspace --release</code>.</li>
+<li>FPS panel numbers before and after each step are written into this document (section 1 table, new column).</li>
+<li>Panning at zoom 4 and 8 with 1000 creatures shows no frame above 2 × the still-camera frame time.</li>
+</ul>
+</body>
+</html>

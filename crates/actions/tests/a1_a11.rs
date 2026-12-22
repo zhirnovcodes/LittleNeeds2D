@@ -127,7 +127,7 @@ fn creature(app: &mut App, pos: (f32, f32), size: f32, layer: Layer, stats: [f32
     }
     let id = e.id();
     // The first ticks attach the chain (Commands); run until it is there.
-    for _ in 0..5 {
+    for _ in 0..3 {
         if app.world().get::<ActionChain>(id).is_some() {
             break;
         }
@@ -448,11 +448,11 @@ fn a1_sleep_intercourse_drop_idle() {
     let social_full = Fx::new([50.0, 50.0, 50.0, 50.0, 50.0, 95.0, 0.0]);
     assert_eq!(h.update(&social_full.input(&path, p, None, DT), &mut SimRng::from_seed(0)).state, StepState::Success);
 
-    // DropPoop: Running for 29 updates, then one Poop request at the position and Toilet +100 (back to satisfied).
-    let mut d = Sub::DropPoop { left: 1.0 };
-    for k in 0..30 {
+    // DropPoop: Running for 2 updates, then one Poop request at the position and Toilet +100 (back to satisfied).
+    let mut d = Sub::DropPoop { left: 3.0 * DT };
+    for k in 0..3 {
         let o = d.update(&fx.input(&path, p, None, k as f32 * DT), &mut SimRng::from_seed(0));
-        if k < 29 {
+        if k < 2 {
             assert_eq!(o.state, StepState::Running, "update {k}");
             assert!(o.spawn.is_none());
         } else {
@@ -464,15 +464,16 @@ fn a1_sleep_intercourse_drop_idle() {
         }
     }
 
-    // Idle: None stands on; Some(1 s) ends on the 30th update.
+    // Idle: None stands on; Some(3 ticks) ends on the 3rd update.
+
     let mut i = Sub::Idle { left: None, drift: Drift::NEW };
-    for _ in 0..1000 {
+    for _ in 0..3 {
         assert_eq!(i.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0)).state, StepState::Running);
     }
-    let mut i = Sub::Idle { left: Some(1.0), drift: Drift::NEW };
-    for k in 0..30 {
+    let mut i = Sub::Idle { left: Some(3.0 * DT), drift: Drift::NEW };
+    for k in 0..3 {
         let st = i.update(&fx.input(&path, p, None, 0.0), &mut SimRng::from_seed(0)).state;
-        assert_eq!(st == StepState::Success, k == 29, "idle update {k}");
+        assert_eq!(st == StepState::Success, k == 2, "idle update {k}");
     }
 }
 

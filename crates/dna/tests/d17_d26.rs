@@ -9,7 +9,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::hierarchy::ChildOf;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Resource, ResMut, World};
-use bevy_math::{Mat4, Vec2};
+use bevy_math::{Mat4, UVec2, Vec2};
 use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use ln_core::{CorePlugin, IVec2, Layer, Lod, SimRng, SimTick};
 use lod::{LodSettings, LodState, Viewport};
@@ -32,9 +32,9 @@ const TICK_NS: u64 = 33_333_334;
 const MINNOW: &str = include_str!("../assets/minnow.ron");
 const PIKE: &str = include_str!("../assets/pike.ron");
 
-/// The world of the LOD tests: 2048 x 2048 cells, zoom 8, the camera at cell (1024, 1024).
-const WS: WorldSize = WorldSize { w: 2048, h: 2048 };
-const CAMERA: f32 = 102.45;
+/// The world of the LOD tests: 512 x 512 cells, zoom 8, the camera at cell (256, 256).
+const WS: WorldSize = WorldSize { w: 512, h: 512 };
+const CAMERA: f32 = 25.65;
 
 // ---- helpers ------------------------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ fn app(take_every: u32) -> App {
     app
 }
 
-/// LOD on: the 2048 x 2048 world, zoom 8, the camera at `centre` metres.
+/// LOD on: the 512 x 512 world, zoom 8, the camera at `centre` metres.
 fn app_lod(centre: f32) -> App {
     let mut app = App::new();
     app.add_plugins(TimePlugin)
@@ -94,7 +94,7 @@ fn app_lod(centre: f32) -> App {
             size: WS,
             comfort_every: 15,
             comfort_offset: 0,
-            lod: LodSettings { enabled: true, zoom_min: 8.0, zoom_max: 8.0, ..LodSettings::default() },
+            lod: lod_settings(),
             ..MapsPlugin::default()
         })
         .add_plugins(DnaPlugin)
@@ -106,7 +106,14 @@ fn app_lod(centre: f32) -> App {
     app
 }
 
+/// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells, so the zone windows (A 64, B 128,
+/// C 256 cells) are smaller than the world and zone D exists. The zone order is the one of 1920 x 1080 and chunk 64.
+fn lod_settings() -> LodSettings {
+    LodSettings { enabled: true, zoom_min: 8.0, zoom_max: 8.0, screen_px: UVec2::new(240, 135), chunk: 16, ..LodSettings::default() }
+}
+
 /// Messages seen by the test, recorded in Last.
+
 #[derive(Resource, Default)]
 struct Rec {
     born: Vec<Born>,
@@ -279,15 +286,15 @@ fn d21_dna_ref_names_own_dna() {
 #[test]
 fn d22_spray_is_at_every_level_and_removal_clears_them() {
     let st = LodState::build(
-        &LodSettings { enabled: true, ..LodSettings::default() },
+        &lod_settings(),
         WS,
         &Viewport { centre: Vec2::splat(CAMERA), size_m: Vec2::ZERO, zoom: 8.0 },
     );
-    let cell = IVec2::new(1024, 1024);
+    let cell = IVec2::new(256, 256);
     assert_eq!(st.zone_of(cell), lod::Zone::A, "the cell is in zone A");
     let mut map = DnaMap::new(&st);
     let donor = World::new().spawn_empty().id();
-    let rect = TexRect { x0: 1023, y0: 1023, x1: 1026, y1: 1026 };
+    let rect = TexRect { x0: 255, y0: 255, x1: 258, y1: 258 };
     let idx = map.stamp(&st, donor, rect, CollisionLayer::Ground, 100).expect("stamped");
     for lod in Lod::ALL {
         assert!(st.has(lod, cell), "level {} is present in zone A", lod.0);
@@ -340,17 +347,17 @@ fn d23_share_follows_the_formula() {
     // candidates in zone A (the camera's) and zone D (far from it), at the cells' finest level. Zone A: the 3 x 3
     // square covers 9 texels of level 3, each with share 1. Zone D: the square lies in one texel, share 9 / cells in it.
     let vp = Viewport { centre: Vec2::splat(CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
-    let st = LodState::build(&LodSettings { enabled: true, ..LodSettings::default() }, WS, &vp);
+    let st = LodState::build(&lod_settings(), WS, &vp);
     let mut map = DnaMap::new(&st);
     let donor = World::new().spawn_empty().id();
-    let zone_a = TexRect { x0: 1023, y0: 1023, x1: 1026, y1: 1026 };
+    let zone_a = TexRect { x0: 255, y0: 255, x1: 258, y1: 258 };
     let zone_d = TexRect { x0: 100, y0: 100, x1: 103, y1: 103 };
     assert_eq!(st.zone_of(IVec2::new(101, 101)), lod::Zone::D, "the cell is in zone D");
     map.stamp(&st, donor, zone_a, CollisionLayer::Ground, 100).unwrap();
     map.stamp(&st, donor, zone_d, CollisionLayer::Ground, 100).unwrap();
     let mut out = Vec::new();
     map.candidates(&st, CollisionLayer::Ground, zone_a, &mut out);
-    assert_eq!(st.hi_at(IVec2::new(1024, 1024)), Lod::L3);
+    assert_eq!(st.hi_at(IVec2::new(256, 256)), Lod::L3);
     assert_eq!(out.len(), 9, "nine texels of level 3");
     assert!(out.iter().all(|&(_, v)| (v - 1.0).abs() < 1e-6), "zone A shares are 1");
     out.clear();
@@ -377,9 +384,9 @@ fn d24_samples_survive_a_camera_move() {
     let mut app = app_lod(CAMERA);
     run_ticks(&mut app, 1);
     let donor = app.world_mut().spawn_empty().id();
-    let cell = IVec2::new(1024, 1024);
+    let cell = IVec2::new(256, 256);
     let st = lod_state(&app);
-    let rect = TexRect { x0: 1023, y0: 1023, x1: 1026, y1: 1026 };
+    let rect = TexRect { x0: 255, y0: 255, x1: 258, y1: 258 };
     let idx = app
         .world_mut()
         .resource_mut::<DnaMap>()
@@ -463,9 +470,9 @@ fn d26_sprite_is_not_mixed() {
 fn d27_map_is_usable_before_its_first_rebuild() {
     let mut map = DnaMap::new(&LodState::default());
     let vp = Viewport { centre: Vec2::splat(CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
-    let st = LodState::build(&LodSettings { enabled: true, ..LodSettings::default() }, WS, &vp);
-    let cell = IVec2::new(1024, 1024);
-    let rect = TexRect { x0: 1023, y0: 1023, x1: 1026, y1: 1026 };
+    let st = LodState::build(&lod_settings(), WS, &vp);
+    let cell = IVec2::new(256, 256);
+    let rect = TexRect { x0: 255, y0: 255, x1: 258, y1: 258 };
     let donor = World::new().spawn_empty().id();
     map.stamp(&st, donor, rect, CollisionLayer::Ground, 100).expect("stored");
     let mut out = Vec::new();

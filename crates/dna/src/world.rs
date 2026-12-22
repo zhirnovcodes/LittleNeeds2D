@@ -14,6 +14,7 @@ use ln_core::{secs_to_ticks, to_texel, IVec2, Lod, SimTick};
 use actions::{SpawnKind, SpawnRequest};
 use lod::{ChunksExposed, LodSlots, LodState};
 use maps::grid::{clamp_to_world, TexRect};
+use maps::raster::CHUNK_CELLS;
 use maps::{collision_of, CollisionLayer};
 use stats::DnaRef;
 
@@ -54,6 +55,24 @@ fn sides_of(st: &LodState) -> [UVec2; 4] {
     Lod::ALL.map(|l| st.texels(l))
 }
 
+/// Each chunk's finest level + 1, in row-major chunk order (0 never). A chunk lies in one zone, so its origin decides.
+fn chunk_hi(st: &LodState) -> Vec<u8> {
+    let cw = st.world.w.div_ceil(CHUNK_CELLS as u32) as i32;
+    let ch = st.world.h.div_ceil(CHUNK_CELLS as u32) as i32;
+    (0..cw * ch).map(|c| st.hi_at(IVec2::new(c % cw * CHUNK_CELLS, c / cw * CHUNK_CELLS)).0 + 1).collect()
+}
+
+/// The texels of a level that a rect of cells covers (cells are whole chunks, so the rect is exact).
+fn texels_rect(cells: TexRect, lod: Lod) -> TexRect {
+    let s = lod.shift();
+    TexRect { x0: cells.x0 >> s, y0: cells.y0 >> s, x1: cells.x1 >> s, y1: cells.y1 >> s }
+}
+
+/// Whether a texel of a level lies in one of the regions (level, texels).
+fn in_regions(regions: &[(Lod, TexRect)], lod: Lod, t: IVec2) -> bool {
+    regions.iter().any(|(k, r)| *k == lod && t.x >= r.x0 && t.x < r.x1 && t.y >= r.y0 && t.y < r.y1)
+}
+
 /// Calls f(level, texel) for every texel that a cell of rect has at its level: each level the cell has (LodState::has).
 /// Texels never straddle zones, so the first cell of a texel's part of rect decides.
 fn texels_of(st: &LodState, rect: TexRect, mut f: impl FnMut(Lod, IVec2)) {
@@ -86,6 +105,10 @@ pub struct DnaMap {
     slots: [LodSlots<u32>; 2],
     /// The texture sizes the slots were made for.
     sides: [UVec2; 4],
+    /// The LOD generation the map was built for.
+    generation: u32,
+    /// Each chunk's finest level + 1 at the last build or update (see chunk_hi).
+    hi: Vec<u8>,
     samples: Vec<Option<Sample>>,
     free: Vec<u32>,
     next_stamp: u64,
@@ -97,6 +120,8 @@ impl DnaMap {
         Self {
             slots: [Self::slots_for(st), Self::slots_for(st)],
             sides: sides_of(st),
+            generation: st.generation,
+            hi: Vec::new(),
             samples: Vec::new(),
             free: Vec::new(),
             next_stamp: 0,
@@ -141,17 +166,17 @@ impl DnaMap {
                 (self.samples.len() - 1) as u32
             }
         };
-        self.write(st, idx);
+        self.write(st, idx, None);
         Some(idx)
     }
 
-    /// Writes a stored sample's index into its texels, at every level.
-    fn write(&mut self, st: &LodState, idx: u32) {
+    /// Writes a stored sample's index into its texels, at every level. With regions, only into the texels inside them.
+    fn write(&mut self, st: &LodState, idx: u32, regions: Option<&[(Lod, TexRect)]>) {
         let Some(s) = self.samples.get(idx as usize).and_then(|s| s.as_ref()) else { return };
         let (rect, c) = (s.rect, s.layer as usize);
         let (slots, sides) = (&mut self.slots[c], self.sides);
         texels_of(st, rect, |lod, t| {
-            if sides[lod.0 as usize].x > 0 {
+            if sides[lod.0 as usize].x > 0 && regions.is_none_or(|r| in_regions(r, lod, t)) {
                 slots.push(lod, t, idx);
             }
         });
@@ -239,7 +264,52 @@ impl DnaMap {
         }
         for idx in 0..self.samples.len() {
             if self.samples[idx].is_some() {
-                self.write(st, idx as u32);
+                self.write(st, idx as u32, None);
+            }
+        }
+        self.generation = st.generation;
+        self.hi = chunk_hi(st);
+    }
+
+    /// Brings the map up to st after the camera moved. A full rebuild only when the texture sizes, the LOD generation or
+    /// the chunk count change. Otherwise the exposed windows and the chunks whose finest level changed are cleared on
+    /// their levels, and only the samples inside them are written again.
+    pub fn update(&mut self, st: &LodState, exposed: &[ChunksExposed]) {
+        let hi = chunk_hi(st);
+        if self.sides != sides_of(st) || self.generation != st.generation || self.hi.len() != hi.len() {
+            self.rebuild(st);
+            return;
+        }
+        let cw = st.world.w.div_ceil(CHUNK_CELLS as u32) as i32;
+        let mut regions: Vec<(Lod, TexRect)> = exposed.iter().map(|e| (e.lod, texels_rect(e.rect, e.lod))).collect();
+        for (c, (&h, old)) in hi.iter().zip(self.hi.iter_mut()).enumerate() {
+            if h == *old {
+                continue;
+            }
+            *old = h;
+            let c = c as i32;
+            let (x0, y0) = (c % cw * CHUNK_CELLS, c / cw * CHUNK_CELLS);
+            let cells = TexRect { x0, y0, x1: x0 + CHUNK_CELLS, y1: y0 + CHUNK_CELLS };
+            regions.extend(Lod::ALL.map(|lod| (lod, texels_rect(cells, lod))));
+        }
+        // A texel outside a level's window has no texel there: its slot is the one of a texel inside the window
+        // (the textures wrap), so regions are cut to the windows.
+        for (lod, r) in regions.iter_mut() {
+            let w = texels_rect(st.window_rect(*lod), *lod);
+            *r = TexRect { x0: r.x0.max(w.x0), y0: r.y0.max(w.y0), x1: r.x1.min(w.x1), y1: r.y1.min(w.y1) };
+        }
+        regions.retain(|(_, r)| !r.is_empty());
+        if regions.is_empty() {
+            return;
+        }
+        for (lod, r) in &regions {
+            for s in self.slots.iter_mut() {
+                s.clear_texels(*lod, *r);
+            }
+        }
+        for idx in 0..self.samples.len() {
+            if self.samples[idx].is_some() {
+                self.write(st, idx as u32, Some(&regions));
             }
         }
     }
@@ -266,12 +336,11 @@ impl DnaMap {
     }
 }
 
-/// Runs first in DnaSet::Spray. Rebuilds the map when the camera moved (ChunksExposed) or the textures no longer match.
+/// Runs first in DnaSet::Spray. Brings the map up to the camera: a full rebuild when the textures change, else only the
+/// exposed windows and the changed chunks are refilled (DnaMap::update).
 pub fn map_ensure_system(st: Res<LodState>, mut map: ResMut<DnaMap>, mut exposed: MessageReader<ChunksExposed>) {
-    let moved = exposed.read().count() > 0;
-    if moved || map.sides != sides_of(&st) {
-        map.rebuild(&st);
-    }
+    let msgs: Vec<ChunksExposed> = exposed.read().copied().collect();
+    map.update(&st, &msgs);
 }
 
 /// Stamps one sample per SpawnRequest of kind Dna: the parent's DNA, on a spray_size square at the request's

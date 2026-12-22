@@ -106,7 +106,7 @@ fn creature(app: &mut App, pos: (f32, f32), size: f32, stats: [f32; 7], max_spee
         e.insert(MapStatic);
     }
     let id = e.id();
-    for _ in 0..5 {
+    for _ in 0..3 {
         if app.world().get::<ActionChain>(id).is_some() {
             break;
         }
@@ -185,7 +185,7 @@ fn b2_same_action_is_kept() {
 }
 
 #[test]
-fn b3_preempt_and_drop() {
+fn b3_preempt() {
     let mut app = app();
     // Eat at 0.4, margin 0.2: Rest at 0.65 forces, and Eat's step returns Canceled in that same tick.
     let e = creature(&mut app, (3.0, 3.0), 1.0, [50.0; 7], 1.0, true);
@@ -198,8 +198,12 @@ fn b3_preempt_and_drop() {
     assert_eq!(ch.current_action(), Some(REST), "Rest runs that tick");
     assert!((priority(&app, e) - 0.65).abs() < 1e-6);
     assert_eq!(metrics(&app).preempted, 1);
+}
 
-    // Eat at 0.4 again; Rest at 0.55 is weaker than the margin: dropped, Eat runs on.
+/// B3, drop side: Eat at 0.4, margin 0.2; Rest at 0.55 is weaker than the margin, so it is dropped and Eat runs on.
+#[test]
+fn b3_drop() {
+    let mut app = app();
     let f = creature(&mut app, (8.0, 3.0), 1.0, [50.0; 7], 1.0, true);
     decide(&mut app, f, decision(EAT, Vec2::new(11.0, 3.0), food_mask(), 0.4, false));
     app.update();
@@ -209,6 +213,7 @@ fn b3_preempt_and_drop() {
     assert!((priority(&app, f) - 0.4).abs() < 1e-6, "priority unchanged by a drop");
     assert_eq!(metrics(&app).dropped, 1);
 }
+
 
 #[test]
 fn b4_forced_clears_the_queue() {

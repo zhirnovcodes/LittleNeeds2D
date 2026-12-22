@@ -1,7 +1,7 @@
 //! L1–L10: the colour pipeline on two layers, the grass and rock passes, presence counting, the static index, the LOD
-//! baselines against a LOD-off app, the nutrition and the position hash on every level. LOD-on tests use a 2048 x 2048
-//! map, the default settings (zoom 8, shift 0) and the camera at cell (1024, 1024). That gives level 3 at 832..1216 x
-//! 896..1216, level 2 at 640..1408 x 704..1344, level 1 at 256..1792 x 384..1664, and zone D (level 0 only) outside.
+//! baselines against a LOD-off app, the nutrition and the position hash on every level. LOD-on tests use a 512 x 512
+//! map, the camera at cell (256, 256) and `lod_settings` (chunk 16, screen 240 x 135): level 3 at 224..288, level 2 at
+//! 192..320, level 1 at 128..384, and zone D (level 0 only) outside those.
 
 use std::time::Duration;
 
@@ -22,8 +22,14 @@ const RED: Rgba8 = Rgba8::rgb(255, 0, 0);
 const SILVER: Rgba8 = Rgba8::rgb(180, 190, 200);
 const ROCK: Rgba8 = Rgba8::rgb(255, 200, 0);
 
-/// The camera centre (metres) that puts cell 1024 at the viewport centre. floor(102.45 * 10) = 1024.
-const CAMERA: f32 = 102.45;
+/// The camera centre (metres) that puts cell 256 at the viewport centre of the 512 x 512 world. floor(25.65 * 10) = 256.
+const CAMERA: f32 = 25.65;
+
+/// LOD settings for the 512 world: screen 240 x 135 px at zoom 8 and chunk 16 cells, so the zone windows are A 64,
+/// B 128, C 256 cells (A = cells 224..288 around the camera at 256) and zone D exists beyond them.
+fn lod_settings(enabled: bool) -> LodSettings {
+    LodSettings { enabled, zoom_min: 8.0, zoom_max: 8.0, screen_px: (240, 135).into(), chunk: 16, ..LodSettings::default() }
+}
 
 fn base_app(lod: bool, ws: WorldSize, centre: f32) -> App {
     let mut app = App::new();
@@ -33,7 +39,7 @@ fn base_app(lod: bool, ws: WorldSize, centre: f32) -> App {
             size: ws,
             comfort_every: 1,
             comfort_offset: 0,
-            lod: LodSettings { enabled: lod, ..LodSettings::default() },
+            lod: lod_settings(lod),
             ..MapsPlugin::default()
         })
         .insert_resource(Viewport { centre: Vec2::splat(centre), size_m: Vec2::ZERO, zoom: 8.0 })
@@ -186,13 +192,13 @@ fn l4_rock_replaces_in_its_layer_only() {
 /// 15/64), a 4 x 4 entity covering a quarter of one gives 4 (ceil 3.75), and a Mean of [15, 0, 0, 0] gives 4.
 #[test]
 fn l5_presence_counts_the_share_rounded_up() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let mut app = lod_app(ws);
-    spawn(&mut app, (195.05, 195.05), 0.5, Layer::Ground, BLUE);
-    spawn(&mut app, (195.35, 195.35), 4.0, Layer::Ground, GREEN);
+    spawn(&mut app, (48.65, 48.65), 0.5, Layer::Ground, BLUE);
+    spawn(&mut app, (48.95, 48.95), 4.0, Layer::Ground, GREEN);
     run(&mut app, 1);
-    assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L0, 1950, 1950).get(bucket_of(BLUE)), 1, "1 cell of 64");
-    assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L0, 1952, 1952).get(bucket_of(GREEN)), 4, "16 cells of 64 = 3.75 up");
+    assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L0, 486, 486).get(bucket_of(BLUE)), 1, "1 cell of 64");
+    assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L0, 488, 488).get(bucket_of(GREEN)), 4, "16 cells of 64 = 3.75 up");
 
     let mut p = Presence32::default();
     p.add(bucket_of(BLUE), 15);
@@ -234,11 +240,11 @@ fn l6_static_index_lists_and_overflows() {
 /// column, and their comfort rings spill into it.
 #[test]
 fn l7_exposed_chunk_equals_full_resolution() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let place = |app: &mut App| {
         for j in 0..6 {
             for i in 0..10 {
-                let pos = (((1200 + i * 9) as f32) * 0.1 + 0.05, ((950 + j * 25) as f32) * 0.1 + 0.05);
+                let pos = (((272 + i * 3) as f32) * 0.1 + 0.05, ((226 + j * 10) as f32) * 0.1 + 0.05);
                 let layer = if (i + j) % 2 == 0 { Layer::Ground } else { Layer::Crowd };
                 let colour = if i % 2 == 0 { ROCK } else { SILVER };
                 let e = spawn_static(app, pos, 2.0 + (i % 3) as f32, layer, colour);
@@ -256,8 +262,8 @@ fn l7_exposed_chunk_equals_full_resolution() {
     place(&mut on);
     run(&mut on, 1);
     let bits_before = on.world().resource::<RockBits>().layers.clone();
-    // One chunk to the right: the window moves from x 832..1216 to 896..1280.
-    on.insert_resource(Viewport { centre: Vec2::new(CAMERA + 6.4, CAMERA), size_m: Vec2::ZERO, zoom: 8.0 });
+    // One chunk (16 cells) to the right: the window moves from x 224..288 to 240..304.
+    on.insert_resource(Viewport { centre: Vec2::new(CAMERA + 1.6, CAMERA), size_m: Vec2::ZERO, zoom: 8.0 });
     run(&mut on, 1);
 
     let s_on = st(&on);
@@ -268,8 +274,8 @@ fn l7_exposed_chunk_equals_full_resolution() {
     assert!(bits_on.layers == bits_before, "the rock bits do not change when the camera moves");
     assert!(bits_on.layers == bits_off.layers, "the rock bits equal the LOD-off app's");
     let mut checked = 0;
-    for y in 896..1216 {
-        for x in 1216..1280 {
+    for y in 224..288 {
+        for x in 288..304 {
             let c = IVec2::new(x, y);
             for g in 0..2 {
                 let ca = comf_on[g].get(&s_on, Lod::L3, c).unwrap();
@@ -279,11 +285,11 @@ fn l7_exposed_chunk_equals_full_resolution() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 64 * 320, "the whole exposed column was compared");
+    assert_eq!(checked, 16 * 64, "the whole exposed column was compared");
     assert!(
         [LayerGroup::Lower, LayerGroup::Higher]
             .iter()
-            .any(|&g| (896..1216).any(|y| (1216..1280).any(|x| bits_off.get(g, IVec2::new(x, y))))),
+            .any(|&g| (224..288).any(|y| (288..304).any(|x| bits_off.get(g, IVec2::new(x, y))))),
         "the test area must contain rocks"
     );
 }
@@ -293,13 +299,14 @@ fn l7_exposed_chunk_equals_full_resolution() {
 /// one within 1e-6. A snail under the rock area shows how much is kept.
 #[test]
 fn l8_level0_baseline_is_the_reduce_of_full_resolution() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let place = |app: &mut App| {
-        spawn_static(app, (195.0, 195.0), 12.0, Layer::Ground, ROCK);
-        spawn_static(app, (195.8, 195.2), 3.0, Layer::Ground, BLUE);
-        // A moving snail (24 cells around cell 1952) covering texels (243..=244, 243..=244) fully: presence 15 before the rocks.
-        spawn(app, (195.2, 195.2), 24.0, Layer::Ground, RED);
-        let e = spawn_static(app, (195.5, 195.9), 2.0, Layer::Ground, GREEN);
+        // Zone D (cells 48..64 are 150+ cells from the camera at 256): the texels 6..=7 of level 0.
+        spawn_static(app, (5.4, 5.4), 12.0, Layer::Ground, ROCK);
+        spawn_static(app, (6.2, 5.6), 3.0, Layer::Ground, BLUE);
+        // A moving snail (24 cells around cell 56) covering texels (6..=7, 6..=7) fully: presence 15 before the rocks.
+        spawn(app, (5.6, 5.6), 24.0, Layer::Ground, RED);
+        let e = spawn_static(app, (5.9, 6.3), 2.0, Layer::Ground, GREEN);
         app.world_mut().entity_mut(e).insert(ComfortSource::new(0.6));
     };
     let mut off = off_app(ws);
@@ -315,8 +322,8 @@ fn l8_level0_baseline_is_the_reduce_of_full_resolution() {
     let base_off = off.world().resource::<StaticBase>();
     let bits = off.world().resource::<RockBits>();
     let mut partial = 0;
-    for ty in 243..=244 {
-        for tx in 243..=244 {
+    for ty in 6..=7 {
+        for tx in 6..=7 {
             let t = IVec2::new(tx, ty);
             let r = Lod::L0.texel_rect(t);
             let c0 = IVec2::new(r.x0, r.y0);
@@ -352,24 +359,25 @@ fn l8_level0_baseline_is_the_reduce_of_full_resolution() {
 }
 
 /// L9: an entity writes its hi level only, and the hash finds it at each of its levels. A 1-cell edible of 2.0 at
-/// (1000, 1000): level 3 = 2.0, and levels 2, 1, 0 = 2.0 after the Sum. At (1950, 1950), zone D: level 0 = 2.0 and
+/// (248, 248): level 3 = 2.0, and levels 2, 1, 0 = 2.0 after the Sum. At (54, 54), zone D: level 0 = 2.0 and
+
 /// level 3 is None.
 #[test]
 fn l9_entity_writes_hi_level_and_hash_finds_it_at_each_level() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     let mut app = lod_app(ws);
-    let near = app.world_mut().spawn((Transform2 { pos: Vec2::new(100.05, 100.05), size: 0.5, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: 2.0 })).id();
-    let far = app.world_mut().spawn((Transform2 { pos: Vec2::new(195.05, 195.05), size: 0.5, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: 2.0 })).id();
+    let near = app.world_mut().spawn((Transform2 { pos: Vec2::new(24.85, 24.85), size: 0.5, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: 2.0 })).id();
+    let far = app.world_mut().spawn((Transform2 { pos: Vec2::new(5.45, 5.45), size: 0.5, layer: Layer::Ground, rot: 0.0 }, Edible { nutrition: 2.0 })).id();
     run(&mut app, 1);
 
     let s = st(&app);
     let food = app.world().resource::<NutritionMap>();
-    let c = IVec2::new(1000, 1000);
+    let c = IVec2::new(248, 248);
     assert_eq!(food.layers[0].get(&s, Lod::L3, c), Some(2.0), "level 3");
     for k in [Lod::L2, Lod::L1, Lod::L0] {
         assert_eq!(food.layers[0].get(&s, k, c), Some(2.0), "level {k:?} after the Sum");
     }
-    let d = IVec2::new(1950, 1950);
+    let d = IVec2::new(54, 54);
     assert_eq!(food.layers[0].get(&s, Lod::L0, d), Some(2.0), "zone D level 0");
     assert_eq!(food.layers[0].get(&s, Lod::L3, d), None, "zone D has no level 3");
     assert!((food.read(&s, CollisionLayer::Ground, d) - 2.0).abs() <= 1e-6, "read falls back to the finest level the cell has");
@@ -412,21 +420,21 @@ fn l10_lod_off_is_one_texture() {
 /// one block: each colour has 4 of 15 one level down.
 #[test]
 fn l11_lower_levels_mix_a_quarter_of_each_finer_texel() {
-    let mut app = lod_app(WorldSize { w: 2048, h: 2048 });
-    for (x, y, c, v) in [(1000, 1000, RED, 1.0), (1001, 1000, GREEN, -0.5), (1000, 1001, BLUE, 0.25), (1013, 1006, RED, 0.75), (1019, 1021, SILVER, -1.0)] {
+    let mut app = lod_app(WorldSize { w: 512, h: 512 });
+    for (x, y, c, v) in [(240, 240, RED, 1.0), (241, 240, GREEN, -0.5), (240, 241, BLUE, 0.25), (253, 246, RED, 0.75), (259, 261, SILVER, -1.0)] {
         let e = spawn(&mut app, (x as f32 / 10.0 + 0.05, y as f32 / 10.0 + 0.05), 0.5, Layer::Ground, c);
         app.world_mut().entity_mut(e).insert(ComfortSource::new(v));
     }
     run(&mut app, 1);
     for c in [RED, GREEN, BLUE] {
-        assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L2, 1000, 1000).get(bucket_of(c)), 4, "L11: one colour of four cells");
+        assert_eq!(colour_at(&app, LayerGroup::Lower, Lod::L2, 240, 240).get(bucket_of(c)), 4, "L11: one colour of four cells");
     }
     let s = st(&app);
     let comfort = &app.world().resource::<maps::ComfortMap>().layers[CollisionLayer::Ground as usize];
     for k in [Lod::L2, Lod::L1, Lod::L0] {
         let (fine, n) = (Lod(k.0 + 1), k.cells_per_texel() as i32);
-        for y in (992..1024).step_by(n as usize) {
-            for x in (992..1024).step_by(n as usize) {
+        for y in (232..264).step_by(n as usize) {
+            for x in (232..264).step_by(n as usize) {
                 let four = [(0, 0), (n / 2, 0), (0, n / 2), (n / 2, n / 2)].map(|(i, j)| IVec2::new(x + i, y + j));
                 let want = four.iter().map(|&c| comfort.get(&s, fine, c).unwrap()).sum::<f32>() / 4.0;
                 let got = comfort.get(&s, k, IVec2::new(x, y)).unwrap();
@@ -445,9 +453,9 @@ fn l11_lower_levels_mix_a_quarter_of_each_finer_texel() {
 /// changed or removed, and after the camera moves. The first app lives through the changes; the second starts with them.
 #[test]
 fn l12_kept_maps_equal_a_fresh_fill() {
-    let ws = WorldSize { w: 2048, h: 2048 };
+    let ws = WorldSize { w: 512, h: 512 };
     // Near the camera (full detail), across a chunk border, and far away (level 0).
-    let spots = [(100.05, 100.05), (102.35, 102.35), (195.05, 195.05), (30.05, 160.05)];
+    let spots = [(24.85, 24.85), (26.35, 26.35), (5.45, 5.45), (40.05, 10.05)];
     let plant = |app: &mut App, p: (f32, f32), size: f32, colour: Rgba8, food: f32| {
         let e = spawn_static(app, p, size, Layer::LowerGrass, colour);
         app.world_mut().entity_mut(e).insert((Edible { nutrition: food }, ComfortSource::new(0.5)));
@@ -476,7 +484,8 @@ fn l12_kept_maps_equal_a_fresh_fill() {
         lived.world_mut().get_mut::<Edible>(grown).unwrap().nutrition = 6.5;
         *lived.world_mut().get_mut::<Render>(grown).unwrap() = Render::new(BLUE);
     }
-    let moved = Viewport { centre: Vec2::new(CAMERA + 6.4, CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
+    let moved = Viewport { centre: Vec2::new(CAMERA + 1.6, CAMERA), size_m: Vec2::ZERO, zoom: 8.0 };
+
     for p in spots {
         plant(&mut lived, (p.0, p.1 - 0.9), 2.0, SILVER, 3.0);
     }

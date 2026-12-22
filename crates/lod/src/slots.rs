@@ -3,7 +3,7 @@
 //! and counted.
 
 use bevy_math::{IVec2, UVec2};
-use ln_core::Lod;
+use ln_core::{Lod, TexRect};
 
 use crate::state::LodState;
 
@@ -89,6 +89,30 @@ impl<T: Copy + PartialEq + Default> LodSlots<T> {
             self.dropped += 1;
             false
         }
+    }
+
+    /// Empties the texels of a rect (world texel coordinates) at one level, inline and overflow. Nothing when the
+    /// level has no texture.
+    pub fn clear_texels(&mut self, lod: Lod, texels: TexRect) {
+        let k = lod.0 as usize;
+        let s = self.sides[k];
+        if s.x == 0 || s.y == 0 || texels.is_empty() {
+            return;
+        }
+        let (w, h) = (texels.x1 - texels.x0, texels.y1 - texels.y0);
+        let (sx, sy) = (s.x as i32, s.y as i32);
+        // A slot index is in the rect when some texel of the rect wraps to it.
+        let hit = |i: u32| {
+            let (x, y) = ((i % s.x) as i32, (i / s.x) as i32);
+            (x - texels.x0).rem_euclid(sx) < w && (y - texels.y0).rem_euclid(sy) < h
+        };
+        for ty in texels.y0..texels.y1 {
+            for tx in texels.x0..texels.x1 {
+                let i = self.index(lod, IVec2::new(tx, ty));
+                self.count[k][i] = 0;
+            }
+        }
+        self.overflow.retain(|e| e.0 != lod || !hit(e.1));
     }
 
     /// Inline entries, then the matching overflow entries.

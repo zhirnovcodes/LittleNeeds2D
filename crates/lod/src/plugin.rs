@@ -130,7 +130,7 @@ pub fn lod_camera_system(
     };
     let shift_changed = shift != state.shift;
     state.shift = shift;
-    state.zone_rects = zone_rects(&settings, *world, &vp);
+    state.zone_rects = zone_rects(&settings, *world, &vp, shift);
     for lod in Lod::ALL {
         let i = lod.0 as usize;
         let (active, origin) = placement(&settings, *world, &vp, lod, shift);
