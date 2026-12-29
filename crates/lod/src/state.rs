@@ -168,6 +168,21 @@ impl LodState {
         max_level(self.zone_of(cell), self.shift)
     }
 
+    /// The hi level shared by every cell of `rect`, or None when the cells differ (or the rect is empty). Pure; the
+    /// same answer as hi_at on each cell. Zones are nested A within B within C, D outside.
+    pub fn uniform_hi(&self, rect: TexRect) -> Option<Lod> {
+        if rect.is_empty() {
+            return None;
+        }
+        for z in 0..4usize {
+            let inside = z == 3 || self.zone_rects[z].contains_rect(rect);
+            if inside && !self.zone_rects[..z].iter().any(|r| r.intersects(rect)) {
+                return Some(max_level(Zone::ALL[z], self.shift));
+            }
+        }
+        None
+    }
+
     /// The cell has this level: any level from 0 up to hi_at.
     pub fn has(&self, lod: Lod, cell: IVec2) -> bool {
         lod <= self.hi_at(cell)

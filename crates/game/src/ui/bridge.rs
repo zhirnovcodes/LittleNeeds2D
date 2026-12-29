@@ -204,7 +204,7 @@ pub fn send_state(
     ctl: Res<SimControl>,
     sim_speed: Res<SimSpeed>,
     tick: Res<SimTick>,
-    (rec, bacteria, mut notice): (Res<Recorder>, Res<sim::bacteria::Bacteria>, ResMut<Notice>),
+    (rec, bacteria, mut notice, counts): (Res<Recorder>, Res<sim::bacteria::Bacteria>, ResMut<Notice>, Res<crate::perf::DrawCounts>),
     game: Res<GameSettings>,
     registry: Res<SpeciesRegistry>,
     all: Query<(), With<Stats>>,
@@ -242,6 +242,9 @@ pub fn send_state(
     let state = UiState {
         fps: perf.fps().round() as u32,
         systems: times.rows(),
+        sprites: counts.sprites,
+        materials: counts.materials,
+        new_materials: counts.new_materials,
         paused: ctl.paused,
         speed: sim_speed.factor(),
         time: tick.seconds() as u64,

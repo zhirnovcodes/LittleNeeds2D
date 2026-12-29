@@ -60,11 +60,19 @@ fn add_moving(layers: &mut [LodTex<f32>; 2], st: &LodState, ws: WorldSize, it: &
             continue;
         }
         let cov = Coverage::new(pos, size, k, ws);
+        // The cells the covered texels hold: when they all have one hi level, no texel needs its own test.
+        let sh = k.shift();
+        let cells = TexRect { x0: cov.rect.x0 << sh, y0: cov.rect.y0 << sh, x1: cov.rect.x1 << sh, y1: cov.rect.y1 << sh };
+        let uniform = st.uniform_hi(cells);
+        if uniform.is_some_and(|h| h != k) {
+            continue;
+        }
+        let checked = uniform.is_none();
         for (x, y) in cov.rect.cells() {
             let t = IVec2::new(x, y);
             let r = k.texel_rect(t);
             let cell = IVec2::new(r.x0, r.y0);
-            if st.hi_at(cell) != k {
+            if checked && st.hi_at(cell) != k {
                 continue;
             }
             w.check(cell.x, cell.y);
@@ -133,14 +141,37 @@ fn for_rows(l: &mut LodTex<f32>, st: &LodState, k: Lod, chunk: TexRect, mut f: i
 }
 
 /// Rebuilds the levels below a chunk's finest one, each texel as the mean of its four finer ones. A chunk lies in one zone.
+/// Works on row slices: a chunk's texels never wrap inside a texture (a row that would falls back to per-texel reads).
 fn raise_chunk(l: &mut LodTex<f32>, st: &LodState, chunk: TexRect) {
+    let mut row: Vec<f32> = Vec::new();
     for k in (1..=st.hi_at(IVec2::new(chunk.x0, chunk.y0)).0).rev().map(Lod) {
         let up = Lod(k.0 - 1);
         let Some(r) = texels_in(st, up, chunk) else { continue };
-        for (x, y) in r.cells() {
-            let t = IVec2::new(x, y);
-            let four = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|d| *l.texel_ref(k, t * 2 + d));
-            *l.texel_mut(up, t) = f32::reduce(Reduce::Mean, four);
+        let w = r.w() as usize;
+        let sw = l.side(k).x as usize;
+        for y in r.y0..r.y1 {
+            let i0 = l.idx(k, IVec2::new(2 * r.x0, 2 * y));
+            let i1 = l.idx(k, IVec2::new(2 * r.x0, 2 * y + 1));
+            row.clear();
+            if sw > 0 && i0 % sw + 2 * w <= sw && i1 % sw + 2 * w <= sw {
+                let src = l.level(k);
+                let (a, b) = (&src[i0..i0 + 2 * w], &src[i1..i1 + 2 * w]);
+                row.extend((0..w).map(|x| (a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]) / 4.0));
+            } else {
+                for x in r.x0..r.x1 {
+                    let t = IVec2::new(x, y);
+                    let four = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|d| *l.texel_ref(k, t * 2 + d));
+                    row.push(f32::reduce(Reduce::Mean, four));
+                }
+            }
+            let d = l.idx(up, IVec2::new(r.x0, y));
+            if l.side(up).x as usize - d % l.side(up).x as usize >= w {
+                l.level_mut(up)[d..d + w].copy_from_slice(&row);
+            } else {
+                for (j, v) in row.iter().enumerate() {
+                    *l.texel_mut(up, IVec2::new(r.x0 + j as i32, y)) = *v;
+                }
+            }
         }
     }
 }
@@ -256,6 +287,54 @@ pub fn density_sum_system(
                     *o = b + m;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lod::{LodSettings, Viewport};
+
+    /// The per-texel rule raise_chunk replaced.
+    fn raise_reference(l: &mut LodTex<f32>, st: &LodState, chunk: TexRect) {
+        for k in (1..=st.hi_at(IVec2::new(chunk.x0, chunk.y0)).0).rev().map(Lod) {
+            let up = Lod(k.0 - 1);
+            let Some(r) = texels_in(st, up, chunk) else { continue };
+            for (x, y) in r.cells() {
+                let t = IVec2::new(x, y);
+                let four = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|d| *l.texel_ref(k, t * 2 + d));
+                *l.texel_mut(up, t) = f32::reduce(Reduce::Mean, four);
+            }
+        }
+    }
+
+    /// raise_chunk gives the same bits as the per-texel mean, on every chunk of a small world.
+    #[test]
+    fn raise_chunk_equals_per_texel_reference() {
+        let s = LodSettings::default();
+        let world = WorldSize { w: 512, h: 512 };
+        let vp = Viewport { centre: Vec2::new(25.6, 25.6), size_m: Vec2::ZERO, zoom: s.zoom_min };
+        let st = LodState::build(&s, world, &vp);
+        let mut a = LodTex::new(&st, 0.0f32);
+        for k in Lod::ALL {
+            for (i, v) in a.level_mut(k).iter_mut().enumerate() {
+                *v = ((i * 2654435761usize) % 1000) as f32 * 0.37 + k.0 as f32;
+            }
+        }
+        let mut b = LodTex::new(&st, 0.0f32);
+        b.copy_from(&a);
+        let c = st.chunk as i32;
+        for cy in 0..(512 / c) {
+            for cx in 0..(512 / c) {
+                let chunk = TexRect { x0: cx * c, y0: cy * c, x1: cx * c + c, y1: cy * c + c };
+                raise_chunk(&mut a, &st, chunk);
+                raise_reference(&mut b, &st, chunk);
+            }
+        }
+        for k in Lod::ALL {
+            let same = a.level(k).iter().zip(b.level(k)).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(same, "level {} differs", k.0);
         }
     }
 }

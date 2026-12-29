@@ -91,6 +91,8 @@ pub struct BiteMap {
     pub hurt: [LodTex<f32>; 2],
     pub want: [LodTex<f32>; 2],
     pub dirty: Vec<(CollisionLayer, Lod, IVec2)>,
+    /// Some bite stamped this tick has hurt > 0; when false every hurt texel is 0 and the damage pass can be skipped.
+    pub any_hurt: bool,
 }
 
 impl BiteMap {
@@ -99,6 +101,7 @@ impl BiteMap {
             hurt: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
             want: [LodTex::new(st, 0.0), LodTex::new(st, 0.0)],
             dirty: Vec::new(),
+            any_hurt: false,
         }
     }
 }
@@ -159,11 +162,13 @@ pub fn stamp_system(
         *map.hurt[c].texel_mut(lod, t) = 0.0;
         *map.want[c].texel_mut(lod, t) = 0.0;
     }
+    map.any_hurt = false;
     let mut count = 0u32;
     let mut per_level = [0u32; 4];
     for buf in gathered.bites.iter_mut() {
         for b in buf.drain(..) {
             let c = b.layer as usize;
+            map.any_hurt |= b.hurt > 0.0;
             let per = b.power / b.area();
             per_level[st.hi_at(b.cell).0 as usize] += 1;
             for_hi_texels(st, b.rect(ws), |_: IVec2| 1.0, |k, t, cells, _| {
@@ -205,7 +210,11 @@ pub fn apply_creatures_system(
         return; // no bite this tick
     }
     let kills = AtomicU32::new(0);
+    let any_hurt = map.any_hurt;
     q.par_iter_mut().for_each(|(t, mut s, chain)| {
+        if !any_hurt && chain.my_bite.is_none() {
+            return; // no damage to take, no food to gain
+        }
         let fp = footprint(t.pos, t.size, ws);
         let n = fp.w() * fp.h();
         if n <= 0 {
@@ -215,16 +224,18 @@ pub fn apply_creatures_system(
         let ci = cl as usize;
         let mine = chain.my_bite.filter(|b| b.layer == cl);
         let mut dmg = 0.0f32;
-        for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
-            let mut own = 0.0;
-            if let Some(b) = mine {
-                if overlap_texels(b.rect(ws), k.texel_rect(tex)) > 0 {
-                    own = b.hurt;
+        if any_hurt {
+            for_hi_texels(st, fp, |_: IVec2| 1.0, |k, tex, cells, _| {
+                let mut own = 0.0;
+                if let Some(b) = mine {
+                    if overlap_texels(b.rect(ws), k.texel_rect(tex)) > 0 {
+                        own = b.hurt;
+                    }
                 }
-            }
-            let h = *map.hurt[ci].texel_ref(k, tex);
-            dmg += (h - own).max(0.0) * cells / n as f32;
-        });
+                let h = *map.hurt[ci].texel_ref(k, tex);
+                dmg += (h - own).max(0.0) * cells / n as f32;
+            });
+        }
         if dmg > 0.0 {
             let before = s.get(StatKind::Health);
             s.add(StatKind::Health, -dmg);

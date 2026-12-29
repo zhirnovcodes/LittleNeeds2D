@@ -47,6 +47,10 @@ pub struct CreatureState {
 pub struct UiState {
     pub fps: u32,
     pub systems: Vec<(&'static str, f32)>,
+    /// Visible sprites, live sprite materials, and materials created this frame.
+    pub sprites: u32,
+    pub materials: u32,
+    pub new_materials: u32,
     pub paused: bool,
     pub speed: f64,
     pub time: u64,

@@ -61,8 +61,8 @@ impl<T: Copy + PartialEq + Default> LodSlots<T> {
     fn index(&self, lod: Lod, texel: IVec2) -> usize {
         let s = self.sides[lod.0 as usize];
         debug_assert!(s.x > 0 && s.y > 0, "level {} has no texture", lod.0);
-        let x = texel.x.rem_euclid(s.x as i32) as usize;
-        let y = texel.y.rem_euclid(s.y as i32) as usize;
+        let x = crate::tex::wrap(texel.x, s.x as i32) as usize;
+        let y = crate::tex::wrap(texel.y, s.y as i32) as usize;
         y * s.x as usize + x
     }
 

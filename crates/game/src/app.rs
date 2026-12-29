@@ -18,7 +18,7 @@ use crate::control::press_speed;
 use crate::input::CurrentInput;
 use crate::render_cfg::RenderSettings;
 use crate::shapes::{draw_grass, Shapes};
-use crate::sprites::{attach_sprites, interpolate_sprites, store_prev, LookCache};
+use crate::sprites::{attach_sprites, interpolate_sprites, store_prev};
 use crate::statics::{create_layer_textures, note_plants, repaint_statics, water_colour, PlantChanges};
 use crate::ui::{bridge, minimap, select};
 use crate::perf::{perf_line, PerfState};
@@ -64,8 +64,8 @@ impl Plugin for GamePlugin {
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(view)
             .insert_resource(ViewTarget(view))
-            .init_resource::<LookCache>()
             .init_resource::<Shapes>()
+            .init_resource::<crate::atlas::SpriteAtlas>()
             .init_resource::<PlantChanges>()
             .init_resource::<crate::shapes::GrassChanged>()
             .init_resource::<select::Selected>()

@@ -239,3 +239,54 @@ fn sprite_size_is_footprint() {
     assert_eq!(sprite_size(0.25), Vec2::splat(1.0));
     assert_eq!(sprite_size(4.5), Vec2::splat(5.0));
 }
+
+/// G7. Atlas: pictures never overlap, keep a 1 px empty border, lie inside the sheet and keep their pixels; the real sheet
+/// has a rect for every creature type and fits WebGL2.
+#[test]
+fn g7_atlas_packing() {
+    use game::atlas::{pack, Pic, SpriteAtlas, BORDER, SHEET_W};
+    let pics: Vec<Pic> = [(32u32, 32u32), (16, 16), (8, 8), (16, 16), (4, 4), (32, 32)]
+        .iter()
+        .enumerate()
+        .map(|(i, &(w, h))| Pic { w, h, rgba: (0..w * h * 4).map(|k| (k as usize * 7 + i * 31) as u8 | 1).collect() })
+        .collect();
+    let p = pack(&pics, 128);
+    for (i, (pic, r)) in pics.iter().zip(&p.rects).enumerate() {
+        assert_eq!((r.width(), r.height()), (pic.w, pic.h));
+        assert!(r.max.x + BORDER <= p.w && r.max.y + BORDER <= p.h && r.min.x >= BORDER && r.min.y >= BORDER);
+        for row in 0..pic.h {
+            let at = (((r.min.y + row) * p.w + r.min.x) * 4) as usize;
+            assert_eq!(&p.rgba[at..at + (pic.w * 4) as usize], &pic.rgba[(row * pic.w * 4) as usize..((row + 1) * pic.w * 4) as usize]);
+        }
+        for (j, o) in p.rects.iter().enumerate().filter(|(j, _)| *j != i) {
+            let grown = bevy::math::URect::new(r.min.x - BORDER, r.min.y - BORDER, r.max.x + BORDER, r.max.y + BORDER);
+            assert!(grown.intersect(*o).is_empty(), "pictures {i} and {j} touch");
+        }
+    }
+    let names: Vec<String> = creatures::load_types().unwrap().into_iter().map(|c| c.name).collect();
+    let (real, have) = SpriteAtlas::build_pics(&names);
+    assert!(have.iter().all(|h| h.is_some()));
+    let q = pack(&real, SHEET_W);
+    assert!(q.h <= 1024 && q.w <= 4096);
+}
+
+/// A creature's size lives in Transform.scale: custom_size is the shared unit, and the drawn side is unchanged.
+#[test]
+fn size_parts_keep_drawn_size() {
+    use game::sprites::{size_parts, sprite_size, UNIT_SIZE};
+    for size in [0.25, 1.7, 4.5] {
+        let (custom, scale) = size_parts(size);
+        assert_eq!(custom, Some(UNIT_SIZE));
+        assert_eq!(scale.truncate() * UNIT_SIZE, sprite_size(size));
+        assert_eq!(scale.z, 1.0);
+    }
+}
+
+/// G8. The perf line has the sprite and material counts.
+#[test]
+fn g8_perf_json_counts() {
+    let v: serde_json::Value = serde_json::from_str(&game::perf::perf_json(1.0, 60.0, 16.0, 10, 5, 1.0, 1.0, false, 30, game::perf::DrawCounts { sprites: 123, materials: 4, new_materials: 2 })).unwrap();
+    assert_eq!(v["sprites"], 123);
+    assert_eq!(v["materials"], 4);
+    assert_eq!(v["new_materials"], 2);
+}

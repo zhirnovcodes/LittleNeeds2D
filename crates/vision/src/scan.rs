@@ -155,11 +155,11 @@ pub fn scan(map: &ColorMap, st: &LodState, ws: WorldSize, v: &View, groups: Grou
     let mut per_level = [0u64; 4];
 
     // Each target's buckets as presence bits (0: not looked for), and all of them per group.
-    let mut bits = [0u128; MAX_VISION_TARGETS];
-    let mut any = [0u128; 2];
+    let mut bits = [0u32; MAX_VISION_TARGETS];
+    let mut any = [0u32; 2];
     for (i, t) in targets.iter().enumerate() {
         if groups.includes(t.group) {
-            bits[i] = Presence32::bits_of(t.mask);
+            bits[i] = t.mask.0;
             any[group_index(t.group)] |= bits[i];
         }
     }
@@ -204,7 +204,7 @@ pub fn scan(map: &ColorMap, st: &LodState, ws: WorldSize, v: &View, groups: Grou
                         let s = tex.idx(k, IVec2::new(x, ty));
                         let run = ((b - x) as usize).min(width - s % width);
                         for (i, p) in texels[s..s + run].iter().enumerate() {
-                            let here = p.bits();
+                            let here = p.any();
                             if here & any[gi] == 0 {
                                 continue;
                             }

@@ -17,11 +17,8 @@ use crate::view::View;
 
 /// Pixels per picture side.
 pub const PX: usize = 16;
-/// Pictures per kind (a square number: the sheet is ROW x ROW).
-const COUNT: usize = ROW * ROW;
-const ROW: usize = 8;
-/// A picture in the sheet has an empty border of 1 px, so its neighbours never show.
-const CELL: usize = PX + 2;
+/// Pictures per kind.
+const COUNT: usize = 64;
 /// From this zoom (screen px per cell) plants are drawn in their shapes, chunk by chunk; below it they are too small,
 /// and the layer textures show them.
 pub const GRASS_ZOOM: f32 = 2.5;
@@ -88,56 +85,20 @@ pub fn pick(e: Entity) -> (usize, u32) {
     (h as usize % COUNT, h >> 29)
 }
 
-/// The grass pictures, the poop sheet, and how much of a picture's sixteenths the layer textures need.
+/// The grass pictures and how much of a picture's sixteenths the layer textures need.
 #[derive(Resource)]
 pub struct Shapes {
     grass: Vec<Mask>,
-    poop_sheet: Handle<Image>,
-}
-
-fn sheet(masks: &[Mask], images: &mut Assets<Image>) -> Handle<Image> {
-    let side = ROW * CELL;
-    let mut px = vec![0u8; side * side * 4];
-    for (i, m) in masks.iter().enumerate() {
-        let (x0, y0) = (i % ROW * CELL + 1, i / ROW * CELL + 1);
-        for (y, row) in m.iter().enumerate() {
-            for (x, &on) in row.iter().enumerate() {
-                let p = ((y0 + y) * side + x0 + x) * 4;
-                // White, so the sprite's colour tints it; the empty part is see-through white.
-                px[p..p + 4].copy_from_slice(&[255, 255, 255, if on { 255 } else { 0 }]);
-            }
-        }
-    }
-    images.add(new_image(WorldSize { w: side as u32, h: side as u32 }, px))
 }
 
 impl FromWorld for Shapes {
-    fn from_world(world: &mut World) -> Self {
-        let mut images = world.resource_mut::<Assets<Image>>();
+    fn from_world(_: &mut World) -> Self {
         let grass: Vec<Mask> = (0..COUNT as u64).map(grass_mask).collect();
-        let poop: Vec<Mask> = (0..COUNT as u64).map(poop_mask).collect();
-        Self { poop_sheet: sheet(&poop, &mut images), grass }
+        Self { grass }
     }
-}
-
-fn dress(sprite: &mut Sprite, image: &Handle<Image>, e: Entity) -> Quat {
-    let (i, turn) = pick(e);
-    let min = Vec2::new((i % ROW * CELL + 1) as f32, (i / ROW * CELL + 1) as f32);
-    if sprite.image != *image {
-        sprite.image = image.clone();
-    }
-    sprite.rect = Some(Rect::from_corners(min, min + Vec2::splat(PX as f32)));
-    sprite.flip_x = turn & 1 != 0;
-    sprite.flip_y = turn & 2 != 0;
-    Quat::from_rotation_z(if turn & 4 != 0 { std::f32::consts::FRAC_PI_2 } else { 0.0 })
 }
 
 impl Shapes {
-    /// Gives a poop's sprite its shape. Returns its rotation.
-    pub fn poop(&self, sprite: &mut Sprite, e: Entity) -> Quat {
-        dress(sprite, &self.poop_sheet, e)
-    }
-
     /// Painted share of the cell (x, y) of a plant drawn over `side` x `side` cells, for the layer textures.
     pub fn grass_share(&self, e: Entity, side: i32, x: i32, y: i32) -> f32 {
         let m = &self.grass[pick(e).0];

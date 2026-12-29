@@ -105,8 +105,8 @@ impl<T: LodValue> LodTex<T> {
     pub fn idx(&self, lod: Lod, texel: IVec2) -> usize {
         let s = self.sides[lod.0 as usize];
         debug_assert!(s.x > 0 && s.y > 0, "level {} has no texture", lod.0);
-        let x = texel.x.rem_euclid(s.x as i32);
-        let y = texel.y.rem_euclid(s.y as i32);
+        let x = wrap(texel.x, s.x as i32);
+        let y = wrap(texel.y, s.y as i32);
         (y as usize) * s.x as usize + x as usize
     }
 
@@ -225,15 +225,15 @@ impl<T: LodValue> LodTex<T> {
             let sw = src_side.x as usize;
             let f = &f;
             dst.par_chunk_map_mut(pool, dw, |row, chunk| {
-                let y = dst_o.y + (row as i32 - dst_o.y).rem_euclid(dh_i);
+                let y = dst_o.y + wrap(row as i32 - dst_o.y, dh_i);
                 let cy = 2 * y;
                 if cy < src_lo.y || cy + 1 >= src_hi.y {
                     return;
                 }
-                let sy0 = (cy.rem_euclid(sh_i)) as usize;
-                let sy1 = ((cy + 1).rem_euclid(sh_i)) as usize;
+                let sy0 = wrap(cy, sh_i) as usize;
+                let sy1 = wrap(cy + 1, sh_i) as usize;
                 for (col, v) in chunk.iter_mut().enumerate() {
-                    let x = dst_o.x + (col as i32 - dst_o.x).rem_euclid(dw_i);
+                    let x = dst_o.x + wrap(col as i32 - dst_o.x, dw_i);
                     let cx = 2 * x;
                     if cx < src_lo.x || cx + 1 >= src_hi.x {
                         continue;
@@ -242,8 +242,8 @@ impl<T: LodValue> LodTex<T> {
                     if !in_world(st, cell) || st.hi_at(cell) < src_lod {
                         continue;
                     }
-                    let sx0 = (cx.rem_euclid(sw_i)) as usize;
-                    let sx1 = ((cx + 1).rem_euclid(sw_i)) as usize;
+                    let sx0 = wrap(cx, sw_i) as usize;
+                    let sx1 = wrap(cx + 1, sw_i) as usize;
                     let children = [
                         src[sy0 * sw + sx0],
                         src[sy0 * sw + sx1],
@@ -281,6 +281,18 @@ impl<T: LodValue> LodTex<T> {
     /// Bytes per level.
     pub fn bytes(&self) -> [usize; 4] {
         [0, 1, 2, 3].map(|k| self.levels[k].len() * std::mem::size_of::<T>())
+    }
+}
+
+/// `v.rem_euclid(side)` for side > 0, without a division when v is within one side of the range.
+#[inline(always)]
+pub fn wrap(v: i32, side: i32) -> i32 {
+    if (v as u32) < side as u32 {
+        v
+    } else if v >= 0 && (v as u32) < 2 * side as u32 {
+        v - side
+    } else {
+        v.rem_euclid(side)
     }
 }
 

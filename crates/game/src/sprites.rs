@@ -2,20 +2,19 @@
 //! LOD that fits the zoom down to the 4 px one; poop with a ragged shape (shapes.rs). The drawn position is
 //! lerped between the start and end of the last tick, so motion is smooth between the 30 Hz ticks.
 
-use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use bevy_time::{Fixed, Real};
 use dna::{Species, SpeciesId, SpeciesRegistry};
-use ln_core::{footprint_side, Layer, Lod, Render, Transform2, Vec2};
+use ln_core::{footprint_side, Layer, Render, Transform2, Vec2};
 use stats::Stats;
 use maps::{MapStatic, WorldSize};
 
 use sim::lifecycle::{Poop, Remains};
 
 use crate::app::GameSettings;
-use crate::shapes::Shapes;
+use crate::atlas::SpriteAtlas;
 use crate::statics::tint;
 use crate::view::{ease, world_to_screen, View};
 
@@ -29,11 +28,8 @@ pub struct GameSprite;
 
 /// A creature's pictures: 32, 16 and 4 px (the 4 px one in the middle of an 8 px frame, so it covers half the body).
 #[derive(Component, Clone)]
-pub struct Look([Handle<Image>; 3]);
+pub struct Look([Rect; 3]);
 
-/// The pictures made so far, by creature type.
-#[derive(Resource, Default)]
-pub struct LookCache(HashMap<String, Option<Look>>);
 
 /// Below this many screen px a creature gets the 4 px picture.
 const TINY_PX: f32 = 12.0;
@@ -52,14 +48,6 @@ pub fn creature_type(reg: &SpeciesRegistry, mut id: SpeciesId) -> Option<&str> {
         }
     }
     None
-}
-
-fn load_look(name: &str, images: &mut Assets<Image>) -> Option<Look> {
-    let mut get = |lod: Lod| -> Option<Handle<Image>> {
-        let s = creatures::at_lod(name, 0, lod)?;
-        Some(images.add(crate::statics::new_image(WorldSize { w: s.side, h: s.side }, s.px.concat())))
-    };
-    Some(Look([get(Lod(2))?, get(Lod(1))?, get(Lod(0))?]))
 }
 
 /// The picture is drawn facing up; a body facing 0 looks along +x, and cell space has y down.
@@ -83,6 +71,15 @@ pub fn sprite_size(size: f32) -> Vec2 {
     Vec2::splat(footprint_side(size) as f32)
 }
 
+/// The sprite quad every size-varying sprite uses: 1 x 1, so all of them share one material; the drawn size is in
+/// Transform.scale (see `size_scale`).
+pub const UNIT_SIZE: Vec2 = Vec2::ONE;
+
+/// (Sprite.custom_size, Transform.scale) that draw a body of `size`: the scale holds the footprint side, the quad is 1 x 1.
+pub fn size_parts(size: f32) -> (Option<Vec2>, Vec3) {
+    (Some(UNIT_SIZE), sprite_size(size).extend(1.0))
+}
+
 fn colour_of(c: [u8; 4]) -> Color {
     Color::srgba_u8(c[0], c[1], c[2], c[3])
 }
@@ -104,9 +101,7 @@ pub fn attach_sprites(
     game: Res<GameSettings>,
     settings: Res<crate::render_cfg::RenderSettings>,
     registry: Res<SpeciesRegistry>,
-    mut cache: ResMut<LookCache>,
-    mut images: ResMut<Assets<Image>>,
-    shapes: Res<Shapes>,
+    atlas: Res<SpriteAtlas>,
     q: Query<
         (Entity, &Transform2, &Render, Option<&Species>, Option<&Remains>, Has<Stats>, Has<Poop>),
         (Added<Transform2>, Without<MapStatic>, Without<GameSprite>),
@@ -115,19 +110,18 @@ pub fn attach_sprites(
     for (e, t, r, species, remains, alive, poop) in &q {
         let mut sprite = Sprite {
             color: sprite_colour(r, t.layer, &game, settings.colours.layer_min_alpha),
-            custom_size: Some(sprite_size(t.size)),
+            custom_size: size_parts(t.size).0,
             ..default()
         };
-        let turn = if poop { shapes.poop(&mut sprite, e) } else { turn_of(t.rot) };
-        let start = Transform::from_rotation(turn);
+        atlas.plain(&mut sprite);
+        let turn = if poop { atlas.poop(&mut sprite, e) } else { turn_of(t.rot) };
+        let start = Transform { rotation: turn, scale: size_parts(t.size).1, ..default() };
         cmd.entity(e).insert((sprite, start, PrevPos(t.pos), GameSprite));
         let id = species.filter(|_| alive).map(|s| s.0).or(remains.map(|r| r.0));
-        let Some(name) = id.and_then(|id| creature_type(&registry, id)) else { continue };
-        if !cache.0.contains_key(name) {
-            cache.0.insert(name.to_string(), load_look(name, &mut images));
-        }
-        if let Some(Some(look)) = cache.0.get(name) {
-            cmd.entity(e).insert(look.clone());
+        let look = id.and_then(|id| creature_type(&registry, id)).and_then(|name| atlas.look(name));
+        if let Some(rects) = look {
+            // The big picture first; interpolate_sprites picks the size for the zoom.
+            cmd.entity(e).insert(Look(rects));
         }
     }
 }
@@ -160,20 +154,21 @@ pub fn interpolate_sprites(
         if let Some(Look([big, small, tiny])) = look {
             // A creature grows (and shrinks) with its age: the sprite follows Transform2.size, so a corpse, which keeps
             // the size at death, looks exactly like the creature did.
-            let want = Some(sprite_size(t.size));
-            if sprite.custom_size != want {
-                sprite.custom_size = want;
+            // The size is in the scale (the quad is 1 x 1), so a growing creature does not make a new material.
+            let scale = size_parts(t.size).1;
+            if tr.scale != scale {
+                tr.scale = scale;
             }
             let px = footprint_side(t.size) as f32 * view.texel_px;
-            let image = if px < TINY_PX {
-                tiny
+            let rect = if px < TINY_PX {
+                *tiny
             } else if px < SMALL_PX {
-                small
+                *small
             } else {
-                big
+                *big
             };
-            if sprite.image != *image {
-                sprite.image = image.clone();
+            if sprite.rect != Some(rect) {
+                sprite.rect = Some(rect);
             }
             tr.rotation = tr.rotation.slerp(turn_of(t.rot), turn);
         }

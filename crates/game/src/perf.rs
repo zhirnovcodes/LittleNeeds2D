@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use bevy::prelude::*;
+use bevy::sprite_render::SpriteMeshMaterial;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy_platform::time::Instant;
 use bevy_time::Real;
@@ -68,6 +69,7 @@ pub fn perf_json(
     achieved: f32,
     cap_hit: bool,
     ticks: u64,
+    counts: DrawCounts,
 ) -> String {
     serde_json::json!({
         "t_wall": r1(t_wall),
@@ -79,6 +81,9 @@ pub fn perf_json(
         "achieved": achieved,
         "cap_hit": cap_hit,
         "ticks": ticks,
+        "sprites": counts.sprites,
+        "materials": counts.materials,
+        "new_materials": counts.new_materials,
     })
     .to_string()
 }
@@ -100,6 +105,7 @@ pub fn perf_line(
     tick: Res<SimTick>,
     entities: Query<Entity>,
     creatures: Query<(), With<Stats>>,
+    counts: Res<DrawCounts>,
     mut st: ResMut<PerfState>,
 ) {
     let dt = real.delta_secs();
@@ -138,6 +144,7 @@ pub fn perf_line(
         stats.achieved_speed,
         stats.cap_hit,
         tick.0 - st.ticks_at_last,
+        *counts,
     );
     emit(&line);
     st.ticks_at_last = tick.0;
@@ -166,6 +173,30 @@ impl SystemTimes {
 /// The end of the main world's frame, and the ms from there to the end of the render world's frame (it has no access to
 /// the main world's resources).
 static RENDER: Mutex<(Option<Instant>, f64)> = Mutex::new((None, 0.0));
+
+/// Draw cost counters, measured in the main world (Bevy 0.20 draws sprites as meshes with one SpriteMeshMaterial per
+/// distinct sprite look, so the materials are what costs).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct DrawCounts {
+    /// Sprites seen by a camera (last frame's visibility).
+    pub sprites: u32,
+    /// Live sprite materials.
+    pub materials: u32,
+    /// Sprite materials created this frame.
+    pub new_materials: u32,
+}
+
+/// Last, before the perf line: measures the draw counters.
+fn count_draws(
+    mut counts: ResMut<DrawCounts>,
+    visible: Query<&ViewVisibility, With<Sprite>>,
+    materials: Option<Res<Assets<SpriteMeshMaterial>>>,
+    mut events: MessageReader<AssetEvent<SpriteMeshMaterial>>,
+) {
+    counts.sprites = visible.iter().filter(|v| v.get()).count() as u32;
+    counts.materials = materials.map_or(0, |m| m.len() as u32);
+    counts.new_materials = events.read().filter(|e| matches!(e, AssetEvent::Added { .. })).count() as u32;
+}
 
 fn ms_since(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
@@ -233,6 +264,9 @@ pub struct TimesPlugin;
 impl Plugin for TimesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SystemTimes>()
+            .init_resource::<DrawCounts>()
+            .add_message::<AssetEvent<SpriteMeshMaterial>>()
+            .add_systems(Last, count_draws.before(measure_speed))
             .add_systems(
                 FixedUpdate,
                 (

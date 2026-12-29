@@ -4,6 +4,7 @@
 //! the tests. The app builders are in `app`: `build_game_app` (windowed) and `build_headless` (no window, no render).
 
 pub mod app;
+pub mod atlas;
 pub mod control;
 pub mod input;
 pub mod perf;
